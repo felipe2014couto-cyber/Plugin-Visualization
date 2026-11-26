@@ -8,6 +8,40 @@ export interface ProgrammingDocument {
   lastValue?: boolean;
   transparentBackground?: boolean;
   query?: ProgrammingQueryReference[];
+  sip?: ProgrammingSipConfig;
+}
+
+export interface ProgrammingSipConfig {
+  enabled: boolean;
+  sql: string;
+  maxRows?: number;
+  params?: Record<string, unknown>;
+  refreshMode?: 'manual' | 'display' | 'interval';
+  refreshIntervalMs?: number;
+}
+
+export type ProgrammingSipStatus =
+  | 'disabled'
+  | 'checking'
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'running'
+  | 'success'
+  | 'error'
+  | 'expired'
+  | 'unavailable';
+
+export interface ProgrammingSipContext {
+  enabled: boolean;
+  status: ProgrammingSipStatus;
+  columns: string[];
+  rows: Array<Record<string, unknown>>;
+  rowCount: number;
+  truncated: boolean;
+  updatedAt?: string;
+  stale?: boolean;
+  message?: string;
 }
 
 export interface ProgrammingQueryReference {
@@ -36,4 +70,12 @@ export const DEFAULT_PROGRAMMING_DOCUMENT: ProgrammingDocument = {
   html: '<div class="box">Motor ligado</div>',
   css: '.box {\n  color: #ffffff;\n  background: #b4167e;\n  padding: 12px 16px;\n  border-radius: 6px;\n  font: 600 18px sans-serif;\n}',
   javascript: '',
+  sip: {
+    enabled: false,
+    sql: '',
+    maxRows: 200,
+    params: {},
+    refreshMode: 'manual',
+    refreshIntervalMs: 60_000,
+  },
 };

@@ -19,7 +19,7 @@ export function createNativeSharePanel(document: DisplayDocument) {
   const addBinding = (binding: PiPointBinding, recorded: boolean, limit = false) => {
     const key = piBindingResultKey(binding) + (limit ? ':limit' : recorded ? ':recorded' : ':trend');
     const existing = publicBindings.get(key);
-    if (existing) return existing;
+    if (existing) {return existing;}
     const refId = 'PI' + (targets.length + 1);
     targets.push({
       refId,
@@ -36,7 +36,7 @@ export function createNativeSharePanel(document: DisplayDocument) {
       useUnit: { enable: false },
       expression: '',
     });
-    if (limit) limitRefIds.push(refId);
+    if (limit) {limitRefIds.push(refId);}
     const publicBinding = { dataSourceUid: 'grafana', serverPath: 'public', pointName: refId };
     refIds[piBindingResultKey(publicBinding)] = refId;
     publicBindings.set(key, publicBinding);
@@ -59,6 +59,9 @@ export function createNativeSharePanel(document: DisplayDocument) {
 
     if (element.type === 'programming') {
       const { html, css, javascript, lastValue, query, transparentBackground } = (element as ProgrammingElement).properties;
+      if ((element as ProgrammingElement).properties.sip?.enabled) {
+        throw new Error('Programming com dados SIP não pode ser publicado. Crie uma versão sem SIP antes de compartilhar.');
+      }
       return {
         ...element,
         properties: {

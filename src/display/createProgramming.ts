@@ -3,6 +3,7 @@ import type { DisplayElement } from './displayElement';
 import type { DisplaySurface } from './displaySurface';
 import type { PiPointBinding } from '../pi/piPointBinding';
 import { generateId } from './ids';
+import type { ProgrammingSipConfig } from '../programming/ProgrammingTypes';
 
 export const PROGRAMMING_TYPE = 'programming' as const;
 
@@ -19,6 +20,7 @@ export interface ProgrammingProperties extends Record<string, unknown> {
   lastValue?: boolean;
   transparentBackground?: boolean;
   query: ProgrammingQueryItem[];
+  sip?: ProgrammingSipConfig;
 }
 
 export type ProgrammingElement = DisplayElement<typeof PROGRAMMING_TYPE, ProgrammingProperties>;
@@ -30,6 +32,7 @@ export interface CreateProgrammingOptions {
   lastValue?: boolean;
   transparentBackground?: boolean;
   query?: ProgrammingQueryItem[];
+  sip?: ProgrammingSipConfig;
   id?: string;
   x?: number;
   y?: number;
@@ -62,6 +65,7 @@ export function createProgramming(options: CreateProgrammingOptions): Programmin
       lastValue: options.lastValue ?? true,
       ...(options.transparentBackground === undefined ? {} : { transparentBackground: options.transparentBackground }),
       query: (options.query ?? []).map((item) => ({ ...item, binding: { ...item.binding } })),
+      ...(options.sip ? { sip: { ...options.sip, params: { ...(options.sip.params ?? {}) } } } : {}),
     },
   };
 }

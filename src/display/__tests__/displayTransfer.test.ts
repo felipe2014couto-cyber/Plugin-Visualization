@@ -9,6 +9,8 @@ import {
   createBar,
   createBarChart,
   createDisplayDocument,
+  createProgramming,
+  appendProgramming,
   createGauge,
   createRectangle,
   createTable,
@@ -119,10 +121,28 @@ describe('displayTransfer', () => {
       html: '<strong id="value"></strong>',
       css: '#value { color: red; }',
       javascript: 'document.querySelector("#value").textContent = window.pimsVision.piPoints[0].value;',
+      lastValue: true,
       query: [{ name: 'SINUSOID', binding }],
     };
 
     expect(parseImportedDisplay(serializeDisplay(document)).programming).toEqual(document.programming);
+  });
+
+  it('persiste Programming de canvas com SQL e mantém displays antigos sem configuração SIP', () => {
+    const document = createDisplayDocument({ id: 'programming-sip-display', name: 'Programming SIP' });
+    const element = createProgramming({
+      html: '<b></b>', css: '', javascript: 'window.pimsVision.sip.rows.length;',
+      query: [{ name: 'SINUSOID', binding }],
+      sip: { enabled: true, sql: 'SELECT PRODUCAO FROM VW_PRODUCAO', maxRows: 50, params: { area: 'A1' }, refreshMode: 'interval', refreshIntervalMs: 60_000 },
+    });
+    const reopened = parseImportedDisplay(serializeDisplay(appendProgramming(document, element)));
+    expect(reopened.elements[0].properties.sip).toEqual(element.properties.sip);
+    expect(reopened.elements[0].properties.query).toHaveLength(1);
+
+    const legacy = parseImportedDisplay(serializeDisplay(document));
+    expect(legacy.elements).toHaveLength(0);
+    const oldProgramming = createProgramming({ html: '', css: '', javascript: '', query: [] });
+    expect(parseImportedDisplay(serializeDisplay(appendProgramming(document, oldProgramming))).elements[0].properties.sip).toBeUndefined();
   });
 
   it('carrega binding único legado e salva várias séries no contrato canônico', () => {

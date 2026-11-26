@@ -41,6 +41,7 @@ import { createPiPointBinding, isStatePiPointBinding } from '../../pi/piPointBin
 import type { LoadTrendSeries } from '../../display/runtime/trendRuntime';
 import { TimeRangeBar } from '../TimeRangeBar';
 import { DEFAULT_PROGRAMMING_DOCUMENT, type ProgrammingDocument, type ProgrammingQueryReference } from '../../programming/ProgrammingTypes';
+import { cacheProgrammingSipResult, clearCachedProgrammingSipResult, useProgrammingSip } from '../../programming/useProgrammingSip';
 import { createSqlTable, SQL_TABLE_TYPE, type SqlTableElement } from '../../display/createSqlTable';
 import type { OracleQueryResponse } from '../SqlQuery/oracleApi';
 import { createDefaultTimeSelection, getRefreshIntervalMs, moveTimeSelectionToNow, REFRESH_INTERVAL_OPTIONS, resolveTimeSelection } from '../../time/timeRange';
@@ -312,6 +313,10 @@ export function App() {
   const [refreshCount, setRefreshCount] = useState<number>(0);
   const [programmingDraft, setProgrammingDraft] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
   const [programmingApplied, setProgrammingApplied] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
+  const programmingSipRuntime = useProgrammingSip(programmingDraft.sip, {
+    automatic: false,
+    range: { from: timeSelection.range.from, to: timeSelection.range.to },
+  });
   const [programmingPiPoints, setProgrammingPiPoints] = useState<PiPointSearchResult[]>([]);
   const [isProgrammingPiSearchOpen, setIsProgrammingPiSearchOpen] = useState(true);
   const [programmingQueryExpanded, setProgrammingQueryExpanded] = useState(false);
@@ -337,6 +342,7 @@ export function App() {
       javascript: element.properties.javascript,
       lastValue: element.properties.lastValue,
       transparentBackground: element.properties.transparentBackground,
+      sip: element.properties.sip ? { ...element.properties.sip, params: { ...(element.properties.sip.params ?? {}) } } : undefined,
       query: element.properties.query.map((item) => ({
         name: item.name,
         binding: { ...item.binding },
@@ -354,6 +360,11 @@ export function App() {
   const handleProgrammingApply = useCallback(() => {
     setProgrammingApplied(programmingDraft);
     if (!editingProgrammingElementId) return;
+    if (programmingDraft.sip?.enabled) {
+      cacheProgrammingSipResult(editingProgrammingElementId, programmingDraft.sip, programmingSipRuntime.queryKey, programmingSipRuntime.data, timeSelection.range);
+    } else {
+      clearCachedProgrammingSipResult(editingProgrammingElementId);
+    }
     setDocument((current) => ({
       ...current,
       elements: current.elements.map((element) => element.id === editingProgrammingElementId && element.type === PROGRAMMING_TYPE
@@ -366,12 +377,13 @@ export function App() {
             javascript: programmingDraft.javascript,
             lastValue: programmingDraft.lastValue,
             transparentBackground: programmingDraft.transparentBackground,
+            sip: programmingDraft.sip ? { ...programmingDraft.sip, params: { ...(programmingDraft.sip.params ?? {}) } } : undefined,
             query: (programmingDraft.query ?? []).map((item) => ({ ...item, binding: { ...item.binding } })),
           },
         }
         : element),
     }));
-  }, [editingProgrammingElementId, programmingDraft]);
+  }, [editingProgrammingElementId, programmingDraft, programmingSipRuntime.data, programmingSipRuntime.queryKey, timeSelection.range]);
 
   const updateProgrammingQuery = useCallback((points: PiPointSearchResult[]) => {
     const query = points.flatMap((point) => {
@@ -818,27 +830,27 @@ export function App() {
     refreshCount,
   );
   const handleAddProgrammingToDisplay = useCallback(() => {
-    setDocument((current) => {
-      const query = programmingPiPoints.flatMap((point) => {
-        const reference = piPointToQueryReference(point);
-        return reference ? [reference] : [];
-      });
-      const element = createProgramming({
-        html: programmingDraft.html,
-        css: programmingDraft.css,
-        javascript: programmingDraft.javascript,
-        lastValue: programmingDraft.lastValue,
-        transparentBackground: programmingDraft.transparentBackground,
-        query,
-        surface: current.surface,
-        existingIds: current.elements.map((item) => item.id),
-      });
-      return appendProgramming(current, element);
+    const query = programmingPiPoints.flatMap((point) => {
+      const reference = piPointToQueryReference(point);
+      return reference ? [reference] : [];
     });
+    const element = createProgramming({
+      html: programmingDraft.html,
+      css: programmingDraft.css,
+      javascript: programmingDraft.javascript,
+      lastValue: programmingDraft.lastValue,
+      transparentBackground: programmingDraft.transparentBackground,
+      sip: programmingDraft.sip ? { ...programmingDraft.sip, params: { ...(programmingDraft.sip.params ?? {}) } } : undefined,
+      query,
+      surface: document.surface,
+      existingIds: document.elements.map((item) => item.id),
+    });
+    cacheProgrammingSipResult(element.id, programmingDraft.sip, programmingSipRuntime.queryKey, programmingSipRuntime.data, timeSelection.range);
+    setDocument((current) => appendProgramming(current, element));
     setActiveModule('visualization');
     setIsAssetsPanelOpen(true);
     setEditingProgrammingElementId(null);
-  }, [programmingDraft, programmingPiPoints]);
+  }, [document.elements, document.surface, programmingDraft, programmingPiPoints, programmingSipRuntime.data, programmingSipRuntime.queryKey, timeSelection.range]);
   const selectedSqlTable = useMemo(() => {
     if (activeModule !== 'sql-query') return null;
     if (selectedElementIds.length === 1) {
@@ -1504,6 +1516,7 @@ export function App() {
                   onDocumentChange={commitProgrammingDraft}
                   onApply={handleProgrammingApply}
                   onAddToDisplay={handleAddProgrammingToDisplay}
+                  sipRuntime={programmingSipRuntime}
                   beforeEditor={activeModule === 'programming' ? (
                     <>
                       <div hidden={programmingQueryExpanded}>{renderProgrammingQuery(false)}</div>
@@ -1601,6 +1614,8 @@ export function App() {
               variant="preview"
               appliedDocument={editingProgrammingElementId ? programmingDraft : programmingApplied}
               piPoints={programmingPiContexts.points}
+              sipData={(editingProgrammingElementId ? programmingDraft : programmingApplied).sip?.enabled ? programmingSipRuntime.data : undefined}
+              sipRuntime={programmingSipRuntime}
               historyStatus={programmingPiContexts.status}
             /></Suspense>}
           </div>

@@ -2,7 +2,8 @@ import React, { type ReactNode, useState } from 'react';
 import { css } from '@emotion/css';
 import { ProgrammingEditor } from './ProgrammingEditor';
 import { ProgrammingPreview } from './ProgrammingPreview';
-import { DEFAULT_PROGRAMMING_DOCUMENT, type ProgrammingDocument, type ProgrammingPiPointContext } from './ProgrammingTypes';
+import { DEFAULT_PROGRAMMING_DOCUMENT, type ProgrammingDocument, type ProgrammingPiPointContext, type ProgrammingSipContext } from './ProgrammingTypes';
+import type { ProgrammingSipRuntime } from './useProgrammingSip';
 
 export interface ProgrammingPanelProps {
   variant?: 'full' | 'editor' | 'preview';
@@ -12,6 +13,8 @@ export interface ProgrammingPanelProps {
   onApply?: () => void;
   beforeEditor?: ReactNode;
   piPoints?: ProgrammingPiPointContext[];
+  sipData?: ProgrammingSipContext;
+  sipRuntime?: ProgrammingSipRuntime;
   historyStatus?: string;
   onAddToDisplay?: () => void;
 }
@@ -24,6 +27,8 @@ export function ProgrammingPanel({
   onApply: controlledOnApply,
   beforeEditor,
   piPoints,
+  sipData,
+  sipRuntime,
   historyStatus,
   onAddToDisplay,
 }: ProgrammingPanelProps) {
@@ -37,12 +42,12 @@ export function ProgrammingPanel({
   const editor = (
     <div className={styles.editorBody}>
       {beforeEditor}
-      <ProgrammingEditor document={draft} onChange={setDraft} onApply={apply} onAddToDisplay={onAddToDisplay} />
+      <ProgrammingEditor document={draft} onChange={setDraft} onApply={apply} onAddToDisplay={onAddToDisplay} sipRuntime={sipRuntime ?? NOOP_SIP_RUNTIME} />
     </div>
   );
   const preview = (
     <div className={styles.previewSection}>
-      <ProgrammingPreview document={applied} piPoints={piPoints} status={historyStatus} />
+      <ProgrammingPreview document={applied} piPoints={piPoints} sip={applied.sip?.enabled ? sipData : undefined} status={historyStatus} />
     </div>
   );
 
@@ -59,6 +64,16 @@ export function ProgrammingPanel({
     </section>
   );
 }
+
+const NOOP_SIP_RUNTIME: ProgrammingSipRuntime = {
+  connectionStatus: 'disabled',
+  data: { enabled: false, status: 'disabled', columns: [], rows: [], rowCount: 0, truncated: false },
+  queryKey: 'disabled',
+  isExecuting: false,
+  connect: async () => false,
+  refresh: async () => false,
+  clear: () => undefined,
+};
 
 const styles = {
   panel: css({

@@ -3,15 +3,18 @@ import { CodeEditor, type CodeEditorMonacoOptions } from '@grafana/ui';
 import { ProgrammingDialog, ProgrammingExpandButton } from './ProgrammingDialog';
 import { css } from '@emotion/css';
 import type { ProgrammingDocument } from './ProgrammingTypes';
+import { ProgrammingSipSection } from './ProgrammingSipSection';
+import type { ProgrammingSipRuntime } from './useProgrammingSip';
 
 interface ProgrammingEditorProps {
   document: ProgrammingDocument;
   onChange: (document: ProgrammingDocument) => void;
   onApply: () => void;
   onAddToDisplay?: () => void;
+  sipRuntime: ProgrammingSipRuntime;
 }
 
-export function ProgrammingEditor({ document, onChange, onApply, onAddToDisplay }: ProgrammingEditorProps) {
+export function ProgrammingEditor({ document, onChange, onApply, onAddToDisplay, sipRuntime }: ProgrammingEditorProps) {
   const update = (field: keyof Pick<ProgrammingDocument, 'html' | 'css' | 'javascript'>, value: string) => {
     onChange({ ...document, [field]: value });
   };
@@ -27,6 +30,11 @@ export function ProgrammingEditor({ document, onChange, onApply, onAddToDisplay 
         />
         Fundo transparente
       </label>
+      <ProgrammingSipSection
+        value={document.sip}
+        onChange={(sip) => onChange({ ...document, sip })}
+        runtime={sipRuntime}
+      />
       <CodeField label="CSS" value={document.css} onChange={(value) => update('css', value)} testId="programming-css-editor" />
       <CodeField label="HTML" value={document.html} onChange={(value) => update('html', value)} testId="programming-html-editor" />
       <CodeField label="JavaScript" value={document.javascript} onChange={(value) => update('javascript', value)} testId="programming-javascript-editor" />
