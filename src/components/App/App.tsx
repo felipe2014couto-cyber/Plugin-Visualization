@@ -1,3 +1,5 @@
+import { ProgrammingDialog, ProgrammingExpandButton } from '../../programming/ProgrammingDialog';
+import { useProgrammingHistory } from '../../programming/useProgrammingHistory';
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
@@ -27,7 +29,6 @@ import {
   createProgressiveTrendLoader,
   type PiConnectionState,
   type PiPointSearchResult,
-  type PiPointValue,
   type PiTrendSeries,
   type PiTrendSeriesResult,
   type PiTrendTimeRange,
@@ -39,10 +40,10 @@ import { PiPointSearch } from '../../pi/PiPointSearch';
 import { createPiPointBinding, isStatePiPointBinding } from '../../pi/piPointBinding';
 import type { LoadTrendSeries } from '../../display/runtime/trendRuntime';
 import { TimeRangeBar } from '../TimeRangeBar';
-import { DEFAULT_PROGRAMMING_DOCUMENT, type ProgrammingDocument, type ProgrammingPiPointContext, type ProgrammingQueryReference } from '../../programming/ProgrammingTypes';
+import { DEFAULT_PROGRAMMING_DOCUMENT, type ProgrammingDocument, type ProgrammingQueryReference } from '../../programming/ProgrammingTypes';
 import { createSqlTable, SQL_TABLE_TYPE, type SqlTableElement } from '../../display/createSqlTable';
 import type { OracleQueryResponse } from '../SqlQuery/oracleApi';
-import { createDefaultTimeSelection, getRefreshIntervalMs, moveTimeSelectionToNow, REFRESH_INTERVAL_OPTIONS } from '../../time/timeRange';
+import { createDefaultTimeSelection, getRefreshIntervalMs, moveTimeSelectionToNow, REFRESH_INTERVAL_OPTIONS, resolveTimeSelection } from '../../time/timeRange';
 import { PLUGIN_ASSET_BASE_URL } from '../../constants';
 import {
   hasDashboardTitleConflict,
@@ -52,6 +53,7 @@ import {
   savePimsVisionDashboard,
   type GrafanaDashboardFolder,
 } from '../../grafana/dashboardPersistence';
+import { createDisplayShareLink } from '../../grafana/nativeShareLink';
 import { serializePersistableDocument } from './unsavedChanges';
 import { LibraryPanel } from '../Library/LibraryPanel';
 import { CalculationsPanel } from '../Calculations/CalculationsPanel';
@@ -272,11 +274,19 @@ function getDocumentWithProgrammingDraft(document: DisplayDocument, editingEleme
           html: draft.html,
           css: draft.css,
           javascript: draft.javascript,
+          transparentBackground: draft.transparentBackground,
           query: (draft.query ?? []).map((item) => ({ ...item, binding: { ...item.binding } })),
         },
       }
       : element),
   };
+}
+
+function restoreDashboardTimeSelection(savedTime?: DisplayDocument['timeSelection']) {
+  if (typeof savedTime?.startExpression === 'string' && typeof savedTime.endExpression === 'string') {
+    return resolveTimeSelection(savedTime.startExpression, savedTime.endExpression) ?? createDefaultTimeSelection();
+  }
+  return createDefaultTimeSelection();
 }
 
 export function App() {
@@ -297,14 +307,14 @@ export function App() {
   const [selectedPiPoint, setSelectedPiPoint] = useState<PiPointSearchResult | null>(null);
   const [editorMode, setEditorMode] = useState<DisplayEditorMode>('edit');
   const [dropSymbolType, setDropSymbolType] = useState<PiPointDropSymbolType>('trend');
-  const [timeSelection, setTimeSelection] = useState(() => createDefaultTimeSelection());
-  const [refreshInterval, setRefreshInterval] = useState<string>('');
+  const [timeSelection, setTimeSelection] = useState(() => restoreDashboardTimeSelection(cachedDashboardDocument?.timeSelection));
+  const [refreshInterval, setRefreshInterval] = useState<string>('adaptativa');
   const [refreshCount, setRefreshCount] = useState<number>(0);
   const [programmingDraft, setProgrammingDraft] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
   const [programmingApplied, setProgrammingApplied] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
   const [programmingPiPoints, setProgrammingPiPoints] = useState<PiPointSearchResult[]>([]);
-  const [programmingPiValues, setProgrammingPiValues] = useState<Record<string, PiPointValue>>({});
   const [isProgrammingPiSearchOpen, setIsProgrammingPiSearchOpen] = useState(true);
+  const [programmingQueryExpanded, setProgrammingQueryExpanded] = useState(false);
   const [isProgrammingPiFiltersOpen, setIsProgrammingPiFiltersOpen] = useState(false);
   const [editingProgrammingElementId, setEditingProgrammingElementId] = useState<string | null>(null);
   const kioskMode = isGrafanaKioskMode();
@@ -325,6 +335,8 @@ export function App() {
       html: element.properties.html,
       css: element.properties.css,
       javascript: element.properties.javascript,
+      lastValue: element.properties.lastValue,
+      transparentBackground: element.properties.transparentBackground,
       query: element.properties.query.map((item) => ({
         name: item.name,
         binding: { ...item.binding },
@@ -352,6 +364,8 @@ export function App() {
             html: programmingDraft.html,
             css: programmingDraft.css,
             javascript: programmingDraft.javascript,
+            lastValue: programmingDraft.lastValue,
+            transparentBackground: programmingDraft.transparentBackground,
             query: (programmingDraft.query ?? []).map((item) => ({ ...item, binding: { ...item.binding } })),
           },
         }
@@ -367,6 +381,78 @@ export function App() {
     setProgrammingPiPoints(points);
     commitProgrammingDraft({ ...programmingDraft, query });
   }, [commitProgrammingDraft, programmingDraft]);
+
+  const [programmingTagList, setProgrammingTagList] = useState('');
+  const [programmingTagImportRunning, setProgrammingTagImportRunning] = useState(false);
+  const [programmingTagImportMessage, setProgrammingTagImportMessage] = useState('');
+  const programmingQueryContext = JSON.stringify([getDashboardUidFromLocation(), editingProgrammingElementId]);
+  const [programmingSelection, setProgrammingSelection] = useState<{ context: string; keys: string[] }>();
+  const selectedProgrammingTags = new Set(programmingSelection?.context === programmingQueryContext ? programmingSelection.keys : []);
+  const selectedProgrammingCount = programmingPiPoints.filter((point) => selectedProgrammingTags.has(getProgrammingPiPointKey(point))).length;
+  const setSelectedProgrammingTags = (keys: string[]) => setProgrammingSelection({ context: programmingQueryContext, keys });
+  const removeProgrammingTags = (keys: ReadonlySet<string>) => {
+    updateProgrammingQuery(programmingPiPoints.filter((point) => !keys.has(getProgrammingPiPointKey(point))));
+    setSelectedProgrammingTags([...selectedProgrammingTags].filter((key) => !keys.has(key)));
+  };
+
+  const latestProgrammingQuery = useRef({ programmingQueryContext, programmingPiPoints, updateProgrammingQuery });
+  latestProgrammingQuery.current = { programmingQueryContext, programmingPiPoints, updateProgrammingQuery };
+
+  const importProgrammingTags = async () => {
+    const names = new Map<string, string>();
+    for (const line of programmingTagList.split(/\r?\n/)) {
+      const name = line.trim();
+      if (name) {
+        names.set(name.toLowerCase(), name);
+      }
+    }
+    setProgrammingTagImportRunning(true);
+    setProgrammingTagImportMessage('');
+    try {
+      const resolved: PiPointSearchResult[] = [];
+      const failures: string[] = [];
+      for (const [key, name] of names) {
+        if (latestProgrammingQuery.current.programmingQueryContext !== programmingQueryContext) {
+          return;
+        }
+        try {
+          const response = await searchPiPointsWithStatus({ term: name, limit: 20 });
+          const matches = new Map(response.results
+            .filter((point) => point.name.toLowerCase() === key && piPointToQueryReference(point))
+            .map((point) => [getProgrammingPiPointKey(point), point]));
+          const [match] = matches.values();
+          if (matches.size === 1 && !response.hasMore && match) {
+            resolved.push(match);
+          } else {
+            failures.push(`${name} (${matches.size > 1 || response.hasMore ? 'busca ambígua' : 'não encontrada'})`);
+          }
+        } catch {
+          failures.push(`${name} (falha na busca)`);
+        }
+      }
+      const latest = latestProgrammingQuery.current;
+      if (latest.programmingQueryContext !== programmingQueryContext) {
+        return;
+      }
+      const points = new Map(latest.programmingPiPoints.map((point) => [getProgrammingPiPointKey(point), point]));
+      const previousCount = points.size;
+      for (const point of resolved) {
+        const key = getProgrammingPiPointKey(point);
+        if (!points.has(key)) {
+          points.set(key, point);
+        }
+      }
+      if (points.size > previousCount) {
+        latest.updateProgrammingQuery([...points.values()]);
+      }
+      setProgrammingTagImportMessage(
+        `${points.size - previousCount} tag(s) adicionada(s). ${resolved.length - (points.size - previousCount)} já na Query.` +
+        (failures.length ? ` Pendências: ${failures.join('; ')}.` : '')
+      );
+    } finally {
+      setProgrammingTagImportRunning(false);
+    }
+  };
 
   const handleManualRefresh = useCallback(() => {
     setTimeSelection((current) => (current.endExpression === '*' ? moveTimeSelectionToNow(current) : current));
@@ -429,6 +515,22 @@ export function App() {
   const [saveFolderSearch, setSaveFolderSearch] = useState('');
   const [expandedFolderUids, setExpandedFolderUids] = useState<string[]>([]);
   const [saveValidationError, setSaveValidationError] = useState('');
+  const [sharingDisplay, setSharingDisplay] = useState(false);
+
+  const handleShareDisplay = useCallback(async () => {
+    if (!dashboardUid || sharingDisplay) return;
+    if (!window.confirm('Qualquer pessoa com o link poderá visualizar os elementos e dados salvos desta tela. Criar ou atualizar o link público?')) return;
+    setSharingDisplay(true);
+    try {
+      const link = await createDisplayShareLink(dashboardUid);
+      window.prompt('Copie o link público do Grafana:', link);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Não foi possível gerar o link. Confira sua permissão de compartilhamento no Grafana.');
+    } finally {
+      setSharingDisplay(false);
+    }
+  }, [dashboardUid, sharingDisplay]);
+
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
   const baselineDocumentFingerprintRef = useRef<string>(
@@ -566,6 +668,7 @@ export function App() {
           return;
         }
         setDocument(savedDocument.document);
+        setTimeSelection(restoreDashboardTimeSelection(savedDocument.document.timeSelection));
         cacheDashboardDocument(uid, savedDocument.document);
         baselineDocumentFingerprintRef.current = serializePersistableDocument(savedDocument.document);
         const savedProgramming = savedDocument.document.programming;
@@ -703,36 +806,17 @@ export function App() {
   );
   const hasPiConnection = piConnection.status === 'connected';
 
-  useEffect(() => {
-    if (!hasPiConnection || programmingPiPoints.length === 0) {
-      setProgrammingPiValues({});
-      return;
-    }
-    let active = true;
-    Promise.all(programmingPiPoints.map(async (point) => {
-      const binding = createPiPointBinding(point);
-      if (!binding) return [getProgrammingPiPointKey(point), undefined] as const;
-      try {
-        return [getProgrammingPiPointKey(point), await getPiPointCurrentValue(binding)] as const;
-      } catch {
-        return [getProgrammingPiPointKey(point), undefined] as const;
-      }
-    })).then((entries) => {
-      if (!active) return;
-      setProgrammingPiValues(Object.fromEntries(entries.filter((entry): entry is [string, PiPointValue] => Boolean(entry[1]))));
-    });
-    return () => { active = false; };
-  }, [hasPiConnection, programmingPiPoints, refreshCount]);
-
-  const programmingPiContexts = useMemo<ProgrammingPiPointContext[]>(() => programmingPiPoints.flatMap((point) => {
-    const value = programmingPiValues[getProgrammingPiPointKey(point)];
-    return [{
-      name: point.name,
-      value: value?.value ?? null,
-      ...(value?.timestamp ? { timestamp: value.timestamp } : {}),
-      unit: value?.unit ?? point.engineeringUnit,
-    }];
-  }), [programmingPiPoints, programmingPiValues]);
+  const programmingQuery = useMemo(() => programmingPiPoints.flatMap((point) => {
+    const reference = piPointToQueryReference(point);
+    return reference ? [reference] : [];
+  }), [programmingPiPoints]);
+  const programmingPiContexts = useProgrammingHistory(
+    programmingQuery,
+    hasPiConnection ? rangeFrom : undefined,
+    rangeTo,
+    programmingDraft.lastValue !== false,
+    refreshCount,
+  );
   const handleAddProgrammingToDisplay = useCallback(() => {
     setDocument((current) => {
       const query = programmingPiPoints.flatMap((point) => {
@@ -743,6 +827,8 @@ export function App() {
         html: programmingDraft.html,
         css: programmingDraft.css,
         javascript: programmingDraft.javascript,
+        lastValue: programmingDraft.lastValue,
+        transparentBackground: programmingDraft.transparentBackground,
         query,
         surface: current.surface,
         existingIds: current.elements.map((item) => item.id),
@@ -855,6 +941,8 @@ export function App() {
     globalThis.history?.replaceState(null, '', `${savedUrl.pathname}${savedUrl.search}`);
   }, []);
 
+  const { startExpression, endExpression } = timeSelection;
+
   const handleSaveDashboard = useCallback(async () => {
     if (!dashboardUid) {
       openSaveAsDialog();
@@ -863,7 +951,10 @@ export function App() {
 
     setSaveState('saving');
     try {
-      const documentToSave = getDocumentWithProgrammingDraft(document, editingProgrammingElementId, programmingDraft);
+      const documentToSave = {
+        ...getDocumentWithProgrammingDraft(document, editingProgrammingElementId, programmingDraft),
+        timeSelection: { startExpression, endExpression },
+      };
       const saved = await savePimsVisionDashboard(documentToSave, dashboardUid, selectedFolderUid);
       setDocument(documentToSave);
       setDashboardUid(saved.uid);
@@ -874,7 +965,7 @@ export function App() {
     } catch {
       setSaveState('error');
     }
-  }, [dashboardUid, document, editingProgrammingElementId, openSaveAsDialog, programmingDraft, selectedFolderUid]);
+  }, [dashboardUid, document, editingProgrammingElementId, endExpression, openSaveAsDialog, programmingDraft, selectedFolderUid, startExpression]);
 
   const handleSaveAsDashboard = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -892,7 +983,11 @@ export function App() {
         return;
       }
 
-      const documentToSave = { ...getDocumentWithProgrammingDraft(document, editingProgrammingElementId, programmingDraft), name: title };
+      const documentToSave = {
+        ...getDocumentWithProgrammingDraft(document, editingProgrammingElementId, programmingDraft),
+        name: title,
+        timeSelection: { startExpression, endExpression },
+      };
       const saved = await savePimsVisionDashboard(documentToSave, undefined, saveFolderUid);
       setDocument(documentToSave);
       setDashboardUid(saved.uid);
@@ -907,7 +1002,7 @@ export function App() {
     } catch {
       setSaveState('error');
     }
-  }, [document, editingProgrammingElementId, programmingDraft, saveFolderUid, saveName, updateDashboardUrl]);
+  }, [document, editingProgrammingElementId, endExpression, programmingDraft, saveFolderUid, saveName, startExpression, updateDashboardUrl]);
 
   if (authenticationState !== 'authenticated') {
     const loginUrl = `/login?redirect=${encodeURIComponent(globalThis.location?.href ?? '')}`;
@@ -945,6 +1040,156 @@ export function App() {
       </div>
     );
   }
+
+  const renderProgrammingQuery = (expanded: boolean) => {
+    const searchId = expanded ? 'programming-pi-system-search-expanded' : 'programming-pi-system-search';
+    return (
+      <div className={expanded ? styles.programmingExpandedQuery : styles.programmingPiSearch}>
+        <div className={styles.assetsSectionHeader}>
+          <button
+            type="button"
+            className={styles.sectionCollapseButton}
+            aria-expanded={isProgrammingPiSearchOpen}
+            aria-controls={searchId}
+            data-testid={expanded ? undefined : "programming-pi-system-toggle"}
+            onClick={() => setIsProgrammingPiSearchOpen((open) => !open)}
+          >
+            <span className={styles.assetsSectionLabel}>PI System</span>
+            <ChevronIcon expanded={isProgrammingPiSearchOpen} />
+          </button>
+          <button
+            type="button"
+            className={isProgrammingPiFiltersOpen ? styles.piFilterButtonActive : styles.piFilterButton}
+            data-testid={expanded ? undefined : "programming-pi-point-filter-toggle"}
+            aria-label="Filtros da pesquisa de PI Points"
+            aria-expanded={isProgrammingPiFiltersOpen}
+            title="Filtros"
+            onClick={() => setIsProgrammingPiFiltersOpen((open) => !open)}
+          >
+            <FilterIcon />
+          </button>
+        </div>
+        {isProgrammingPiSearchOpen && (
+          <div id={searchId} className={styles.piSearchContent}>
+            <PiPointSearch
+              enabled={hasPiConnection}
+              inputId={expanded ? 'programming-expanded-pi-point-input' : undefined}
+              filtersOpen={isProgrammingPiFiltersOpen && expanded === programmingQueryExpanded}
+              onCloseFilters={() => setIsProgrammingPiFiltersOpen(false)}
+              onSelect={(point) => {
+                const next = programmingPiPoints.some((candidate) => getProgrammingPiPointKey(candidate) === getProgrammingPiPointKey(point))
+                  ? programmingPiPoints
+                  : [...programmingPiPoints, point];
+                updateProgrammingQuery(next);
+              }}
+            />
+          </div>
+        )}
+        <div className={styles.programmingQuery} data-testid={expanded ? "programming-pi-query-expanded" : "programming-pi-query"}>
+          <div className={styles.programmingQueryHeader}>
+            <span className={styles.programmingQueryTitle}>
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+                <path d="m8 2 6 3-6 3-6-3 6-3Zm-6 6 6 3 6-3M2 11l6 3 6-3" />
+              </svg>
+              Query ({programmingPiPoints.length})
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={programmingDraft.lastValue !== false}
+              className={styles.programmingLastValue}
+              onClick={() => commitProgrammingDraft({ ...programmingDraft, lastValue: programmingDraft.lastValue === false })}
+            >
+              Last Value
+              <span className={styles.programmingSwitchTrack} aria-hidden="true" />
+            </button>
+            {!expanded && (
+              <ProgrammingExpandButton
+                label="Expandir Query"
+                onClick={() => {
+                  setIsProgrammingPiFiltersOpen(false);
+                  setProgrammingQueryExpanded(true);
+                }}
+              />
+            )}
+          </div>
+          <details className={styles.programmingTagImport}>
+            <summary>Colar lista de tags</summary>
+            <textarea
+              aria-label="Lista de tags, uma por linha"
+              placeholder="Uma tag por linha"
+              rows={3}
+              value={programmingTagList}
+              disabled={programmingTagImportRunning}
+              onChange={(event) => {
+                setProgrammingTagList(event.target.value);
+                setProgrammingTagImportMessage('');
+              }}
+            />
+            <button
+              type="button"
+              disabled={!hasPiConnection || !programmingTagList.trim() || programmingTagImportRunning}
+              className={styles.programmingImportButton}
+              onClick={importProgrammingTags}
+            >
+              {programmingTagImportRunning ? 'Buscando tags…' : 'Adicionar tags'}
+            </button>
+            <div role="status" className={styles.programmingImportStatus}>{programmingTagImportMessage}</div>
+          </details>
+          {programmingPiPoints.length === 0 ? (
+            <span className={styles.programmingQueryEmpty}>Selecione tags na pesquisa para adicioná-las à consulta.</span>
+          ) : (
+            <>
+              <div className={styles.programmingQueryActions}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={selectedProgrammingCount === programmingPiPoints.length}
+                    onChange={(event) => setSelectedProgrammingTags(event.target.checked ? programmingPiPoints.map(getProgrammingPiPointKey) : [])}
+                  />
+                  Selecionar todas
+                </label>
+                <button type="button" disabled={selectedProgrammingCount === 0} onClick={() => removeProgrammingTags(selectedProgrammingTags)}>
+                  Remover selecionadas ({selectedProgrammingCount})
+                </button>
+              </div>
+              <ul className={styles.programmingQueryList}>
+                {programmingPiPoints.map((point) => {
+                  const key = getProgrammingPiPointKey(point);
+                  return (
+                    <li key={key}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          aria-label={`Selecionar ${point.name}`}
+                          checked={selectedProgrammingTags.has(key)}
+                          onChange={(event) => {
+                            if (event.target.checked) {
+                              selectedProgrammingTags.add(key);
+                            } else {
+                              selectedProgrammingTags.delete(key);
+                            }
+                            setSelectedProgrammingTags([...selectedProgrammingTags]);
+                          }}
+                        />
+                        <span title={point.name}>{point.name}</span>
+                      </label>
+                      <button type="button" title={`Remover ${point.name}`} aria-label={`Remover ${point.name} da consulta`} onClick={() => removeProgrammingTags(new Set([key]))}>×</button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </div>
+        {programmingPiPoints.length > 0 && (
+          <p className={styles.programmingPiHint}>
+            Use window.pimsVision.piPoints ou window.pimsVision.piPointsByName no JavaScript.
+          </p>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -1024,6 +1269,9 @@ export function App() {
               disabled={saveState === 'saving'}
               onClick={openSaveAsDialog}
             >Salvar como</button>
+            <button type="button" className={styles.saveAsButton} disabled={!dashboardUid || sharingDisplay || saveState === 'saving'} onClick={handleShareDisplay}>
+              {sharingDisplay ? 'Gerando link…' : 'Compartilhar'}
+            </button>
             {saveState !== 'idle' && (
               <span className={saveState === 'error' ? styles.saveError : styles.saveStatus} role="status">
                 {saveState === 'saved' ? 'Salvo no Grafana' : saveState === 'error' ? 'Não foi possível salvar' : ''}
@@ -1255,75 +1503,23 @@ export function App() {
                   document={programmingDraft}
                   onDocumentChange={commitProgrammingDraft}
                   onApply={handleProgrammingApply}
-                  onAddToDisplay={editingProgrammingElementId ? undefined : handleAddProgrammingToDisplay}
+                  onAddToDisplay={handleAddProgrammingToDisplay}
                   beforeEditor={activeModule === 'programming' ? (
-                    <div className={styles.programmingPiSearch}>
-                      <div className={styles.assetsSectionHeader}>
-                        <button
-                          type="button"
-                          className={styles.sectionCollapseButton}
-                          aria-expanded={isProgrammingPiSearchOpen}
-                          aria-controls="programming-pi-system-search"
-                          data-testid="programming-pi-system-toggle"
-                          onClick={() => setIsProgrammingPiSearchOpen((open) => !open)}
+                    <>
+                      <div hidden={programmingQueryExpanded}>{renderProgrammingQuery(false)}</div>
+                      {programmingQueryExpanded && (
+                        <ProgrammingDialog
+                          title="Query"
+                          className={visualizationTheme === 'light' ? styles.themeLight : styles.themeDark}
+                          onDismiss={() => {
+                            setIsProgrammingPiFiltersOpen(false);
+                            setProgrammingQueryExpanded(false);
+                          }}
                         >
-                          <span className={styles.assetsSectionLabel}>PI System</span>
-                          <ChevronIcon expanded={isProgrammingPiSearchOpen} />
-                        </button>
-                        <button
-                          type="button"
-                          className={isProgrammingPiFiltersOpen ? styles.piFilterButtonActive : styles.piFilterButton}
-                          data-testid="programming-pi-point-filter-toggle"
-                          aria-label="Filtros da pesquisa de PI Points"
-                          aria-expanded={isProgrammingPiFiltersOpen}
-                          title="Filtros"
-                          onClick={() => setIsProgrammingPiFiltersOpen((open) => !open)}
-                        >
-                          <FilterIcon />
-                        </button>
-                      </div>
-                      {isProgrammingPiSearchOpen && (
-                        <div id="programming-pi-system-search" className={styles.piSearchContent}>
-                          <PiPointSearch
-                            enabled={hasPiConnection}
-                            filtersOpen={isProgrammingPiFiltersOpen}
-                            onCloseFilters={() => setIsProgrammingPiFiltersOpen(false)}
-                            onSelect={(point) => {
-                              const next = programmingPiPoints.some((candidate) => getProgrammingPiPointKey(candidate) === getProgrammingPiPointKey(point))
-                                ? programmingPiPoints
-                                : [...programmingPiPoints, point];
-                              updateProgrammingQuery(next);
-                            }}
-                          />
-                        </div>
+                          {renderProgrammingQuery(true)}
+                        </ProgrammingDialog>
                       )}
-                      <div className={styles.programmingQuery} data-testid="programming-pi-query">
-                        <span className={styles.programmingQueryTitle}>Query ({programmingPiPoints.length})</span>
-                        {programmingPiPoints.length === 0 ? (
-                          <span className={styles.programmingQueryEmpty}>Selecione tags na pesquisa para adicioná-las à consulta.</span>
-                        ) : (
-                          <ul className={styles.programmingQueryList}>
-                            {programmingPiPoints.map((point) => (
-                              <li key={getProgrammingPiPointKey(point)}>
-                                <span title={point.name}>{point.name}</span>
-                                <button
-                                  type="button"
-                                  aria-label={`Remover ${point.name} da consulta`}
-                                  onClick={() => updateProgrammingQuery(programmingPiPoints.filter(
-                                    (candidate) => getProgrammingPiPointKey(candidate) !== getProgrammingPiPointKey(point),
-                                  ))}
-                                >×</button>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                      <p className={styles.programmingPiHint}>
-                        {programmingPiPoints.length > 0
-                          ? 'Use window.pimsVision.piPoints ou window.pimsVision.piPointsByName no JavaScript.'
-                          : 'Selecione tags para disponibilizá-las no preview.'}
-                      </p>
-                    </div>
+                    </>
                   ) : null}
                 /></Suspense>}
               </div>
@@ -1404,7 +1600,8 @@ export function App() {
             {loadedModulesRef.current.has('programming') && <Suspense fallback={<p>Carregando Programming...</p>}><ProgrammingPanel
               variant="preview"
               appliedDocument={editingProgrammingElementId ? programmingDraft : programmingApplied}
-              piPoints={programmingPiContexts}
+              piPoints={programmingPiContexts.points}
+              historyStatus={programmingPiContexts.status}
             /></Suspense>}
           </div>
         </main>
@@ -2185,6 +2382,16 @@ const getStyles = (theme: GrafanaTheme2) => ({
     padding: ${theme.spacing(0.75, 1, 0.25)};
     border-bottom: 1px solid var(--border-color);
   `,
+  programmingExpandedQuery: css`
+    display: flex;
+    flex-direction: column;
+    gap: ${theme.spacing(1)};
+    max-height: 65dvh;
+    overflow-y: auto;
+    padding: 2px;
+
+    ul { max-height: min(32dvh, 280px); }
+  `,
   programmingPiHint: css`
     margin: 0;
     color: var(--text-secondary);
@@ -2200,7 +2407,114 @@ const getStyles = (theme: GrafanaTheme2) => ({
     border-radius: 4px;
     background: var(--surface-secondary);
   `,
+  programmingQueryHeader: css`
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: ${theme.spacing(0.5, 1)};
+  `,
+  programmingLastValue: css`
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 26px;
+    padding: 2px 0 2px 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 11px;
+
+    &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    &[aria-checked="true"] > span {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    &[aria-checked="true"] > span::after { transform: translateX(12px); background: var(--accent-contrast); }
+  `,
+  programmingSwitchTrack: css`
+    position: relative;
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 30px;
+    height: 17px;
+    box-sizing: border-box;
+    border: 1px solid var(--text-secondary);
+    border-radius: 12px;
+    background: var(--button-bg);
+
+    &::after {
+      content: '';
+      position: absolute;
+      left: 2px;
+      top: 2px;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--text-secondary);
+    }
+  `,
+  programmingTagImport: css`
+    min-width: 0;
+    border-top: 1px solid var(--border-color);
+
+    summary {
+      margin-top: ${theme.spacing(0.5)};
+      padding: ${theme.spacing(0.5, 0.75)};
+      border-radius: 4px;
+      background: var(--button-bg);
+      cursor: pointer;
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    textarea {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      min-height: 54px;
+      padding: ${theme.spacing(0.75)};
+      resize: vertical;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      background: var(--input-bg);
+      color: var(--text-primary);
+      font: inherit;
+      font-size: 12px;
+    }
+    textarea:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+  `,
+  programmingImportButton: css`
+    display: block;
+    margin-block: ${theme.spacing(0.75, 0.5)};
+    margin-inline-start: auto;
+    padding: ${theme.spacing(0.5, 1)};
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background: var(--button-bg);
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+
+    &:hover:not(:disabled) { background: var(--button-hover); }
+    &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    &:disabled { opacity: 0.5; cursor: default; }
+  `,
+  programmingImportStatus: css`
+    overflow-wrap: anywhere;
+    color: var(--text-secondary);
+    font-size: 11px;
+    &:empty { display: none; }
+  `,
   programmingQueryTitle: css`
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     color: var(--text-primary);
     font-size: 12px;
     font-weight: ${theme.typography.fontWeightMedium};
@@ -2209,6 +2523,27 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: var(--text-secondary);
     font-size: 11px;
     line-height: 1.35;
+  `,
+  programmingQueryActions: css`
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 11px;
+
+    label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+    input { margin: 0; accent-color: var(--accent); }
+    button {
+      min-height: 24px;
+      padding: 2px 5px;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      color: var(--text-primary);
+      background: var(--button-bg);
+      cursor: pointer;
+      &:disabled { opacity: 0.5; cursor: default; }
+    }
   `,
   programmingQueryList: css`
     display: flex;
@@ -2231,10 +2566,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
       background: var(--button-bg);
       font-size: 11px;
     }
+    label { display: flex; flex: 1; align-items: center; min-width: 0; gap: 5px; cursor: pointer; }
+    input { flex: 0 0 auto; margin: 0; accent-color: var(--accent); }
     span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     button {
-      width: 20px;
-      height: 20px;
+      flex: 0 0 28px;
+      width: 28px;
+      height: 28px;
       padding: 0;
       border: 0;
       border-radius: 3px;
@@ -2243,6 +2581,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
       cursor: pointer;
       font-size: 16px;
       line-height: 1;
+      &:focus-visible { outline: 2px solid var(--accent); }
       &:hover { color: var(--text-primary); background: var(--button-hover); }
     }
   `,

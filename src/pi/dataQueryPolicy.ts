@@ -4,6 +4,11 @@ export const DATA_QUERY_BATCH_WINDOW_MS = 40;
 // com até dez batches efetivos ao abrir displays com muitas tags.
 export const DATA_QUERY_MAX_TARGETS = 50;
 export const DATA_QUERY_MAX_CONCURRENT_BATCHES = 3;
+// StreamSets Plot uses repeated WebIds in a GET URL. Keep batches small enough
+// for conservative proxy/server URL limits while still removing per-tag fan-out.
+export const PLOT_STREAMSET_MAX_WEB_IDS = 20;
+export const PLOT_STREAMSET_MAX_URL_LENGTH = 6000;
+export const PLOT_STREAMSET_TIMEOUT_MS = 10_000;
 // A primeira consulta também resolve e armazena os WebIDs. No ambiente real ela
 // pode ultrapassar 8 s mesmo quando a resposta é válida; cancelar cedo provoca
 // divisão do lote e várias reconsultas, aumentando muito o tempo total.

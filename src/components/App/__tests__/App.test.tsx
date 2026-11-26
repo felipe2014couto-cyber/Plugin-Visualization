@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createTheme } from '@grafana/data';
 import {
   checkPiConnection,
@@ -10,6 +10,7 @@ import {
   type PiPointValue,
 } from '../../../pi';
 import { createDisplayDocument } from '../../../display';
+import { createProgramming } from '../../../display/createProgramming';
 import { App, loadFinalTrendForRange, VISUALIZATION_THEME_STORAGE_KEY } from '../App';
 
 const mockGetBackendSrv = jest.fn();
@@ -508,9 +509,61 @@ describe('App', () => {
     expect(screen.getByTestId('programming-html-editor')).toBeInTheDocument();
     expect(screen.getByTestId('programming-pi-system-toggle')).toHaveAttribute('aria-expanded', 'true');
 
+    const lastValue = screen.getByRole('switch', { name: 'Last Value' });
+    expect(lastValue).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(lastValue);
+    expect(lastValue).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(lastValue);
+    expect(lastValue).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expandir Query' }));
+    const queryDialog = within(screen.getByRole('dialog', { name: 'Query' }));
+    expect(queryDialog.getByText('Query (0)')).toBeInTheDocument();
+    expect(queryDialog.getByRole('textbox', { name: 'Pesquisar no PI System' })).toBeInTheDocument();
+    fireEvent.click(queryDialog.getByRole('switch', { name: 'Last Value' }));
+    fireEvent.click(queryDialog.getByRole('button', { name: 'Close dialogue' }));
+    expect(screen.getByRole('switch', { name: 'Last Value' })).toHaveAttribute('aria-checked', 'false');
+
     fireEvent.click(screen.getByTestId('programming-pi-system-toggle'));
     expect(screen.getByTestId('programming-pi-system-toggle')).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('remove tags individualmente e em massa na Query compartilhada', async () => {
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=programming-remove-tags');
+    const initial = createDisplayDocument({ name: 'Remover tags' });
+    const query = ['TAG_A', 'TAG_B', 'TAG_C', 'TAG_D'].map((name) => ({
+      name,
+      binding: { dataSourceUid: 'ds', serverPath: 'pims', pointName: name },
+    }));
+    const get = mockGetBackendSrv.getMockImplementation()!;
+    mockGetBackendSrv.mockImplementation((url: string) => url === '/api/dashboards/uid/programming-remove-tags'
+      ? Promise.resolve({ dashboard: { pimsVision: { ...initial, programming: { type: 'programming', html: '<div />', css: '', javascript: '', query } } } })
+      : get(url));
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Programming' }));
+    const sidebar = within(await screen.findByTestId('programming-pi-query'));
+    fireEvent.click(sidebar.getByRole('button', { name: 'Remover TAG_A da consulta' }));
+    expect(sidebar.getByText('Query (3)')).toBeInTheDocument();
+
+    fireEvent.click(sidebar.getByRole('button', { name: 'Expandir Query' }));
+    const expanded = within(screen.getByRole('dialog', { name: 'Query' }));
+    fireEvent.click(expanded.getByRole('checkbox', { name: 'Selecionar TAG_B' }));
+    fireEvent.click(expanded.getByRole('checkbox', { name: 'Selecionar TAG_C' }));
+    fireEvent.click(expanded.getByRole('button', { name: 'Remover selecionadas (2)' }));
+    expect(expanded.getByText('Query (1)')).toBeInTheDocument();
+    expect(expanded.getByText('TAG_D')).toBeInTheDocument();
+
+    fireEvent.click(expanded.getByRole('checkbox', { name: 'Selecionar todas' }));
+    fireEvent.click(expanded.getByRole('button', { name: 'Remover selecionadas (1)' }));
+    fireEvent.click(expanded.getByRole('button', { name: 'Close dialogue' }));
+    expect(sidebar.getByText('Query (0)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('pims-vision-save-dashboard'));
+    await waitFor(() => expect(mockPostBackendSrv).toHaveBeenCalledTimes(1));
+    expect(mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.programming.query).toEqual([]);
+  }, 20_000);
 
   it('adiciona o Programming pronto como elemento persistente do Display', async () => {
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
@@ -522,5 +575,35 @@ describe('App', () => {
 
     expect(screen.getByTestId('display-editor')).toBeInTheDocument();
     expect(document.querySelector('[data-element-type="programming"]')).not.toBeNull();
+  });
+
+  it('permite adicionar um Programming novo durante a edição sem substituir o existente', async () => {
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=programming-add-existing');
+    const initial = createDisplayDocument({ name: 'Adicionar Programming' });
+    const existing = createProgramming({
+      id: 'existing-programming',
+      html: '<div>Original</div>',
+      css: '',
+      javascript: '',
+      surface: initial.surface,
+    });
+    const dashboard = { ...initial, elements: [existing] };
+    const get = mockGetBackendSrv.getMockImplementation()!;
+    mockGetBackendSrv.mockImplementation((url: string) => url === '/api/dashboards/uid/programming-add-existing'
+      ? Promise.resolve({ dashboard: { pimsVision: dashboard } })
+      : get(url));
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+
+    render(<App />);
+    const existingElement = await screen.findByTestId('display-element-existing-programming');
+    fireEvent.contextMenu(existingElement);
+    fireEvent.click(await screen.findByTestId('context-menu-edit-programming'));
+
+    expect(await screen.findByTestId('programming-add-to-display')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('programming-add-to-display'));
+
+    expect(screen.getByTestId('display-editor')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-testid^="display-element-"][data-element-type="programming"]')).toHaveLength(2);
+    expect(document.querySelector('[data-element-id="existing-programming"]')).toBeInTheDocument();
   });
 });

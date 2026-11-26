@@ -176,7 +176,7 @@ function fireDragEvent(target: Element, type: 'dragover' | 'drop', dataTransfer:
 describe('DisplayEditor - drop de PI Point', () => {
   const searchMock = searchPiPointsWithStatus as jest.MockedFunction<typeof searchPiPointsWithStatus>;
 
-  it.each<PiPointDropSymbolType>(['value', 'trend', 'gauge', 'bar'])(
+  it.each<PiPointDropSymbolType>(['value', 'trend', 'gauge', 'bar', 'bar-chart', 'table', 'xy-plot'])(
     'cria %s vinculado na posição solta e registra no histórico',
     (type) => {
       render(<Harness type={type} />);
@@ -187,6 +187,14 @@ describe('DisplayEditor - drop de PI Point', () => {
       fireDragEvent(wrapper, 'dragover', dataTransfer);
       expect(screen.getByTestId('pi-point-drag-preview')).toHaveAttribute('data-valid', 'true');
       fireDragEvent(wrapper, 'drop', dataTransfer);
+
+      if (type === 'xy-plot') {
+        expect(readDocument().elements[0].type).toBe(type);
+        expect(readDocument().elements[0].properties).toMatchObject({ xBinding: { pointName: 'SINUSOID' } });
+        fireEvent.click(screen.getByTestId('display-undo'));
+        expect(readDocument().elements).toHaveLength(0);
+        return;
+      }
 
       const element = screen.getByTestId(/^display-element-/);
       expect(element).toHaveAttribute('data-element-type', type);

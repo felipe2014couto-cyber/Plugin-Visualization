@@ -852,6 +852,15 @@ export function DisplayEditor({
     }
   }, []);
 
+  const revealInsertedTrend = useCallback((element: ElementGeometry) => {
+    const wrapper = surfaceWrapperRef.current;
+    if (wrapper && wrapper.clientWidth > 16 && wrapper.clientHeight > 16) {
+      const fitZoom = Math.min((wrapper.clientWidth - 16) / element.width, (wrapper.clientHeight - 16) / element.height);
+      setSurfaceZoom((zoom) => Math.min(zoom, Math.max(DISPLAY_ZOOM_MIN, fitZoom)));
+    }
+    setSurfaceViewCenter({ x: element.x + element.width / 2, y: element.y + element.height / 2 });
+  }, []);
+
   const handlePiPointDrop = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     setPiPointDragPreview(null);
     if (mode !== 'edit' || !onChangeRef.current) {
@@ -948,6 +957,9 @@ export function DisplayEditor({
                   : dropSymbolType === 'xy-plot' ? appendXYPlot(currentDocument, positioned as XYPlotElement)
                     : appendBar(currentDocument, positioned as BarElement);
         commitDocument(nextDocument);
+        if (dropSymbolType === 'trend') {
+          revealInsertedTrend(positioned);
+        }
         dispatch({ type: 'SELECT', elementId: positioned.id });
         return;
       } catch (error) {
@@ -1094,6 +1106,7 @@ export function DisplayEditor({
       case 'trend': {
         const element = positionElementAt(createTrend(createOptions), point!, currentDocument);
         commitDocument(appendTrend(currentDocument, element));
+        revealInsertedTrend(element);
         dispatch({ type: 'SELECT', elementId: element.id });
         break;
       }
@@ -1148,7 +1161,7 @@ export function DisplayEditor({
         break;
       }
     }
-  }, [commitDocument, dispatch, dropSymbolType, mode, selectedPiPoint, surfaceZoom]);
+  }, [revealInsertedTrend, commitDocument, dispatch, dropSymbolType, mode, selectedPiPoint, surfaceZoom]);
 
   const handleModeChange = useCallback(
     (nextMode: DisplayEditorMode) => {
@@ -2292,6 +2305,9 @@ export function DisplayEditor({
             loadTrend={loadTrend}
             trendRefreshKey={trendRefreshKey}
             trendTimeRange={trendTimeRange}
+            timeRangeIsLive={timeSelection ? timeSelection.endExpression === '*' : true}
+            loadHistoricalValues={loadInterpolatedData}
+            loadTableHistorical={loadInterpolatedData}
             onTrendOpen={handleTrendOpen}
             onTrendContextMenu={handleTrendContextMenu}
             onTrendLegendContextMenu={handleTrendLegendInfo}

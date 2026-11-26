@@ -164,6 +164,27 @@ it('calcula TimeEq usando states quando points está vazio', async () => {
   expect(evaluate(expression)).toBe('15');
 });
 
+it('avalia TimeEq com expressão de tempo contendo funções e parênteses aninhados', async () => {
+  query.mockResolvedValue({ [key]: { status: 'success', series: {
+    pointName: 'SINUSOID', points: [], states: [
+      { time: Date.now() - 20_000, value: 'On' },
+      { time: Date.now() - 10_000, value: 'Off' },
+    ],
+  } } });
+  const calculation = {
+    id: 'nested-time',
+    name: 'Período calculado',
+    expression: 'TimeEq(SINUSOID, t-(86400*(Day(*)-0.95833333333333333)), *, "On")',
+    inputs: [{ name: 'SINUSOID', binding }],
+  };
+  const values = new Map([['SINUSOID', 1]]);
+
+  expect(evaluateCalculation(calculation, values).status).toBe('loading');
+  await Promise.all(globalHistoricalPromiseLock.values());
+  expect(evaluateCalculation(calculation, values)).toMatchObject({ status: 'success' });
+  expect(query).toHaveBeenCalledTimes(1);
+});
+
 it('calcula Find* numérico com cruzamento contínuo e preserva a igualdade', async () => {
   const base = Date.now() + 60_000;
   const start = new Date(base - 30_000).toISOString();

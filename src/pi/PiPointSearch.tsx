@@ -10,6 +10,7 @@ type SearchStatus = 'idle' | 'loading' | 'success' | 'empty' | 'error';
 
 export interface PiPointSearchProps {
   enabled: boolean;
+  inputId?: string;
   onSelect?: (result: PiPointSearchResult) => void;
   onInsert?: (result: PiPointSearchResult) => void;
   filtersOpen?: boolean;
@@ -19,6 +20,7 @@ export interface PiPointSearchProps {
 
 export function PiPointSearch({
   enabled,
+  inputId = 'pi-point-search-input',
   onSelect,
   onInsert,
   filtersOpen = false,
@@ -74,12 +76,12 @@ export function PiPointSearch({
   return (
     <section className={styles.container} data-testid="pi-point-search">
       <form className={styles.form} onSubmit={handleSubmit}>
-        <label className={styles.label} htmlFor="pi-point-search-input">
+        <label className={styles.label} htmlFor={inputId}>
           Pesquisar no PI System
         </label>
         <div className={styles.inputRow}>
           <input
-            id="pi-point-search-input"
+            id={inputId}
             className={styles.input}
             data-testid="pi-point-search-input"
             value={term}

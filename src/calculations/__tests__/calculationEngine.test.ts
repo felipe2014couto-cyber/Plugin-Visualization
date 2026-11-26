@@ -33,6 +33,12 @@ describe('parsePiTimeMs', () => {
 });
 
 describe('calculationEngine', () => {
+  it('retorna erro de TimeEq inválido sem interromper o renderizador', () => {
+    const invalid = { ...calculation, expression: "TimeEq(Vazao_01, '-8h', '*')", inputs: [calculation.inputs[0]] };
+    const result = evaluateCalculation(invalid, new Map([['Vazao_01', 25]]));
+    expect(result).toMatchObject({ status: 'error', error: expect.objectContaining({ message: expect.stringContaining('TimeEq exige 4 parâmetros') }) });
+  });
+
   it('avalia Delay scan a scan no mesmo contexto PE, sem repetir scan duplicado', () => {
     const scheduled = { ...calculation, id: 'delay', expression: 'Delay(Vazao_01, 1, 2)', inputs: [calculation.inputs[0]], schedule: { type: 'clock' as const, intervalSeconds: 60, anchor: '2026-01-01T00:00:00Z' } };
     const scans = buildClockEvaluationSequence(scheduled.schedule, Date.parse(scheduled.schedule.anchor), Date.parse(scheduled.schedule.anchor) + 120_000);

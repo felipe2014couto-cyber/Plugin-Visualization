@@ -59,6 +59,22 @@ describe('TrendRuntime', () => {
     runtime.stop();
   });
 
+  it('conclui Trend de atributo AF usando a mesma chave do loader', async () => {
+    const afBinding = { ...binding, afElementPath: '\\Area\\Asset', pointName: 'Temperature' };
+    const key = 'ds\u0000pims\u0000\\Area\\Asset\u0000Temperature';
+    const series = { pointName: 'Temperature', points: [{ time: 1, value: 42 }] };
+    const load: LoadTrendSeries = jest.fn(async () => ({ [key]: { status: 'success' as const, series } }));
+    const states: Array<Map<string, TrendRuntimeState>> = [];
+    const runtime = new TrendRuntime(load, (next) => states.push(next));
+
+    runtime.setConsumers([consumer('af-trend', afBinding)]);
+    await flushBatch();
+    await Promise.resolve();
+
+    expect(states[states.length - 1]?.get('af-trend')).toEqual({ status: 'success', data: series });
+    runtime.stop();
+  });
+
   it('não cria atualização espontânea enquanto uma consulta está pendente', async () => {
     const resolvers: Array<(value: Record<string, { status: 'success'; series: { pointName: string; points: Array<{ time: number; value: number }> } }>) => void> = [];
     const load = jest.fn(() => new Promise<Record<string, { status: 'success'; series: { pointName: string; points: Array<{ time: number; value: number }> } }>>((resolve) => {

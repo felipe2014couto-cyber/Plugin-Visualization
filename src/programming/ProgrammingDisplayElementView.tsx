@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useMemo } from 'react';
+import { useProgrammingHistory } from './useProgrammingHistory';
 import type { ProgrammingElement } from '../display/createProgramming';
 import type { ValueRuntimeState } from '../display/runtime/valueRuntime';
 import { ProgrammingPreview } from './ProgrammingPreview';
@@ -8,13 +9,22 @@ export interface ProgrammingDisplayElementViewProps {
   element: ProgrammingElement;
   runtimeStates: ReadonlyMap<string, ValueRuntimeState>;
   editable: boolean;
+  range?: { from: number; to: number };
+  refreshKey?: string;
 }
 
 export function getProgrammingConsumerId(elementId: string, index: number): string {
   return `${elementId}:programming:${index}`;
 }
 
-export function ProgrammingDisplayElementView({ element, runtimeStates, editable }: ProgrammingDisplayElementViewProps) {
+export function ProgrammingDisplayElementView({ element, runtimeStates, editable, range, refreshKey }: ProgrammingDisplayElementViewProps) {
+  const history = useProgrammingHistory(element.properties.query, range?.from, range?.to, element.properties.lastValue !== false, refreshKey);
+  const previewDocument = useMemo(() => ({
+    type: 'programming' as const,
+    html: element.properties.html,
+    css: element.properties.css,
+    javascript: element.properties.javascript,
+  }), [element.properties.html, element.properties.css, element.properties.javascript]);
   const piPoints: ProgrammingPiPointContext[] = element.properties.query.flatMap((item, index) => {
     const state = runtimeStates.get(getProgrammingConsumerId(element.id, index));
     return [{
@@ -35,13 +45,11 @@ export function ProgrammingDisplayElementView({ element, runtimeStates, editable
       >
         <div style={{ width: '100%', height: '100%', overflow: 'hidden' }}>
           <ProgrammingPreview
-            document={{
-              type: 'programming',
-              html: element.properties.html,
-              css: element.properties.css,
-              javascript: element.properties.javascript,
-            }}
-            piPoints={piPoints}
+            fill
+            transparentBackground={element.properties.transparentBackground === true}
+            document={previewDocument}
+            piPoints={range ? history.points : piPoints}
+            status={range ? history.status : undefined}
           />
         </div>
       </foreignObject>

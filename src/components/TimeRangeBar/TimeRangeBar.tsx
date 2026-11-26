@@ -3,9 +3,11 @@ import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { useStyles2 } from '@grafana/ui';
 import {
+  formatAbsoluteTime,
   formatPreciseDuration,
   formatRelativeDuration,
   moveTimeSelectionToNow,
+  parseTimeExpression,
   resolveTimeSelection,
   shiftTimeSelection,
   type DisplayTimeSelection,
@@ -39,12 +41,13 @@ export function TimeRangeBar({
   const [endExpression, setEndExpression] = useState(selection.endExpression);
   const [error, setError] = useState(false);
   const [quickRangesOpen, setQuickRangesOpen] = useState(false);
+  const [customDuration, setCustomDuration] = useState('');
+  const [durationError, setDurationError] = useState(false);
 
   useEffect(() => {
     setStartExpression(selection.startExpression);
     setEndExpression(selection.endExpression);
     setError(false);
-    setQuickRangesOpen(false);
   }, [selection]);
 
   const apply = (event?: FormEvent) => {
@@ -55,11 +58,18 @@ export function TimeRangeBar({
       return;
     }
     setError(false);
+    setQuickRangesOpen(false);
     onChange(next);
   };
 
-  const shift = (direction: -1 | 1) => onChange(shiftTimeSelection(selection, direction));
-  const now = () => onChange(moveTimeSelectionToNow(selection));
+  const shift = (direction: -1 | 1) => {
+    setQuickRangesOpen(false);
+    onChange(shiftTimeSelection(selection, direction));
+  };
+  const now = () => {
+    setQuickRangesOpen(false);
+    onChange(moveTimeSelectionToNow(selection));
+  };
   const duration = preciseDuration
     ? formatPreciseDuration(selection.range.to - selection.range.from)
     : formatRelativeDuration(selection.range.to - selection.range.from);
@@ -69,6 +79,24 @@ export function TimeRangeBar({
       onChange(next);
       setQuickRangesOpen(false);
     }
+  };
+
+  const applyCustomDuration = () => {
+    const expression = customDuration.trim().toLowerCase().replace(/^(\d+)\s+(?=[a-z])/, '$1');
+    const end = selection.range.to;
+    const start = /^(?:[1-9]\d*)(?:s|m|h|d|w|mo)$/.test(expression)
+      ? parseTimeExpression(`*-${expression}`, end)
+      : undefined;
+    if (start === undefined || !Number.isFinite(new Date(start).getTime()) || start >= end) {
+      setDurationError(true);
+      return;
+    }
+    onChange({
+      startExpression: selection.endExpression === '*' ? `*-${expression}` : formatAbsoluteTime(start),
+      endExpression: selection.endExpression,
+      range: { from: start, to: end },
+    });
+    setQuickRangesOpen(false);
   };
 
   const isPres = presentationMode;
@@ -82,6 +110,29 @@ export function TimeRangeBar({
     >
       {quickRangesOpen && (
         <div className={`${styles.quickRanges} ${compact || isPres ? styles.compactQuickRanges : ''}`} role="group" aria-label="Períodos rápidos" data-testid="time-range-presets">
+          <input
+            className={styles.customDuration}
+            aria-label="Duração personalizada"
+            aria-invalid={durationError}
+            placeholder="Ex.: 45m"
+            autoFocus
+            value={customDuration}
+            onChange={(event) => {
+              setCustomDuration(event.target.value);
+              setDurationError(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                applyCustomDuration();
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                setQuickRangesOpen(false);
+              }
+            }}
+          />
+          <button type="button" className={styles.quickRange} onClick={applyCustomDuration}>Aplicar</button>
+          {durationError && <span className={styles.error} role="alert">Use uma duração como 45m ou 2h.</span>}
           {QUICK_RANGES.map((quickRange) => {
             const selected = selection.endExpression === '*' && selection.startExpression === `*-${quickRange.expression}`;
             return (
@@ -119,7 +170,13 @@ export function TimeRangeBar({
           title="Selecionar duração do período"
           aria-label="Selecionar duração do período"
           aria-expanded={quickRangesOpen}
-          onClick={() => setQuickRangesOpen((open) => !open)}
+          onClick={() => {
+            if (!quickRangesOpen) {
+              setCustomDuration('');
+              setDurationError(false);
+            }
+            setQuickRangesOpen(!quickRangesOpen);
+          }}
         >
           {duration}
         </button>
@@ -170,10 +227,14 @@ const getStyles = (_theme: GrafanaTheme2) => ({
     position: absolute;
     z-index: 4;
     left: 50%;
-    top: -41px;
+    bottom: 100%;
+    max-width: 100%;
+    width: max-content;
+    box-sizing: border-box;
     transform: translateX(-50%);
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 5px;
     padding: 5px 7px;
     border: 1px solid var(--accent);
@@ -183,8 +244,22 @@ const getStyles = (_theme: GrafanaTheme2) => ({
   `,
   compactQuickRanges: css`
     top: calc(100% + 1px);
+    bottom: auto;
     border-top: 0;
     border-bottom: 1px solid var(--accent);
+  `,
+  customDuration: css`
+    width: 96px;
+    height: 31px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-primary);
+    background: var(--input-bg);
+
+    &:focus { outline-color: var(--accent); }
+    &[aria-invalid="true"] { border-color: var(--danger); }
   `,
   quickRange: css`
     min-width: 52px;

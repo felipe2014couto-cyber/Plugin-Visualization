@@ -16,6 +16,8 @@ export interface ProgrammingProperties extends Record<string, unknown> {
   html: string;
   css: string;
   javascript: string;
+  lastValue?: boolean;
+  transparentBackground?: boolean;
   query: ProgrammingQueryItem[];
 }
 
@@ -25,6 +27,8 @@ export interface CreateProgrammingOptions {
   html: string;
   css: string;
   javascript: string;
+  lastValue?: boolean;
+  transparentBackground?: boolean;
   query?: ProgrammingQueryItem[];
   id?: string;
   x?: number;
@@ -55,6 +59,8 @@ export function createProgramming(options: CreateProgrammingOptions): Programmin
       html: options.html,
       css: options.css,
       javascript: options.javascript,
+      lastValue: options.lastValue ?? true,
+      ...(options.transparentBackground === undefined ? {} : { transparentBackground: options.transparentBackground }),
       query: (options.query ?? []).map((item) => ({ ...item, binding: { ...item.binding } })),
     },
   };

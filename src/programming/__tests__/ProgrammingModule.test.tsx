@@ -1,23 +1,71 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { ProgrammingPanel } from '../ProgrammingModule';
-import { buildProgrammingSrcDoc } from '../ProgrammingPreview';
+import { buildProgrammingSrcDoc, ProgrammingPreview } from '../ProgrammingPreview';
+
+jest.mock('@grafana/ui', () => ({
+  ...jest.requireActual('@grafana/ui'),
+  CodeEditor: ({ value, onChange, monacoOptions }: {
+    value: string;
+    onChange: (value: string) => void;
+    monacoOptions: { ariaLabel: string };
+  }) => <textarea aria-label={monacoOptions.ariaLabel} value={value} onChange={(event) => onChange(event.target.value)} />,
+}));
 
 describe('ProgrammingModule', () => {
   it('exibe os três editores e aplica o HTML ao preview isolado', () => {
     render(<ProgrammingPanel />);
 
     expect(screen.getByTestId('programming-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('programming-html-editor')).toBeInTheDocument();
-    expect(screen.getByTestId('programming-css-editor')).toBeInTheDocument();
-    expect(screen.getByTestId('programming-javascript-editor')).toBeInTheDocument();
+    const editors = ['programming-css-editor', 'programming-html-editor', 'programming-javascript-editor'];
+    expect(screen.getAllByTestId(/^programming-(?:css|html|javascript)-editor$/).map((editor) => editor.dataset.testid)).toEqual(editors);
+    const transparent = screen.getByRole('switch', { name: 'Fundo transparente' });
+    expect(transparent).not.toBeChecked();
+    fireEvent.click(transparent);
+    expect(transparent).toBeChecked();
 
-    fireEvent.change(screen.getByTestId('programming-html-editor'), { target: { value: '<strong>Teste</strong>' } });
+    fireEvent.change(within(screen.getByTestId('programming-html-editor')).getByRole('textbox'), { target: { value: '<strong>Teste</strong>' } });
     fireEvent.click(screen.getByTestId('programming-apply'));
 
     expect(screen.getByTestId('programming-preview')).toBeInTheDocument();
     expect(screen.getByTitle('Programming preview')).toHaveAttribute('sandbox', 'allow-scripts');
     expect(screen.getByTitle('Programming preview')).toHaveAttribute('srcdoc', expect.stringContaining('<strong>Teste</strong>'));
+  });
+
+  it.each([
+    ['HTML', 'programming-html-editor', '<section>HTML expandido</section>'],
+    ['CSS', 'programming-css-editor', 'section { color: green; }'],
+    ['JavaScript', 'programming-javascript-editor', 'window.exemplo = 123;'],
+  ])('edita %s no modal e só altera a prévia depois de Aplicar', (label, testId, next) => {
+    render(<ProgrammingPanel />);
+    const preview = screen.getByTitle('Programming preview');
+    const originalSource = preview.getAttribute('srcdoc');
+    const sidebar = within(screen.getByTestId(testId)).getByRole('textbox') as HTMLTextAreaElement;
+    const original = sidebar.value;
+    const expand = screen.getByRole('button', { name: `Expandir editor ${label}` });
+    const open = () => {
+      fireEvent.click(expand);
+      return within(screen.getByRole('dialog', { name: `Editor ${label}` }));
+    };
+
+    let dialog = open();
+    expect(dialog.getByRole('textbox')).toHaveValue(original);
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'descartar' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancelar' }));
+    expect(sidebar).toHaveValue(original);
+
+    dialog = open();
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'descartar pelo X' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Close dialogue' }));
+    expect(sidebar).toHaveValue(original);
+
+    dialog = open();
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: next } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Salvar rascunho' }));
+    expect(sidebar).toHaveValue(next);
+    expect(preview.getAttribute('srcdoc')).toBe(originalSource);
+    fireEvent.click(screen.getByTestId('programming-apply'));
+    expect(preview).toHaveAttribute('srcdoc', expect.stringContaining(next));
   });
 
   it('mantém HTML, CSS e JavaScript no documento do iframe sem acesso ao contexto principal', () => {
@@ -43,6 +91,45 @@ describe('ProgrammingModule', () => {
     expect(srcDoc).toContain('window.pimsVision = Object.freeze');
     expect(srcDoc).toContain('"name":"MOTOR_01"');
     expect(srcDoc).toContain('"value":42.5');
+  });
+
+  it('mantém o iframe e seu conteúdo ao atualizar os valores PI', () => {
+    const document = {
+      type: 'programming' as const,
+      html: '<div id="output"></div>',
+      css: '',
+      javascript: 'function atualizar() { htmlNode.getElementById("output").textContent = data.series.length; }',
+    };
+    const { rerender } = render(<ProgrammingPreview document={document} piPoints={[{ name: 'TAG_A', value: 10 }]} />);
+    const frame = screen.getByTitle('Programming preview') as HTMLIFrameElement;
+    const source = frame.srcdoc;
+    const post = jest.spyOn(frame.contentWindow!, 'postMessage');
+
+    rerender(<ProgrammingPreview document={{ ...document }} piPoints={[{ name: 'TAG_A', value: 20 }]} />);
+
+    expect(screen.getByTitle('Programming preview')).toBe(frame);
+    expect(frame.srcdoc).toBe(source);
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({
+      payload: expect.objectContaining({ piPoint: { name: 'TAG_A', value: 20 } }),
+    }), '*');
+
+    rerender(<ProgrammingPreview document={document} />);
+    expect(post).toHaveBeenLastCalledWith(expect.objectContaining({
+      payload: { piPoint: null, piPoints: [], piPointsByName: {} },
+    }), '*');
+    expect(frame.srcdoc).toBe(source);
+  });
+
+  it('remove a borda externa do elemento transparente sem remover a moldura do preview lateral', () => {
+    const document = { type: 'programming' as const, html: '<div />', css: '', javascript: '' };
+    const { rerender } = render(<ProgrammingPreview document={document} fill transparentBackground />);
+    const preview = screen.getByTestId('programming-preview');
+
+    expect(getComputedStyle(preview).borderWidth).toBe('0px');
+    expect(getComputedStyle(preview).borderRadius).toBe('0');
+
+    rerender(<ProgrammingPreview document={document} transparentBackground />);
+    expect(getComputedStyle(preview).borderWidth).not.toBe('0px');
   });
 
   it('fornece todas as tags da consulta por lista e por nome', () => {

@@ -242,13 +242,17 @@ export function PiVisionImportDialog({ onImport, onClose }: PiVisionImportDialog
 
     setLoading(true);
     setError(null);
+    let stage = 'buscar definicao';
     try {
       const json = await fetchPiVisionDisplay(parsed.baseUrl, parsed.displayId);
+      stage = 'converter simbolos';
       const converted = convertPiVisionDisplay(json, effectiveDataSourceUid);
+      stage = 'validar documento';
       serializeDisplay(converted);
+      stage = 'abrir no editor';
       onImport(converted);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao converter o display.');
+      setError(`[Diagnostico 2: ${stage}] ${err instanceof Error ? err.message : 'Falha ao converter o display.'}`);
     } finally {
       setLoading(false);
     }

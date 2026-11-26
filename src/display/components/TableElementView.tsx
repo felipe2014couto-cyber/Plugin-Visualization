@@ -1,13 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { PiPointValue } from '../../pi/piDataSource';
+import type { PiPointValue, PiTrendSeriesResult } from '../../pi/piDataSource';
+import type { DisplayTimeRange } from '../../time/timeRange';
+import type { PiPointBinding } from '../../pi/piPointBinding';
 import { TABLE_COLUMN_LABELS, defaultTableColumns, type TableColumnConfig, type TableElement } from '../createTable';
 import type { ValueRuntimeState } from '../runtime/valueRuntime';
 import type { TrendRuntimeState } from '../runtime/trendRuntime';
+import { historicalPageRange, historicalTableRows, tableBindingKey } from '../tableHistorical';
 
 export interface TableElementViewProps {
   element: TableElement;
   runtimeStates: ReadonlyMap<string, ValueRuntimeState>;
   trendStates?: ReadonlyMap<string, TrendRuntimeState>;
+  timeRange?: DisplayTimeRange;
+  loadHistorical?: (bindings: readonly PiPointBinding[], range: DisplayTimeRange, options: { maxDataPoints: number }) => Promise<Record<string, PiTrendSeriesResult>>;
   onTableLayoutChange?: (columns: TableColumnConfig[], tableWidth: number) => void;
 }
 
@@ -26,16 +31,71 @@ type ColumnInteraction =
   | { kind: 'reorder'; pointerId: number; sourceId: TableColumnConfig['id']; targetIndex: number }
   | { kind: 'scrollbar'; pointerId: number; startX: number; startScrollX: number };
 
-export const TableElementView = React.memo(function TableElementView({ element, runtimeStates, trendStates, onTableLayoutChange }: TableElementViewProps) {
+export const TableElementView = React.memo(function TableElementView({ element, runtimeStates, trendStates, timeRange, loadHistorical, onTableLayoutChange }: TableElementViewProps) {
   const [previewColumns, setPreviewColumns] = useState<TableColumnConfig[]>(element.properties.columns);
   const previewColumnsRef = useRef(previewColumns);
   const [interaction, setInteraction] = useState<ColumnInteraction | null>(null);
   const [scrollX, setScrollX] = useState<number>(0);
+  const [historicalResults, setHistoricalResults] = useState<Record<string, PiTrendSeriesResult>>({});
+  const [historicalStatus, setHistoricalStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [historicalError, setHistoricalError] = useState('');
+  const [historicalResultKey, setHistoricalResultKey] = useState('');
+  const [page, setPage] = useState(0);
+  const requestId = useRef(0);
+  const loadHistoricalRef = useRef(loadHistorical);
+  loadHistoricalRef.current = loadHistorical;
+  const timeRangeRef = useRef(timeRange);
+  timeRangeRef.current = timeRange;
+  const historicalQueryKey = JSON.stringify([element.properties.mode, element.properties.samplingIntervalMs ?? 60_000, timeRange?.from, timeRange?.to, element.properties.items.map((item) => `${item.binding.dataSourceUid}:${item.binding.serverPath}:${item.binding.pointName}`)]);
+
+  useEffect(() => {
+    const currentRequest = ++requestId.current;
+    setPage(0);
+    if (element.properties.mode !== 'historical') {
+      setHistoricalResults({});
+      setHistoricalStatus('idle');
+      return;
+    }
+    const currentRange = timeRangeRef.current;
+    if (!currentRange || !loadHistoricalRef.current) {
+      setHistoricalResults({});
+      setHistoricalResultKey(historicalQueryKey);
+      setHistoricalStatus('error');
+      setHistoricalError('Consulta histórica indisponível.');
+      return;
+    }
+    setHistoricalStatus('loading');
+    setHistoricalError('');
+    const interval = element.properties.samplingIntervalMs ?? 60_000;
+    const maxDataPoints = Math.min(100_000, Math.max(2, Math.ceil((currentRange.to - currentRange.from) / interval) + 1));
+    void loadHistoricalRef.current(element.properties.items.map((item) => item.binding), currentRange, { maxDataPoints }).then((result) => {
+      if (requestId.current !== currentRequest) {
+        return;
+      }
+      setHistoricalResults(result);
+      setHistoricalResultKey(historicalQueryKey);
+      const hasQueryFailure = element.properties.items.some((item) => result[tableBindingKey(item.binding)]?.status !== 'success');
+      setHistoricalStatus(hasQueryFailure ? 'error' : 'success');
+      setHistoricalError(hasQueryFailure ? 'Uma ou mais tags não puderam ser consultadas.' : '');
+    }).catch(() => {
+      if (requestId.current !== currentRequest) {
+        return;
+      }
+      setHistoricalResultKey(historicalQueryKey);
+      setHistoricalStatus('error');
+      setHistoricalError('Não foi possível carregar o histórico.');
+    });
+    return () => { requestId.current += 1; };
+  }, [element.properties.mode, element.properties.samplingIntervalMs, element.properties.items, timeRange?.from, timeRange?.to, historicalQueryKey]);
 
   useEffect(() => {
     previewColumnsRef.current = element.properties.columns;
     setPreviewColumns(element.properties.columns);
   }, [element.properties.columns]);
+
+  if (element.properties.mode === 'historical') {
+    return <HistoricalTable element={element} results={historicalResults} status={historicalResultKey === historicalQueryKey ? historicalStatus : 'loading'} error={historicalError} page={page} setPage={setPage} />;
+  }
 
   const setPreview = (columns: TableColumnConfig[]) => { 
     previewColumnsRef.current = columns; 
@@ -222,10 +282,49 @@ export const TableElementView = React.memo(function TableElementView({ element, 
   </g>;
 });
 
+function HistoricalTable({ element, results, status, error, page, setPage }: { element: TableElement; results: Record<string, PiTrendSeriesResult>; status: 'idle' | 'loading' | 'success' | 'error'; error: string; page: number; setPage: (page: number) => void }) {
+  const rows = historicalTableRows(element.properties.items, results);
+  const pageSize = element.properties.maxRowsPerPage ?? 100;
+  const range = historicalPageRange(rows.length, page, pageSize);
+  const tableStyle = getTableStyle(element.properties.style);
+  const headers = ['Timestamp', ...element.properties.items.map((item) => item.nameMode === 'custom' && item.customName?.trim() ? item.customName : item.binding.pointName)];
+  const pageRows = rows.slice(Math.max(0, range.start - 1), range.end);
+  const displayValue = (value: unknown) => typeof value === 'number' && element.properties.decimals !== null ? value.toFixed(element.properties.decimals) : value === undefined || value === null ? '—' : String(value);
+  return <g data-testid={`historical-table-${element.id}`} data-element-id={element.id} data-element-type="table">
+    <foreignObject x={element.x} y={element.y} width={element.width} height={element.height}>
+      <div onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()} style={{ width: '100%', height: '100%', overflow: 'auto', boxSizing: 'border-box', background: tableStyle.background, color: tableStyle.headerText, border: `1px solid ${tableStyle.border}`, fontFamily: 'Arial, sans-serif', fontSize: 12 }}>
+        <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 'max-content', tableLayout: 'auto' }}>
+          <thead><tr>{headers.map((header, index) => <th key={`${header}-${index}`} style={{ position: 'sticky', top: 0, zIndex: 1, background: tableStyle.header, color: tableStyle.headerText, padding: '6px 8px', textAlign: index === 0 ? 'left' : (element.properties.columns.find((col) => col.id === 'value')?.align ?? 'left'), whiteSpace: 'nowrap', border: `1px solid ${tableStyle.grid}` }}>{header}</th>)}</tr></thead>
+          <tbody>
+            {status === 'loading' && <tr><td colSpan={headers.length} style={{ padding: 8 }}>Carregando histórico…</td></tr>}
+            {status === 'error' && <tr><td colSpan={headers.length} style={{ padding: 8 }}>{error || 'Erro na consulta histórica.'}</td></tr>}
+            {status !== 'loading' && rows.length === 0 && status !== 'error' && <tr><td colSpan={headers.length} style={{ padding: 8 }}>Nenhum dado no período.</td></tr>}
+            {pageRows.map((row, index) => <tr key={row.timestamp} style={{ background: tableStyle.row(index) }}><td style={{ padding: '4px 8px', whiteSpace: 'nowrap', border: `1px solid ${tableStyle.grid}` }}>{new Date(row.timestamp).toLocaleString('pt-BR')}</td>{row.values.map((value, valueIndex) => <td key={valueIndex} style={{ padding: '4px 8px', textAlign: element.properties.columns.find((col) => col.id === 'value')?.align ?? 'right', whiteSpace: 'nowrap', border: `1px solid ${tableStyle.grid}` }}>{displayValue(value)}</td>)}</tr>)}
+          </tbody>
+        </table>
+        <div style={{ position: 'sticky', bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, padding: '5px 8px', background: tableStyle.header, borderTop: `1px solid ${tableStyle.grid}` }}>
+          <span style={{ marginRight: 'auto' }}>{range.start}–{range.end} de {rows.length} linhas</span>
+          <button type="button" aria-label="Primeira página" disabled={page <= 0} onClick={() => setPage(0)}>⏮</button>
+          <button type="button" aria-label="Página anterior" disabled={page <= 0} onClick={() => setPage(Math.max(0, page - 1))}>◀</button>
+          <span>{page + 1}/{range.pageCount}</span>
+          <button type="button" aria-label="Próxima página" disabled={page >= range.pageCount - 1} onClick={() => setPage(Math.min(range.pageCount - 1, page + 1))}>▶</button>
+          <button type="button" aria-label="Última página" disabled={page >= range.pageCount - 1} onClick={() => setPage(range.pageCount - 1)}>⏭</button>
+        </div>
+      </div>
+    </foreignObject>
+  </g>;
+}
+
 function TableCell({ column, textColor, fontSize, x, y, width, height, item, current, trend, decimals }: { column: TableColumnConfig; textColor: string; fontSize: number; x: number; y: number; width: number; height: number; item: TableElement['properties']['items'][number]; current?: PiPointValue; trend?: TrendRuntimeState; decimals: number | null }) {
   if (column.id === 'trend') return <Sparkline x={x + 5} y={y + 5} width={Math.max(1, width - 10)} height={Math.max(1, height - 10)} trend={trend} />;
-  const value = truncate(tableCellValue(column.id, item, current, decimals, trend), Math.max(4, Math.floor(width / 7)));
-  return <text x={cellX(x, width, 0, column, 8)} y={y + height / 2} fill={textColor} fontSize={fontSize} textAnchor={textAnchor(column)} dominantBaseline="middle" pointerEvents="none">{value}</text>;
+  const fullValue = tableCellValue(column.id, item, current, decimals, trend);
+  const value = truncate(fullValue, Math.max(1, Math.floor((width - 16) / (fontSize * 0.65))));
+  return (
+    <svg x={x} y={y} width={width} height={height} overflow="hidden">
+      <title>{fullValue}</title>
+      <text x={cellX(0, width, 0, column, 8)} y={height / 2} fill={textColor} fontSize={fontSize} textAnchor={textAnchor(column)} dominantBaseline="middle" pointerEvents="none">{value}</text>
+    </svg>
+  );
 }
 function Sparkline({ x, y, width, height, trend }: { x: number; y: number; width: number; height: number; trend?: TrendRuntimeState }) {
   const points = trend?.status === 'success' ? trend.data.points : [];
@@ -300,7 +399,7 @@ function reorderVisibleColumns(columns: readonly TableColumnConfig[], sourceId: 
 }
 function textAnchor(column: TableColumnConfig): 'start' | 'middle' | 'end' { return column.align === 'right' ? 'end' : column.align === 'center' ? 'middle' : 'start'; }
 function cellX(x: number, width: number, index: number, column: TableColumnConfig, padding: number): number { return column.align === 'right' ? x + (index + 1) * width - padding : column.align === 'center' ? x + (index + .5) * width : x + index * width + padding; }
-function truncate(value: string, max: number): string { return value.length > max ? `${value.slice(0, Math.max(1, max - 1))}…` : value; }
+function truncate(value: string, max: number): string { return value.length > max ? `${value.slice(0, Math.max(0, max - 1))}…` : value; }
 function tableCellValue(column: TableColumnConfig['id'], item: TableElement['properties']['items'][number], result: PiPointValue | undefined, decimals: number | null, trend?: TrendRuntimeState): string {
   if (column === 'name') return item.nameMode === 'custom' && item.customName?.trim() ? item.customName : item.binding.pointName;
   if (column === 'path') return item.path ?? item.binding.serverPath;

@@ -73,6 +73,8 @@ export const ValueElementView = React.memo(function ValueElementView({ element, 
   const isBgTransparent = isExplicitTransparent || bgColor === 'transparent' || isZeroAlphaRgba || bgColor === 'none';
 
   const isColorBlack = !visual.color || visual.color === '#000000' || visual.color === '#000' || visual.color === 'rgba(0,0,0,1)';
+  const isColorBlue = visual.color === '#0000ff' || visual.color === 'blue' || visual.color === 'rgba(0,0,255,1)';
+  const isUnreadableDark = isColorBlack || isColorBlue;
   const normalMultistateColor = element.properties.multistate?.enabled && element.properties.multistate.rules.length > 0
     ? element.properties.multistate.rules[0].color
     : undefined;
@@ -80,7 +82,17 @@ export const ValueElementView = React.memo(function ValueElementView({ element, 
   // Fundo efetivo atras do texto: fundo do proprio elemento ou do cartao envolvente
   const effectiveBg = (!isBgTransparent && bgColor) ? bgColor : cardBgColor;
   let baseTextColor: string;
-  if (!isPiVision && isColorBlack && normalMultistateColor) {
+  if (isPiVision) {
+    if (element.properties._piVisionExplicitTransparent === true) {
+      baseTextColor = visual.color;
+    } else if (normalMultistateColor) {
+      baseTextColor = normalMultistateColor;
+    } else if (isUnreadableDark) {
+      baseTextColor = '#00ff00';
+    } else {
+      baseTextColor = getSmartContrastTextColor(effectiveBg, visual.color);
+    }
+  } else if (isColorBlack && normalMultistateColor) {
     baseTextColor = normalMultistateColor;
   } else {
     baseTextColor = getSmartContrastTextColor(effectiveBg, visual.color);
@@ -159,7 +171,7 @@ function getValueLines(
       valueText = '...';
       break;
     case 'error':
-      valueText = state.result ? formatValue(state.result.value, visual) : 'BAD';
+      valueText = state.result ? formatValue(state.result.value, visual) || 'Bad' : 'Bad';
       break;
     case 'success':
       valueText = formatValue(state.result.value, visual);

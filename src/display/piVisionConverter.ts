@@ -21,6 +21,7 @@ import type { DisplayDocument } from './displayDocument';
 import type { DisplayElement } from './displayElement';
 import type { PiPointBinding } from '../pi/piPointBinding';
 import type { CalculationDefinition } from '../calculations/calculationEngine';
+import { isPiTimeString } from '../calculations/calculationMacros';
 import type { MultistateConfig, MultistateRule, MultistateOperator } from './multistate';
 import {
   VALUE_TYPE,
@@ -57,7 +58,11 @@ import {
   type GeometricShape,
 } from './createRectangle';
 import { IMAGE_TYPE, type ImageProperties } from './createImage';
-import { LIBRARY_SYMBOL_TYPE, type LibrarySymbolProperties } from './createLibrarySymbol';
+import {
+  DEFAULT_LIBRARY_SYMBOL_COLOR,
+  LIBRARY_SYMBOL_TYPE,
+  type LibrarySymbolProperties,
+} from './createLibrarySymbol';
 import { findIndustrialSymbol, getIndustrialSymbolAssetUrl } from '../library';
 
 // ---------------------------------------------------------------------------
@@ -335,21 +340,6 @@ export function translatePiVisionExpression(expression: string): string {
 }
 
 
-const PI_TIME_ABBREVIATIONS = new Set(['*', 't', 'y', 'today', 'yesterday', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']);
-function isPiTimeString(str: string): boolean {
-  const lower = str.trim().toLocaleLowerCase();
-  if (PI_TIME_ABBREVIATIONS.has(lower)) {
-    return true;
-  }
-  if (/^(\*|t|y|today|yesterday|sun|mon|tue|wed|thu|fri|sat)[+-]\d+[smhdwy]$/.test(lower)) {
-    return true;
-  }
-  if (/^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}/.test(lower)) {
-    return true;
-  }
-  return false;
-}
-
 function extractPiVisionExpressionPointNames(expression: string): string[] {
   const names = new Map<string, string>();
   for (const match of expression.matchAll(/'([^']+)'/g)) {
@@ -410,7 +400,7 @@ function isLightBackground(fill: unknown): boolean {
       const a = match.length >= 4 ? Number(match[3]) : 1;
       if (a < 0.4) return false;
       const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-      return luminance > 0.6;
+      return luminance > 0.45;
     }
   }
   if (/^#[0-9a-f]{6}$/i.test(lower)) {
@@ -418,7 +408,7 @@ function isLightBackground(fill: unknown): boolean {
     const g = parseInt(lower.slice(3, 5), 16);
     const b = parseInt(lower.slice(5, 7), 16);
     const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    return luminance > 0.6;
+    return luminance > 0.45;
   }
   return false;
 }
@@ -435,6 +425,11 @@ function propagateMultistateToValues(elements: DisplayElement[]) {
   for (const el of elements) {
     if (el.type !== VALUE_TYPE) continue;
     const vProps = el.properties as ValueProperties;
+    // A PI Vision Value with a transparent fill is layered over its own
+    // rectangle/graphic. That background element renders its multistate, so
+    // copying its fill and multistate onto the Value obscures the background
+    // and changes the configured text color.
+    if (vProps._piVisionExplicitTransparent === true) continue;
     const hasActiveMultistate = vProps.multistate?.enabled && Array.isArray(vProps.multistate.rules) && vProps.multistate.rules.length > 0;
     if (hasActiveMultistate) continue;
 
@@ -501,7 +496,7 @@ function propagateMultistateToValues(elements: DisplayElement[]) {
   }
 }
 
-function applyContextualColors(elements: DisplayElement[]) {
+function applyContextualColors(elements: DisplayElement[], surfaceBackground: string) {
   const isInside = (textEl: DisplayElement, bgEl: DisplayElement) => {
     const cx = textEl.x + textEl.width / 2;
     const cy = textEl.y + textEl.height / 2;
@@ -514,24 +509,31 @@ function applyContextualColors(elements: DisplayElement[]) {
     if ((el.properties as any)?.multistate?.enabled) {
       continue;
     }
-    if (el.type === 'text') {
-      const color = (el.properties as any).color;
-      if (color === '#ffffff' || color === 'white' || color === '#fff') {
-        let backgroundElement = null;
-        for (let j = i - 1; j >= 0; j--) {
-          const bg = elements[j];
-          if (bg.type === 'rectangle' || bg.type === 'ellipse' || bg.type === 'polygon' || bg.type === 'graphic') {
-            if (isInside(el, bg)) {
-              backgroundElement = bg;
-              break;
-            }
+    const valueProps = el.type === VALUE_TYPE ? el.properties as ValueProperties : undefined;
+    const textProps = el.type === 'text' ? el.properties as any : undefined;
+    const color = valueProps?.visual.color ?? textProps?.color;
+    const shouldAdjustValue = valueProps?._piVisionExplicitTransparent === true;
+    const shouldAdjustText = textProps && (color === '#ffffff' || color === 'white' || color === '#fff');
+    if (shouldAdjustValue || shouldAdjustText) {
+      let backgroundElement = null;
+      for (let j = i - 1; j >= 0; j--) {
+        const bg = elements[j];
+        if (bg.type === 'rectangle' || bg.type === 'ellipse' || bg.type === 'polygon' || bg.type === 'graphic') {
+          const fill = normalizeColor((bg.properties as any).fill);
+          if (fill && !isTransparentColor(fill) && isInside(el, bg)) {
+            backgroundElement = bg;
+            break;
           }
         }
+      }
 
-        if (backgroundElement) {
-          const bgFill = (backgroundElement.properties as any).fill;
-          if (isLightBackground(bgFill)) {
-            (el.properties as any).color = '#000000';
+      const bgFill = backgroundElement ? (backgroundElement.properties as any).fill : surfaceBackground;
+      if (valueProps) {
+        valueProps.visual.color = isLightBackground(bgFill) ? '#000000' : '#ffffff';
+      } else if (backgroundElement) {
+        if (isLightBackground(bgFill)) {
+          if (textProps) {
+            textProps.color = '#000000';
           }
         }
       }
@@ -601,7 +603,7 @@ export function convertPiVisionDisplay(
   }
   const normalizedElements = normalizeImportedButtonLayout(normalizeImportedTrendLayout(elements));
   propagateMultistateToValues(normalizedElements);
-  applyContextualColors(normalizedElements);
+  applyContextualColors(normalizedElements, backgroundColor);
 
   return {
     schemaVersion: DISPLAY_SCHEMA_VERSION,
@@ -709,15 +711,25 @@ function convertValue(
 
   const multistate = extractAnyMultistate(symbol, cfg);
   const rawColor = normalizeColor(cfg.ForeColor ?? cfg.ValueStroke ?? cfg.Stroke);
-  const color = rawColor ?? DEFAULT_VALUE_VISUAL_OPTIONS.color;
-
   const rawBg = normalizeColor(cfg.BackColor ?? cfg.BackgroundColor ?? cfg.Fill);
   const isZeroAlphaBg = typeof rawBg === 'string' && /^rgba\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*(?:0|0\.0+)\s*\)$/i.test(rawBg.trim());
-  const isExplicitTransparent = cfg.Transparent === true || cfg.IsTransparent === true || rawBg === 'transparent' || isZeroAlphaBg;
+  const normalizedColor = normalizeValueTextColor(rawColor);
+  const isBlackOrBlue = !rawColor ||
+    normalizedColor === '#000000' ||
+    normalizedColor === '#000' ||
+    normalizedColor === '#0000ff' ||
+    normalizedColor === 'blue' ||
+    normalizedColor === 'rgba(0,0,255,1)';
+  const isExplicitTransparent = cfg.Transparent === true || cfg.IsTransparent === true || rawBg === 'transparent' || isZeroAlphaBg || isTransparentColor(rawBg);
+  const color = multistate.multistate?.rules?.[0]?.color
+    ?? (isBlackOrBlue && !isExplicitTransparent ? '#00ff00' : (normalizedColor ?? DEFAULT_VALUE_VISUAL_OPTIONS.color));
   const backgroundColor = isExplicitTransparent
     ? (isZeroAlphaBg ? rawBg : 'transparent')
     : (rawBg && rawBg.toLowerCase() !== '#ffffff' && rawBg.toLowerCase() !== '#fff' ? rawBg : '#000000');
-  const fontSize = normalizeFontSize(cfg.TextSize ?? cfg.FontSize);
+  const configuredFontSize = normalizeFontSize(cfg.TextSize ?? cfg.FontSize) ?? 22;
+  const fontSize = configuredFontSize === undefined
+    ? undefined
+    : configuredFontSize;
   const textAlign = normalizeTextAlign(cfg.TextAlignment);
 
   const properties: ValueProperties = {
@@ -1094,7 +1106,14 @@ function convertShape(
   const shape = normalizeGeometricShape(symType);
   const isTransparent = cfg.Transparent === true || cfg.IsTransparent === true || cfg.Transparent === 1 || String(cfg.Transparent).toLowerCase() === 'true';
   const rawFill = normalizeColor(cfg.BackColor ?? cfg.BackgroundColor ?? cfg.Fill ?? (cfg as any).FillColor);
-  const fill = isTransparent ? 'transparent' : (rawFill ?? 'transparent');
+  const errorFill = cfg.Multistates?.flatMap((state) => {
+    const variables = state.StateVariables ?? [];
+    const index = variables.findIndex((variable) => variable.toLowerCase() === 'fill');
+    const values = (state as unknown as { ErrorStateValues?: unknown[] }).ErrorStateValues;
+    const color = index >= 0 ? normalizeColor(values?.[index]) : undefined;
+    return color ? [color] : [];
+  })[0];
+  const fill = isTransparent ? 'transparent' : (errorFill ?? rawFill ?? 'transparent');
   const stroke = normalizeColor(cfg.ForeColor ?? cfg.Stroke ?? (cfg as any).LineColor) ?? DEFAULT_RECTANGLE_PROPERTIES.stroke;
   const multistateBinding = firstMultistateBinding(symbol, dataSourceUid, afMap);
   const calculation = firstMultistateCalculation(symbol, calculationsByName);
@@ -1172,10 +1191,14 @@ function convertGraphic(
   afMap?: Map<string, AfAttributeMetadata>,
 ): DisplayElement {
   const cfg = symbol.Configuration ?? {};
+  const graphicGeo = getPiVisionPipeGeometry(cfg.FileKey, geo);
   const fileKey = cfg.FileKey?.trim() || 'Graphic';
   const officialSource = sanitizePiVisionSvg(cfg.GraphicSource);
-  const src = officialSource
-    ? `data:image/svg+xml,${encodeURIComponent(officialSource)}`
+  const renderedSource = officialSource && cfg.DirectoryKey?.toLowerCase() === 'pipes'
+    ? applyPiVisionGraphicFill(officialSource, cfg.Fill)
+    : officialSource;
+  const src = renderedSource
+    ? `data:image/svg+xml,${encodeURIComponent(renderedSource)}`
     : createPiVisionGraphicDataUrl(fileKey, normalizeColor(cfg.Fill) ?? '#808080');
   const multistate = convertPiVisionThresholdMultistate(cfg.Multistates);
   const binding = firstMultistateBinding(symbol, dataSourceUid, afMap);
@@ -1184,19 +1207,25 @@ function convertGraphic(
   const mappedSymbol = mapPiVisionGraphicToLocalSymbol(cfg.DirectoryKey, fileKey);
   const localSymbolId = mappedSymbol?.id;
   const localName = mappedSymbol?.name;
+  const hasActiveMultistate = Boolean(multistate && (binding || calculation));
 
   const flipH = cfg.Flip === 'H' || cfg.Flip === 'Horizontal' || cfg.Flip === 'Both' || cfg.FlipH === true;
   const flipV = cfg.Flip === 'V' || cfg.Flip === 'Vertical' || cfg.Flip === 'Both' || cfg.FlipV === true;
 
-  if (localSymbolId || (multistate && (binding || calculation))) {
-    const symbolDefinition = localSymbolId ? findIndustrialSymbol(localSymbolId) : undefined;
-    const finalSrc = symbolDefinition ? getIndustrialSymbolAssetUrl(symbolDefinition) : src;
+  if (officialSource || localSymbolId || hasActiveMultistate) {
+    const useLocalSymbol = Boolean(localSymbolId && !officialSource);
+    const symbolDefinition = useLocalSymbol ? findIndustrialSymbol(localSymbolId!) : undefined;
+    const finalSrc = officialSource ? src : symbolDefinition ? getIndustrialSymbolAssetUrl(symbolDefinition) : src;
     const properties: LibrarySymbolProperties = {
-      symbolId: localSymbolId ?? `pi-vision:${cfg.DirectoryKey ?? ''}/${fileKey}`,
-      name: localName ?? fileKey,
+      symbolId: officialSource
+        ? `pi-vision:${cfg.DirectoryKey ?? ''}/${fileKey}`
+        : localSymbolId ?? `pi-vision:${cfg.DirectoryKey ?? ''}/${fileKey}`,
+      name: officialSource ? fileKey : localName ?? fileKey,
       src: finalSrc,
       viewBox: extractSvgViewBox(officialSource) ?? '0 0 100 100',
-      color: normalizeColor(cfg.Fill) ?? '#808080',
+      color: officialSource && !hasActiveMultistate
+        ? DEFAULT_LIBRARY_SYMBOL_COLOR
+        : normalizeColor(cfg.Fill) ?? DEFAULT_LIBRARY_SYMBOL_COLOR,
       rotation: typeof cfg.Rotation === 'number' ? cfg.Rotation : 0,
       ...(flipH ? { flipHorizontal: true } : {}),
       ...(flipV ? { flipVertical: true } : {}),
@@ -1206,7 +1235,7 @@ function convertGraphic(
       _piVisionDirectoryKey: cfg.DirectoryKey,
       _piVisionFileKey: fileKey,
     };
-    return makeElement(LIBRARY_SYMBOL_TYPE, geo, properties, existingIds);
+    return makeElement(LIBRARY_SYMBOL_TYPE, graphicGeo, properties, existingIds);
   }
   const properties: ImageProperties = {
     src,
@@ -1215,7 +1244,41 @@ function convertGraphic(
     _piVisionDirectoryKey: cfg.DirectoryKey,
     _piVisionFileKey: fileKey,
   };
-  return makeElement(IMAGE_TYPE, geo, properties, existingIds);
+  return makeElement(IMAGE_TYPE, graphicGeo, properties, existingIds);
+}
+
+function getPiVisionPipeGeometry(fileKey: string | undefined, geo: ElementGeometry): ElementGeometry {
+  const key = fileKey?.trim().toLowerCase() ?? '';
+  const overlap = 6;
+  if (key.includes('horizontal pipe')) {
+    return { ...geo, x: Math.max(0, geo.x - overlap), width: geo.width + overlap * 2 };
+  }
+  if (key.includes('vertical pipe')) {
+    return { ...geo, y: Math.max(0, geo.y - overlap), height: geo.height + overlap * 2 };
+  }
+  return geo;
+}
+
+function applyPiVisionGraphicFill(source: string, value: unknown): string {
+  const fill = normalizeColor(value);
+  const target = fill?.match(/^#([0-9a-f]{6})$/i)?.[1];
+  if (!target) {
+    return source;
+  }
+
+  const targetChannels = [0, 2, 4].map((offset) => parseInt(target.slice(offset, offset + 2), 16));
+  return source.replace(/#([0-9a-f]{6})\b/gi, (color) => {
+    const channels = [1, 3, 5].map((offset) => parseInt(color.slice(offset, offset + 2), 16));
+    const darkest = Math.min(...channels);
+    const lightest = Math.max(...channels);
+    if (lightest - darkest > 3) {
+      return color;
+    }
+
+    const luminance = (channels[0] + channels[1] + channels[2]) / (3 * 255);
+    const tinted = targetChannels.map((channel) => Math.round(channel * luminance));
+    return `#${tinted.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
+  });
 }
 
 function extractSvgViewBox(source: string | undefined): string | undefined {
@@ -1804,7 +1867,7 @@ function opStringToOperator(op: string): MultistateOperator | undefined {
  *   pi:\\SERVER\TAGNAME
  *   \\SERVER\TAGNAME
  *   SERVER\TAGNAME
- *   af:\\SERVER\DB\Element|Attribute  (pointName = tudo apos o servidor)
+ *   af:\\SERVER\DB\Element|Attribute  (caminho AF completo + atributo)
  */
 export function parseDataSourcePath(
   path: string,
@@ -1819,6 +1882,7 @@ export function parseDataSourcePath(
   const isAf = rawTrimmed.toLowerCase().indexOf('af:') === 0 || Boolean(afMeta) || rawTrimmed.indexOf('|') >= 0;
 
   let normalized = rawTrimmed;
+  const isAfPath = /^af:\\+/i.test(rawTrimmed);
   // Remove prefixo de protocolo: "pi:\\", "af:\\", "af:", etc.
   normalized = normalized.replace(/^[a-z]+:\\+/i, '').replace(/^[a-z]+:/i, '');
   // Remove barras iniciais extras
@@ -1842,9 +1906,9 @@ export function parseDataSourcePath(
     const canonicalAfPath = afMeta?.cleanPath ?? afMeta?.path ?? (rawAttr ? `\\\\${cleanElement.replace(/^[\\/]+/, '')}|${attributeName}` : `\\\\${cleanElement.replace(/^[\\/]+/, '')}`);
 
     const firstSep = cleanElement.indexOf('\\') >= 0 ? cleanElement.indexOf('\\') : cleanElement.indexOf('/');
-    const serverPath = firstSep >= 0 ? cleanElement.slice(0, firstSep) : (afMeta?.piServer ?? 'SRVPIMS5');
+    const serverPath = firstSep >= 0 ? cleanElement.slice(0, firstSep) : 'SRVPIMS5';
     const elementPath = firstSep >= 0 ? cleanElement.slice(firstSep + 1) : '';
-    const pointName = afMeta?.piTag ?? attributeName;
+    const pointName = attributeName;
 
     return {
       dataSourceUid,
@@ -1874,6 +1938,12 @@ export function parseDataSourcePath(
     return undefined;
   }
 
+  // A consulta AF precisa do caminho do elemento completo, mantendo o
+  // atributo separado para o modelo de consulta do datasource PI.
+  const attributeSeparator = remainder.lastIndexOf('|');
+  const afElementPath = isAfPath && attributeSeparator >= 0
+    ? `${serverPath}\\${remainder.slice(0, attributeSeparator).split(/[\\/]+/).map(removePiVisionResourceId).join('\\')}`
+    : undefined;
   const lastSep = Math.max(remainder.lastIndexOf('\\'), remainder.lastIndexOf('/'), remainder.lastIndexOf('|'));
   const rawPointName = lastSep >= 0 ? remainder.slice(lastSep + 1) : remainder;
   const pointName = removePiVisionResourceId(rawPointName);
@@ -1882,7 +1952,7 @@ export function parseDataSourcePath(
     return undefined;
   }
 
-  return { dataSourceUid, serverPath, pointName };
+  return { dataSourceUid, serverPath, pointName, ...(afElementPath ? { afElementPath } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -2161,6 +2231,26 @@ function normalizeColor(value: unknown): string | undefined {
   return undefined;
 }
 
+function normalizeValueTextColor(color: string | undefined): string | undefined {
+  if (color === 'black') return '#000000';
+  if (color === 'white') return '#ffffff';
+  const match = color?.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/i);
+  if (!match || (match[4] !== undefined && Number(match[4]) !== 1)) {
+    return color;
+  }
+
+  const channels = match.slice(1, 4).map((channel) => Math.max(0, Math.min(255, Math.round(Number(channel)))));
+  return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function isTransparentColor(color: string | undefined): boolean {
+  if (color === 'transparent') {
+    return true;
+  }
+  const match = color?.match(/^rgba\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*(\d+(?:\.\d+)?)\s*\)$/i);
+  return Boolean(match && Number(match[1]) === 0);
+}
+
 function decimalsFromFormat(value: unknown): number | null {
   if (typeof value !== 'string') {
     return null;
@@ -2234,9 +2324,14 @@ function decodePiVisionText(value: unknown): string {
     const codePoint = normalized.startsWith('#x') ? Number.parseInt(normalized.slice(2), 16) : Number.parseInt(normalized.slice(1), 10);
     return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : entity;
   });
-  // PI Vision stores line breaks as HTML markup, sometimes escaped as
-  // &lt;br&gt;. Convert both forms to the newline understood by the text view.
-  return decoded.replace(/<br\s*\/?>/gi, '\n').replace(/\r\n?/g, '\n');
+  // PI Vision stores text blocks and line breaks as HTML markup, sometimes escaped.
+  // Remove the block wrappers and convert their breaks to the text view's newlines.
+  return decoded
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/div\s*>/gi, '\n')
+    .replace(/<div\b[^>]*>/gi, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n+$/g, '');
 }
 
 function normalizeGeometricShape(type: string): GeometricShape {

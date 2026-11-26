@@ -1,0 +1,107 @@
+import type { DisplayDocument } from '../display/displayDocument';
+import type { SqlTableElement } from '../display/createSqlTable';
+import { getTrendSeries, type TrendElement } from '../display/createTrend';
+import { PI_DATASOURCE_TYPE } from '../pi/piDataSource';
+import type { ProgrammingElement } from '../display/createProgramming';
+import { isPiPointBinding, piBindingResultKey, type PiPointBinding } from '../pi/piPointBinding';
+
+export interface NativeShareOptions {
+  display: DisplayDocument;
+  refIds: Record<string, string>;
+  limitRefIds?: string[];
+}
+
+export function createNativeSharePanel(document: DisplayDocument) {
+  const refIds: Record<string, string> = {};
+  const limitRefIds: string[] = [];
+  const targets: Array<Record<string, unknown>> = [];
+  const publicBindings = new Map<string, PiPointBinding>();
+  const addBinding = (binding: PiPointBinding, recorded: boolean, limit = false) => {
+    const key = piBindingResultKey(binding) + (limit ? ':limit' : recorded ? ':recorded' : ':trend');
+    const existing = publicBindings.get(key);
+    if (existing) return existing;
+    const refId = 'PI' + (targets.length + 1);
+    targets.push({
+      refId,
+      datasource: { type: PI_DATASOURCE_TYPE, uid: binding.dataSourceUid },
+      target: binding.serverPath + ';' + binding.pointName,
+      segments: [{ label: binding.serverPath, value: { value: binding.serverPath } }],
+      attributes: [{ label: binding.pointName, value: { value: binding.pointName } }],
+      isPiPoint: true,
+      useLastValue: { enable: false },
+      digitalStates: { enable: true },
+      interpolate: { enable: false },
+      recordedValues: { enable: recorded, maxNumber: 360, boundaryType: limit ? 'Outside' : 'Inside' },
+      summary: { enable: false, types: [] },
+      useUnit: { enable: false },
+      expression: '',
+    });
+    if (limit) limitRefIds.push(refId);
+    const publicBinding = { dataSourceUid: 'grafana', serverPath: 'public', pointName: refId };
+    refIds[piBindingResultKey(publicBinding)] = refId;
+    publicBindings.set(key, publicBinding);
+    return publicBinding;
+  };
+  const elements = document.elements.map((element) => {
+    if (element.type === 'sql-table') {
+      const { result, style, viewMode, xAxis, yAxes, title, showTitle, paginationSize } = (element as SqlTableElement).properties;
+      return {
+        ...element,
+        properties: {
+          sql: '',
+          style, viewMode, xAxis, yAxes, title, showTitle, paginationSize,
+          result: result ? {
+            rows: result.rows, row_count: result.row_count, max_rows: result.max_rows, truncated: result.truncated,
+          } : undefined,
+        },
+      };
+    }
+
+    if (element.type === 'programming') {
+      const { html, css, javascript, lastValue, query, transparentBackground } = (element as ProgrammingElement).properties;
+      return {
+        ...element,
+        properties: {
+          html, css, javascript, lastValue, transparentBackground,
+          query: query.map(({ name, binding, unit }) => {
+            if (!isPiPointBinding(binding) || binding.afElementPath) {
+              throw new Error('O piloto aceita Programming vinculado diretamente a pontos PI.');
+            }
+            const isLimit = /_LIM_(INF|SUP)$/i;
+            const limit = isLimit.test(name) || isLimit.test(binding.pointName);
+            return { name, unit, binding: addBinding(binding, true, limit) };
+          }),
+        },
+      };
+    }
+
+    if (element.type !== 'trend') {
+      throw new Error('O piloto aceita tendências PI, tabelas SIP e Programming.');
+    }
+
+    const trend = element as TrendElement;
+    const { series: originalSeries, binding: originalBinding, ...properties } = trend.properties;
+    const series = getTrendSeries(trend).map(({ binding, calculationId, ...presentation }) => {
+      if (!isPiPointBinding(binding) || binding.afElementPath || calculationId) {
+        throw new Error('O piloto aceita tendências vinculadas diretamente a pontos PI.');
+      }
+      const publicBinding = addBinding(binding, false);
+      return { ...presentation, legendLabel: presentation.legendLabel || binding.pointName, binding: publicBinding };
+    });
+    return { ...trend, properties: { ...properties, series } };
+  });
+  const options: NativeShareOptions = {
+    display: { id: document.id, name: document.name, schemaVersion: document.schemaVersion, surface: document.surface, elements, timeSelection: document.timeSelection },
+    refIds,
+    limitRefIds,
+  };
+  return {
+    id: 1,
+    type: 'pims-display-preview-panel',
+    title: document.name,
+    gridPos: { x: 0, y: 0, w: 24, h: 24 },
+    datasource: { type: 'datasource', uid: '-- Mixed --' },
+    targets,
+    options,
+  };
+}

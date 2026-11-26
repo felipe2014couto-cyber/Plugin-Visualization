@@ -1938,6 +1938,34 @@ export function MiniSheetsPanel({
     commitStateToHistory(cellsRef.current, nextWidths);
   }, [commitStateToHistory]);
 
+  const handleDownloadCsv = () => {
+    const rows: string[][] = [];
+    let lastColumn = 0;
+    for (const [key, cell] of cellsRef.current) {
+      const value = cell.displayValue ?? cell.rawValue ?? '';
+      if (!value) {
+        continue;
+      }
+      const [column, row] = key.split(',').map(Number);
+      // Export values as text when a spreadsheet would interpret them as formulas.
+      const safeValue = /^[\s]*[=+@-]/.test(value) && !Number.isFinite(Number(value)) ? "'" + value : value;
+      const cellsInRow = rows[row] ?? (rows[row] = []);
+      cellsInRow[column] = safeValue;
+      lastColumn = Math.max(lastColumn, column);
+    }
+    const csv = Array.from({ length: rows.length }, (_, row) =>
+      Array.from({ length: lastColumn + 1 }, (_, column) =>
+        '"' + (rows[row]?.[column] ?? '').replace(/"/g, '""') + '"',
+      ).join(','),
+    ).join('\r\n');
+    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'mini-sheets.csv';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+
   // Pointer event handlers for Cell Selection & Dragging
   const handleCellPointerDown = (col: number, row: number, e: React.PointerEvent) => {
     if (formulaEditMode && formulaSessionRef.current && formulaTargetRef.current) {
@@ -2877,6 +2905,15 @@ export function MiniSheetsPanel({
         >
           <RefreshIcon />
           <span>Recalcular</span>
+        </button>
+        <button
+          type="button"
+          className={styles.recalculateButton}
+          data-testid="mini-sheets-download"
+          onClick={handleDownloadCsv}
+          title="Baixar os valores da planilha para importar no Google Sheets"
+        >
+          Baixar CSV
         </button>
         <button
           type="button"

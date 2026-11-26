@@ -1,3 +1,4 @@
+import { piBindingResultKey } from './piPointBinding';
 import {
   dateTime,
   type DataFrame,
@@ -18,11 +19,17 @@ import {
   DATA_QUERY_HISTORICAL_TIMEOUT_MS,
   DATA_QUERY_MAX_CONCURRENT_BATCHES,
   DATA_QUERY_MAX_TARGETS,
+  PLOT_STREAMSET_MAX_URL_LENGTH,
+  PLOT_STREAMSET_MAX_WEB_IDS,
+  PLOT_STREAMSET_TIMEOUT_MS,
 } from './dataQueryPolicy';
 
 export const PI_DATASOURCE_TYPE = 'gridprotectionalliance-osisoftpi-datasource';
 const CURRENT_VALUE_LOOKBACK_MS = 60 * 1000;
 const runHistoricalQuery = createAsyncLimiter(DATA_QUERY_MAX_CONCURRENT_BATCHES);
+const runPlotResourceQuery = createAsyncLimiter(DATA_QUERY_MAX_CONCURRENT_BATCHES);
+const PLOT_REQUEST_POINTS_PER_VISUAL_INTERVAL = 1.5;
+const plotStreamSetPromiseLock = new Map<string, Promise<unknown>>();
 
 export type PiConnectionStatus = 'checking' | 'connected' | 'error' | 'not-configured';
 
@@ -2066,51 +2073,159 @@ export async function getPiTrendsPlotDataForRange(
     ]));
   }
 
-  const tasks = uniqueBindings.map((binding) => async () => {
-    const key = getBindingKey(binding);
-    try {
-      let webId = binding.webId;
-      if (!webId && isAfBinding(binding) && binding.afPath) {
-        webId = await resolveAfWebId(binding.dataSourceUid, binding.afPath, dataSourceSrv);
+  const bindingsWithWebId = (await Promise.all(uniqueBindings.map(async (binding) => {
+    if (binding.webId) {
+      return binding;
+    }
+    if (isAfBinding(binding) && binding.afPath) {
+      try {
+        const webId = await resolveAfWebId(binding.dataSourceUid, binding.afPath, dataSourceSrv);
         if (webId) {
           binding.webId = webId;
+          return binding;
         }
-      }
-      if (!webId) {
-        throw new Error('PlotData requer o WebID do PI Point ou Atributo AF');
-      }
-      const instance = await getResolvedPiDataSource(dataSourceSrv, {
-        uid: binding.dataSourceUid,
-        name: '',
-        type: PI_DATASOURCE_TYPE,
-      });
-      const resourceApi = instance as PiDataSourceResourceApi;
-      if (typeof resourceApi.getResource !== 'function') {
-        throw new Error('A Data Source PI não expõe o recurso PlotData');
-      }
-      const intervals = clampTrendMaxDataPoints(options.maxDataPoints);
-      const path = `/streams/${encodeURIComponent(webId)}/plot?startTime=${encodeURIComponent(new Date(range.from).toISOString())}&endTime=${encodeURIComponent(new Date(range.to).toISOString())}&intervals=${intervals}`;
-      const response = await withTimeout(
-        resourceApi.getResource(path),
-        5_000,
-        `PlotData excedeu o tempo limite para ${binding.pointName}`,
-      );
-      const series = normalizePlotDataResponse(response, binding.pointName);
-      results[key] = { status: 'success', series };
-      if (isAfBinding(binding) && binding.afPath) {
-        results[`${binding.dataSourceUid}\u0000af\u0000${binding.afPath.toLowerCase()}`] = { status: 'success', series };
-      }
-    } catch (error) {
-      const errRes: PiTrendSeriesResult = { status: 'error', error: toError(error) };
-      results[key] = errRes;
-      if (isAfBinding(binding) && binding.afPath) {
-        results[`${binding.dataSourceUid}\u0000af\u0000${binding.afPath.toLowerCase()}`] = errRes;
+      } catch {
+        // Fall through to the consistent missing-WebID error below.
       }
     }
-  });
+    results[getBindingKey(binding)] = { status: 'error', error: new Error('PlotData requer o WebID do PI Point ou Atributo AF') };
+    return undefined;
+  }))).filter((binding): binding is PiPointBinding => Boolean(binding));
+  const intervals = getPlotIntervals(options.maxDataPoints);
+  const tasks = [...groupBindingsByQuerySource(bindingsWithWebId).values()].flatMap((group) => (
+    chunkPlotBindings(group, range, intervals).map((batch) => async () => {
+      try {
+        const instance = await getResolvedPiDataSource(dataSourceSrv, {
+          uid: batch[0].dataSourceUid,
+          name: '',
+          type: PI_DATASOURCE_TYPE,
+        });
+        const resourceApi = instance as PiDataSourceResourceApi;
+        if (typeof resourceApi.getResource !== 'function') {
+          throw new Error('A Data Source PI não expõe o recurso PlotData');
+        }
+        await queryPlotStreamSetBatch(resourceApi, batch, range, intervals, results);
+      } catch (error) {
+        for (const binding of batch) {
+          results[getBindingKey(binding)] = { status: 'error', error: toError(error) };
+        }
+      }
+    })
+  ));
   await runQueryTasks(tasks);
 
   return results;
+}
+
+async function queryPlotStreamSetBatch(
+  resourceApi: PiDataSourceResourceApi,
+  bindings: readonly PiPointBinding[],
+  range: PiTrendTimeRange,
+  intervals: number,
+  results: Record<string, PiTrendSeriesResult>,
+): Promise<void> {
+  const path = buildPlotStreamSetPath(bindings, range, intervals);
+  try {
+    const response = await getPlotStreamSetResponse(resourceApi, bindings[0].dataSourceUid, path);
+    const completedWebIds = normalizePlotStreamSetResponse(response, bindings, results);
+    const missing = bindings.filter((binding) => !completedWebIds.has(binding.webId as string));
+    if (missing.length > 0) {
+      await queryIndividualPlotBindings(resourceApi, missing, range, intervals, results);
+    }
+  } catch (error) {
+    if (!shouldFallbackFromPlotStreamSet(error)) {
+      throw error;
+    }
+    await queryIndividualPlotBindings(resourceApi, bindings, range, intervals, results);
+  }
+}
+
+function getPlotStreamSetResponse(
+  resourceApi: PiDataSourceResourceApi,
+  dataSourceUid: string,
+  path: string,
+): Promise<unknown> {
+  const key = `${dataSourceUid}\u0000${path}`;
+  const existing = plotStreamSetPromiseLock.get(key);
+  if (existing) {
+    return existing;
+  }
+  const request = runPlotResourceQuery(() => withTimeout(
+    resourceApi.getResource(path),
+    PLOT_STREAMSET_TIMEOUT_MS,
+    'StreamSets Plot excedeu o tempo limite',
+  )).finally(() => plotStreamSetPromiseLock.delete(key));
+  plotStreamSetPromiseLock.set(key, request);
+  return request;
+}
+
+function normalizePlotStreamSetResponse(
+  response: unknown,
+  bindings: readonly PiPointBinding[],
+  results: Record<string, PiTrendSeriesResult>,
+): Set<string> {
+  if (!response || typeof response !== 'object' || !Array.isArray((response as { Items?: unknown[] }).Items)) {
+    throw new Error('Resposta StreamSets Plot inválida');
+  }
+  const bindingsByWebId = new Map<string, PiPointBinding[]>();
+  for (const binding of bindings) {
+    const webId = binding.webId as string;
+    const mapped = bindingsByWebId.get(webId) ?? [];
+    mapped.push(binding);
+    bindingsByWebId.set(webId, mapped);
+  }
+  const completedWebIds = new Set<string>();
+  for (const rawItem of (response as { Items: unknown[] }).Items) {
+    if (!rawItem || typeof rawItem !== 'object') {
+      continue;
+    }
+    const item = rawItem as { WebId?: unknown; Items?: unknown[] };
+    if (typeof item.WebId !== 'string' || !Array.isArray(item.Items)) {
+      continue;
+    }
+    const mapped = bindingsByWebId.get(item.WebId);
+    if (!mapped) {
+      continue;
+    }
+    completedWebIds.add(item.WebId);
+    for (const binding of mapped) {
+      results[getBindingKey(binding)] = {
+        status: 'success',
+        series: normalizePlotDataResponse({ Items: item.Items }, binding.pointName),
+      };
+    }
+  }
+  return completedWebIds;
+}
+
+async function queryIndividualPlotBindings(
+  resourceApi: PiDataSourceResourceApi,
+  bindings: readonly PiPointBinding[],
+  range: PiTrendTimeRange,
+  intervals: number,
+  results: Record<string, PiTrendSeriesResult>,
+): Promise<void> {
+  await runQueryTasks(bindings.map((binding) => async () => {
+    try {
+      const path = `/streams/${encodeURIComponent(binding.webId as string)}/plot?startTime=${encodeURIComponent(new Date(range.from).toISOString())}&endTime=${encodeURIComponent(new Date(range.to).toISOString())}&intervals=${intervals}`;
+      const response = await runPlotResourceQuery(() => withTimeout(
+        resourceApi.getResource(path),
+        5_000,
+        `PlotData excedeu o tempo limite para ${binding.pointName}`,
+      ));
+      results[getBindingKey(binding)] = {
+        status: 'success',
+        series: normalizePlotDataResponse(response, binding.pointName),
+      };
+    } catch (error) {
+      results[getBindingKey(binding)] = { status: 'error', error: toError(error) };
+    }
+  }));
+}
+
+function shouldFallbackFromPlotStreamSet(error: unknown): boolean {
+  const status = getPiQueryStatus(error);
+  return status !== 401 && status !== 403;
 }
 
 export async function getPiTrendsPreviewForRange(
@@ -2289,6 +2404,26 @@ function buildCurrentValuesRequest(
 
 function buildCurrentValueTarget(binding: PiPointBinding, index: number): DataQuery {
   const pointName = binding.pointName;
+  if (binding.afElementPath) {
+    const segments = binding.afElementPath.split('\\').filter(Boolean)
+      .map((segment) => ({ label: segment, value: { value: segment } }));
+    return {
+      refId: refIdForIndex(index),
+      target: `${binding.afElementPath};${pointName}`,
+      elementPath: binding.afElementPath,
+      attributes: [{ label: pointName, value: { value: pointName } }],
+      segments,
+      isPiPoint: false,
+      useLastValue: { enable: true },
+      digitalStates: { enable: true },
+      interpolate: { enable: false },
+      recordedValues: { enable: false },
+      summary: { enable: false, types: [] },
+      useUnit: { enable: false },
+      expression: '',
+      hide: false,
+    } as DataQuery;
+  }
   const target = binding.serverPath ? `${binding.serverPath};${pointName}` : pointName;
   const segments = binding.serverPath ? [{ label: binding.serverPath, value: { value: binding.serverPath } }] : [];
   return {
@@ -2883,6 +3018,54 @@ function clampTrendMaxDataPoints(value: number | undefined): number {
   );
 }
 
+function getPlotIntervals(maxDataPoints: number | undefined): number {
+  // maxDataPoints is produced at 1.5 samples per rendered pixel. PI Plot's
+  // intervals is horizontal resolution, so convert it back to visual pixels.
+  return Math.max(1, Math.round(clampTrendMaxDataPoints(maxDataPoints) / PLOT_REQUEST_POINTS_PER_VISUAL_INTERVAL));
+}
+
+function buildPlotStreamSetPath(
+  bindings: readonly PiPointBinding[],
+  range: PiTrendTimeRange,
+  intervals: number,
+): string {
+  const params = new URLSearchParams();
+  for (const webId of new Set(bindings.map((binding) => binding.webId as string))) {
+    params.append('webId', webId);
+  }
+  params.set('startTime', new Date(range.from).toISOString());
+  params.set('endTime', new Date(range.to).toISOString());
+  params.set('intervals', String(intervals));
+  params.set('selectedFields', 'Items.WebId;Items.Items.Timestamp;Items.Items.Value');
+  return `/streamsets/plot?${params.toString()}`;
+}
+
+function chunkPlotBindings(
+  bindings: readonly PiPointBinding[],
+  range: PiTrendTimeRange,
+  intervals: number,
+): PiPointBinding[][] {
+  const chunks: PiPointBinding[][] = [];
+  let current: PiPointBinding[] = [];
+  for (const binding of bindings) {
+    const candidate = [...current, binding];
+    const uniqueWebIds = new Set(candidate.map((item) => item.webId)).size;
+    if (current.length > 0 && (
+      uniqueWebIds > PLOT_STREAMSET_MAX_WEB_IDS
+      || buildPlotStreamSetPath(candidate, range, intervals).length > PLOT_STREAMSET_MAX_URL_LENGTH
+    )) {
+      chunks.push(current);
+      current = [binding];
+    } else {
+      current = candidate;
+    }
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
 function chunkBindings(bindings: readonly PiPointBinding[], maxTargets = DATA_QUERY_MAX_TARGETS): PiPointBinding[][] {
   const chunks: PiPointBinding[][] = [];
   for (let index = 0; index < bindings.length; index += maxTargets) {
@@ -2983,10 +3166,7 @@ function deduplicateBindings(bindings: readonly PiPointBinding[]): PiPointBindin
 }
 
 function getBindingKey(binding: PiPointBinding): string {
-  if (isAfBinding(binding) && binding.afPath) {
-    return `${binding.dataSourceUid}\u0000af\u0000${binding.afPath.toLowerCase()}`;
-  }
-  return `${binding.dataSourceUid}\u0000${binding.serverPath}\u0000${binding.pointName}`;
+  return piBindingResultKey(binding);
 }
 
 function refIdForIndex(index: number): string {
@@ -3072,7 +3252,11 @@ function getMetricField(value: MetricFindValue | undefined, field: string): stri
     return undefined;
   }
   const fieldValue = (value as MetricFindValue & Record<string, unknown>)[field];
-  return typeof fieldValue === 'string' && fieldValue.length > 0 ? fieldValue : undefined;
+  if (typeof fieldValue !== 'string') {
+    return undefined;
+  }
+  const normalized = fieldValue.trim();
+  return normalized && !['undefined', 'null'].includes(normalized.toLocaleLowerCase()) ? normalized : undefined;
 }
 
 function getMetricNumber(value: MetricFindValue | undefined, field: string): number | undefined {

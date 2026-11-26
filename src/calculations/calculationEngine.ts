@@ -101,20 +101,34 @@ export function evaluateCalculation(
     const piPointValue = value as any;
     const rawValue = piPointValue && typeof piPointValue === 'object' && 'value' in piPointValue ? piPointValue.value : piPointValue;
     
-    const state = updateTemporalCache(calculation.id, input.name, piPointValue);
-    
     let resolvedExpressionTemp = resolvedExpression;
-    resolvedExpressionTemp = applyQualityMacros(resolvedExpressionTemp, input.name, piPointValue);
-    resolvedExpressionTemp = applyTemporalMacros(resolvedExpressionTemp, input.name, state);
-    
     try {
-      resolvedExpressionTemp = applyHistoricalMacros(resolvedExpressionTemp, input.name, calculation.id, input.binding, now, true);
+      const state = updateTemporalCache(calculation.id, input.name, piPointValue);
+
+      resolvedExpressionTemp = applyQualityMacros(resolvedExpressionTemp, input.name, piPointValue);
+      resolvedExpressionTemp = applyTemporalMacros(resolvedExpressionTemp, input.name, state);
+
+      resolvedExpressionTemp = applyHistoricalMacros(
+        resolvedExpressionTemp,
+        input.name,
+        calculation.id,
+        input.binding,
+        now,
+        true,
+        (timeExpression) => numericExpressionValue(
+          parseArithmeticExpression(timeExpression, new Map(), peContext, now * 1000),
+          'A expressão temporal',
+        ),
+      );
       resolvedExpressionTemp = applyMetadataMacros(resolvedExpressionTemp, input.name, input.binding);
       resolvedExpressionTemp = applyDigitalStateMacros(resolvedExpressionTemp, input.name, input.binding, piPointValue);
       resolvedExpressionTemp = applyAlarmMacros(resolvedExpressionTemp, input.name, input.binding, piPointValue);
-    } catch (e: any) {
-      if (e.message === 'FETCHING_HISTORY' || e.message === 'FETCHING_METADATA' || e.message === 'FETCHING_DIGITAL_STATES') return { status: 'loading' };
-      throw e;
+    } catch (error) {
+      const failure = error instanceof Error ? error : new Error(String(error));
+      if (['FETCHING_HISTORY', 'FETCHING_METADATA', 'FETCHING_DIGITAL_STATES'].includes(failure.message)) {
+        return { status: 'loading' };
+      }
+      return { status: 'error', error: failure };
     }
 
     let rawState: string | undefined;
@@ -132,7 +146,7 @@ export function evaluateCalculation(
   }
 
   try {
-    const value = parseArithmeticExpression(resolvedExpression, variables, peContext);
+    const value = parseArithmeticExpression(resolvedExpression, variables, peContext, now * 1000);
     return {
       status: 'success',
       value: unwrapPiExpressionValue(value),
@@ -179,7 +193,12 @@ function replaceToken(expression: string, token: string, replacement: string): s
   return result + expression.slice(cursor).replace(tokenRegex, replacement);
 }
 
-function parseArithmeticExpression(expression: string, variables: ReadonlyMap<string, ParsedExpressionValue>, peContext?: PeEvaluationContext): ParsedExpressionValue {
+function parseArithmeticExpression(
+  expression: string,
+  variables: ReadonlyMap<string, ParsedExpressionValue>,
+  peContext?: PeEvaluationContext,
+  referenceTimeMs = Date.now(),
+): ParsedExpressionValue {
   let cursor = 0;
 
   const skipWhitespace = () => {
@@ -238,19 +257,19 @@ function parseArithmeticExpression(expression: string, variables: ReadonlyMap<st
     const singleStringMatch = expression.slice(cursor).match(/^'(.*?)'/);
     if (singleStringMatch) {
       cursor += singleStringMatch[0].length;
-      return parsePiTime(singleStringMatch[1]);
+      return parsePiTime(singleStringMatch[1], referenceTimeMs);
     }
     
     // Parser de abreviações temporais unquoted (*, t, y)
     const piTimeMatch = expression.slice(cursor).match(/^(t|y|today|yesterday|sun|mon|tue|wed|thu|fri|sat)(?=[^A-Za-z_0-9]|$)/i);
     if (piTimeMatch) {
       cursor += piTimeMatch[0].length;
-      return parsePiTime(piTimeMatch[1]);
+      return parsePiTime(piTimeMatch[1], referenceTimeMs);
     }
 
     if (expression[cursor] === '*') {
       cursor += 1;
-      return parsePiTime('*');
+      return parsePiTime('*', referenceTimeMs);
     }
     
     const functionName = expression.slice(cursor).match(/^[A-Za-z_][A-Za-z0-9_]*/)?.[0];
@@ -304,7 +323,7 @@ function parseArithmeticExpression(expression: string, variables: ReadonlyMap<st
         throw new Error(`Parênteses não balanceados na função ${functionName}.`);
       }
       cursor += 1;
-      return evaluateFunction(functionName, argumentsList, peContext);
+      return evaluateFunction(functionName, argumentsList, peContext, referenceTimeMs);
     }
     const number = expression.slice(cursor).match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/)?.[0];
     if (number) {
@@ -520,11 +539,16 @@ function evaluateCurve(value: ParsedExpressionValue, points: Array<[number, numb
 }
 
 
-function parsePiTime(str: string): PiExpressionValue {
-  return piTimestamp(Math.floor(parsePiTimeMs(str, Date.now()) / 1000));
+function parsePiTime(str: string, referenceTimeMs: number): PiExpressionValue {
+  return piTimestamp(Math.floor(parsePiTimeMs(str, referenceTimeMs) / 1000));
 }
 
-function evaluateFunction(name: string, args: ParsedExpressionValue[], peContext?: PeEvaluationContext): ParsedExpressionValue {
+function evaluateFunction(
+  name: string,
+  args: ParsedExpressionValue[],
+  peContext?: PeEvaluationContext,
+  referenceTimeMs = Date.now(),
+): ParsedExpressionValue {
   const normalizedName = name.toLocaleUpperCase();
   
   // Helpers para forçar conversoes numericas localmente apenas para funcoes que precisam
@@ -595,7 +619,7 @@ function evaluateFunction(name: string, args: ParsedExpressionValue[], peContext
   if (normalizedName === 'PARSETIME') {
     requireArgumentCount(name, args, 1);
     if (typeof args[0] !== 'string') throw new Error('ParseTime requer uma string de tempo.');
-    return piTimestamp(parsePiTimeMs(args[0], Date.now()) / 1000);
+    return piTimestamp(parsePiTimeMs(args[0], referenceTimeMs) / 1000);
   }
 
   if (normalizedName === 'IF' || normalizedName === 'SE') {

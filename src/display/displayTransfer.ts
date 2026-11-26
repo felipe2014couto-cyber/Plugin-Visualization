@@ -24,7 +24,7 @@ import type { CalculationDefinition } from '../calculations/calculationEngine';
 import { validatePeSchedule, type PeCalculationSchedule } from '../calculations/peSchedulerRuntime';
 import { CALCULATION_TYPE } from './createCalculation';
 import { GROUP_TYPE } from './createGroup';
-import { defaultTableColumns, TABLE_COLUMNS, TABLE_TYPE, type TableColumnAlign, type TableColumnConfig, type TableDataItem } from './createTable';
+import { defaultTableColumns, TABLE_COLUMNS, TABLE_TYPE, type TableColumnAlign, type TableColumnConfig, type TableDataItem, type TableMode } from './createTable';
 import { SQL_TABLE_TYPE } from './createSqlTable';
 import { XY_PLOT_TYPE, normalizeXYPlotProperties } from './createXYPlot';
 
@@ -174,8 +174,14 @@ function portableDocument(input: unknown): DisplayDocument {
     throw new DisplayImportError('Arquivo de Display inválido.');
   }
   const ids = new Set<string>();
-  const elements = input.elements.map((element) => {
-    const parsedElement = portableElement(element);
+  const elements = input.elements.map((element, index) => {
+    let parsedElement: DisplayElement;
+    try {
+      parsedElement = portableElement(element);
+    } catch (error) {
+      const type = isRecord(element) ? String(element.type) : 'desconhecido';
+      throw new DisplayImportError(`Elemento ${index + 1} (${type}): ${error instanceof Error ? error.message : 'configuracao invalida'}`);
+    }
     if (ids.has(parsedElement.id)) {
       throw new DisplayImportError('Arquivo de Display inválido.');
     }
@@ -202,6 +208,8 @@ function portableProgrammingModule(input: unknown) {
     html: input.html,
     css: input.css,
     javascript: input.javascript,
+    lastValue: input.lastValue !== false,
+    ...(typeof input.transparentBackground === 'boolean' ? { transparentBackground: input.transparentBackground } : {}),
     query: portableProgrammingQuery(input.query),
   };
 }
@@ -278,6 +286,9 @@ function portableElement(input: unknown): DisplayElement {
           html: input.properties.html,
           css: input.properties.css,
           javascript: input.properties.javascript,
+          lastValue: input.properties.lastValue !== false,
+          ...(typeof input.properties.transparentBackground === 'boolean'
+            ? { transparentBackground: input.properties.transparentBackground } : {}),
           query: portableProgrammingQuery(input.properties.query),
           ...portableLocked(input.properties),
         },
@@ -345,6 +356,9 @@ function portableElement(input: unknown): DisplayElement {
       };
     case VALUE_TYPE:
       return { ...base, type: VALUE_TYPE, properties: {
+        ...(input.properties._piVisionExplicitTransparent === true ? { _piVisionExplicitTransparent: true } : {}),
+        ...(input.properties._piVisionSquareBackground === true ? { _piVisionSquareBackground: true } : {}),
+        ...(input.properties._piVisionPreserveFontSize === true ? { _piVisionPreserveFontSize: true } : {}),
         ...(isNonEmptyString(input.properties.calculationId)
           ? { calculationId: input.properties.calculationId }
           : { binding: portableBinding(input.properties.binding) }),
@@ -449,7 +463,7 @@ function portableElement(input: unknown): DisplayElement {
   }
 }
 
-function portableTable(properties: Record<string, unknown>): { items: TableDataItem[]; columns: TableColumnConfig[]; decimals: number | null; style: 'dark' | 'light' | 'striped' } {
+function portableTable(properties: Record<string, unknown>): { items: TableDataItem[]; columns: TableColumnConfig[]; decimals: number | null; style: 'dark' | 'light' | 'striped'; mode: TableMode; samplingIntervalMs: number; maxRowsPerPage: number } {
   if (!Array.isArray(properties.items) || properties.items.length === 0) throw new DisplayImportError('Tabela de Display inválida.');
   const seen = new Set<string>();
   const items = properties.items.map((input) => {
@@ -465,7 +479,7 @@ function portableTable(properties: Record<string, unknown>): { items: TableDataI
     if (!isRecord(input) || typeof input.id !== 'string' || !TABLE_COLUMNS.includes(input.id as typeof TABLE_COLUMNS[number])) return [];
     return [{ id: input.id as typeof TABLE_COLUMNS[number], visible: input.visible !== false, ...(isFiniteNumber(input.width) ? { width: Math.max(60, input.width) } : {}), align: input.align === 'center' || input.align === 'right' ? input.align as TableColumnAlign : 'left', wrapText: input.wrapText !== false }];
   }) : fallback;
-  return { items, columns: columns.length > 0 && columns.some((column) => column.visible) ? columns : fallback, decimals: isFiniteNumber(properties.decimals) ? Math.max(0, Math.min(10, properties.decimals)) : null, style: properties.style === 'light' || properties.style === 'striped' ? properties.style : 'dark' };
+  return { items, columns: columns.length > 0 && columns.some((column) => column.visible) ? columns : fallback, decimals: isFiniteNumber(properties.decimals) ? Math.max(0, Math.min(10, properties.decimals)) : null, style: properties.style === 'light' || properties.style === 'striped' ? properties.style : 'dark', mode: properties.mode === 'historical' ? 'historical' : 'normal', samplingIntervalMs: isFiniteNumber(properties.samplingIntervalMs) ? Math.max(1_000, Math.min(86_400_000, properties.samplingIntervalMs)) : 60_000, maxRowsPerPage: isFiniteNumber(properties.maxRowsPerPage) ? Math.max(1, Math.min(1_000, Math.floor(properties.maxRowsPerPage))) : 100 };
 }
 
 function normalizeRotation(value: unknown): number {
@@ -486,6 +500,7 @@ function portableBinding(input: unknown): PiPointBinding {
     dataSourceUid: input.dataSourceUid,
     serverPath: input.serverPath,
     pointName: input.pointName,
+    ...(isNonEmptyString(input.afElementPath) ? { afElementPath: input.afElementPath } : {}),
     ...(isNonEmptyString(input.webId) ? { webId: input.webId } : {}),
     ...(isNonEmptyString(input.pointType) ? { pointType: input.pointType } : {}),
   };

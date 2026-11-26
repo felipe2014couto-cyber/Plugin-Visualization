@@ -1,3 +1,4 @@
+import { piBindingResultKey } from './piPointBinding';
 import type { PiPointBinding } from './piPointBinding';
 import type {
   PiTrendSeriesResult,
@@ -336,7 +337,7 @@ function getEntry(
 }
 
 function bindingResultKey(binding: PiPointBinding): string {
-  return `${binding.dataSourceUid}\u0000${binding.serverPath}\u0000${binding.pointName}`;
+  return piBindingResultKey(binding);
 }
 
 function persistentCacheKey(

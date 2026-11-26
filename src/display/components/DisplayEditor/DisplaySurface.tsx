@@ -1,3 +1,4 @@
+import { piBindingResultKey } from '../../../pi/piPointBinding';
 import React, { useRef, useCallback, useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import type { DisplayDocument } from '../../displayDocument';
@@ -66,6 +67,7 @@ import {
   type ResizeHandle,
 } from './editorGeometry';
 import { type SurfaceViewport } from './viewportZoom';
+import { valueAtDisplayEnd } from '../../runtime/timeBoundValue';
 
 const HANDLE_SIZE = 8;
 const ELEMENT_FILL = 'rgba(110, 159, 255, 0.15)';
@@ -173,6 +175,9 @@ export interface DisplaySurfaceProps {
   loadTrend?: LoadTrendSeries;
   trendRefreshKey?: string;
   trendTimeRange?: DisplayTimeRange;
+  timeRangeIsLive?: boolean;
+  loadHistoricalValues?: (bindings: readonly PiPointBinding[], range: DisplayTimeRange, options: { maxDataPoints: number }) => Promise<Record<string, PiTrendSeriesResult>>;
+  loadTableHistorical?: (bindings: readonly PiPointBinding[], range: DisplayTimeRange, options: { maxDataPoints: number }) => Promise<Record<string, PiTrendSeriesResult>>;
   onTrendOpen?: (element: TrendElement, seriesStates: readonly TrendSeriesViewState[], cursors?: readonly TrendCursor[]) => void;
   onTrendContextMenu?: (element: TrendElement, event?: React.MouseEvent) => void;
   onTrendLegendContextMenu?: (series: TrendSeries, value: string | number | undefined) => void;
@@ -243,6 +248,9 @@ export function DisplaySurface({
   loadTrend,
   trendRefreshKey,
   trendTimeRange,
+  timeRangeIsLive = true,
+  loadHistoricalValues,
+  loadTableHistorical,
   onTrendOpen,
   onTrendContextMenu,
   onTrendLegendContextMenu,
@@ -449,25 +457,90 @@ export function DisplaySurface({
   }, [loadValue]);
   // Combine main value consumers with sourceBinding consumers
   const allValueConsumers = useMemo(() => [...valueConsumers, ...sourceBindingConsumers], [valueConsumers, sourceBindingConsumers]);
-  const runtimeStates = useValueRuntime(allValueConsumers, loadValues ?? fallbackLoader);
 
-  // Build a map of sourceBinding values for multistate color evaluation
-  const sourceBindingValues = useMemo(() => {
-    const map = new Map<string, unknown>();
-    for (const consumer of sourceBindingConsumers) {
-      const state = runtimeStates.get(consumer.elementId);
-      if (state?.status === 'success') {
-        map.set(consumer.elementId, state.result?.value);
-      }
+  const temporalValueConsumers: ValueRuntimeConsumer[] = useMemo(() => allElements.flatMap((element) => {
+    const props = element.properties as Record<string, unknown>;
+    const consumers: ValueRuntimeConsumer[] = [];
+    const directTypes: readonly string[] = [VALUE_TYPE, GAUGE_TYPE, BAR_TYPE, RECTANGLE_TYPE, LIBRARY_SYMBOL_TYPE, TEXT_TYPE];
+    if (directTypes.includes(element.type) && isPiPointBinding(props.binding)) {
+      consumers.push({ elementId: element.id, binding: props.binding });
     }
-    return map;
-  }, [runtimeStates, sourceBindingConsumers]);
+    if (element.type === TABLE_TYPE) {
+      (element as TableElement).properties.items.forEach((item, index) => {
+        if (!isCalculationTrendBinding(item.binding)) {
+          consumers.push({ elementId: getTableItemConsumerId(element.id, index), binding: item.binding });
+        }
+      });
+    }
+    if (element.type === BAR_CHART_TYPE) {
+      (element as BarChartElement).properties.items.forEach((item) => {
+        if (!isCalculationTrendBinding(item.binding)) {
+          consumers.push({ elementId: getBarChartItemConsumerId(element.id, item.binding), binding: item.binding });
+        }
+      });
+    }
+    const multistate = props.multistate as { sourceBinding?: PiPointBinding } | undefined;
+    const backgroundMultistate = props.backgroundMultistate as { sourceBinding?: PiPointBinding } | undefined;
+    if (multistate?.sourceBinding && isPiPointBinding(multistate.sourceBinding)) {
+      consumers.push({ elementId: `${element.id}:multistate-source`, binding: multistate.sourceBinding });
+    }
+    if (backgroundMultistate?.sourceBinding && isPiPointBinding(backgroundMultistate.sourceBinding)) {
+      consumers.push({ elementId: `${element.id}:bg-multistate-source`, binding: backgroundMultistate.sourceBinding });
+    }
+    return consumers;
+  }), [allElements]);
+  const temporalValueConsumerIds = useMemo(() => new Set(temporalValueConsumers.map(({ elementId }) => elementId)), [temporalValueConsumers]);
+  const activeValueConsumers = useMemo(
+    () => timeRangeIsLive ? allValueConsumers : allValueConsumers.filter(({ elementId }) => !temporalValueConsumerIds.has(elementId)),
+    [allValueConsumers, temporalValueConsumerIds, timeRangeIsLive],
+  );
+  const runtimeStates = useValueRuntime(activeValueConsumers, loadValues ?? fallbackLoader);
+  const temporalValueSignature = temporalValueConsumers.map(({ elementId, binding }) => `${elementId}:${getPiBindingKey(binding)}`).join('|');
+  const temporalValueQueryKey = `${trendTimeRange?.from ?? ''}:${trendTimeRange?.to ?? ''}:${temporalValueSignature}`;
+  const [temporalValueResults, setTemporalValueResults] = useState<Record<string, PiTrendSeriesResult>>({});
+  const [temporalValueResultKey, setTemporalValueResultKey] = useState('');
+  const temporalValueRequest = useRef(0);
+  const historicalValuesLoaderRef = useRef(loadHistoricalValues);
+  historicalValuesLoaderRef.current = loadHistoricalValues;
+  const rangeFrom = trendTimeRange?.from;
+  const rangeTo = trendTimeRange?.to;
+  useEffect(() => {
+    const request = ++temporalValueRequest.current;
+    if (timeRangeIsLive || temporalValueConsumers.length === 0) {
+      setTemporalValueResults({});
+      setTemporalValueResultKey(temporalValueQueryKey);
+      return;
+    }
+    const from = (rangeTo ?? 0) - 1000;
+    const snapshotRange = { from, to: rangeTo ?? 0 };
+    if (rangeFrom === undefined || rangeTo === undefined || !Number.isFinite(from) || !Number.isFinite(snapshotRange.to) || from >= snapshotRange.to || !historicalValuesLoaderRef.current) {
+      setTemporalValueResults(Object.fromEntries(temporalValueConsumers.map(({ binding }) => [
+        getPiBindingKey(binding),
+        { status: 'error' as const, error: new Error('Consulta histórica indisponível') },
+      ])));
+      setTemporalValueResultKey(temporalValueQueryKey);
+      return;
+    }
+    void historicalValuesLoaderRef.current(
+      temporalValueConsumers.map(({ binding }) => binding),
+      snapshotRange,
+      { maxDataPoints: 2 },
+    ).then((results) => {
+      if (temporalValueRequest.current !== request) {
+        return;
+      }
+      setTemporalValueResults(results);
+      setTemporalValueResultKey(temporalValueQueryKey);
+    }).catch(() => {
+      if (temporalValueRequest.current !== request) {
+        return;
+      }
+      setTemporalValueResults(Object.fromEntries(temporalValueConsumers.map(({ binding }) => [getPiBindingKey(binding), { status: 'error' as const, error: new Error('Consulta histórica indisponível') }])));
+      setTemporalValueResultKey(temporalValueQueryKey);
+    });
+    return () => { temporalValueRequest.current += 1; };
+  }, [rangeFrom, rangeTo, temporalValueConsumers, temporalValueQueryKey, timeRangeIsLive]);
 
-  // Helper to get source value for an element's multistate config
-  const getSourceValueForMultistate = useCallback((elementId: string, bindingType: 'multistate' | 'bg-multistate'): unknown => {
-    const key = `${elementId}:${bindingType}-source`;
-    return sourceBindingValues.get(key);
-  }, [sourceBindingValues]);
   const trendConsumers: TrendRuntimeConsumer[] = allElements.flatMap((element) => {
     if (element.type === XY_PLOT_TYPE) {
       const xy = element as XYPlotElement;
@@ -618,11 +691,39 @@ export function DisplaySurface({
       }
     });
     return () => { active = false; };
-  }, [calculationTrendElements, calculationTrendSignature, calculations, loadTrend, trendRefreshKey]);
+  }, [calculationTrendElements, calculationTrendSignature, calculations, loadTrend, trendRefreshKey, trendTimeRange]);
   const allTrendRuntimeStates = useMemo(
     () => new Map([...trendRuntimeStates, ...calculationTrendStates]),
     [calculationTrendStates, trendRuntimeStates],
   );
+  const displayRuntimeStates = useMemo(() => {
+    if (timeRangeIsLive) {
+      return runtimeStates;
+    }
+    const next = new Map(runtimeStates);
+    temporalValueConsumers.forEach(({ elementId, binding }) => {
+      const result = temporalValueResultKey === temporalValueQueryKey
+        ? temporalValueResults[getPiBindingKey(binding)]
+        : undefined;
+      next.set(elementId, valueAtDisplayEnd(result, trendTimeRange));
+    });
+    return next;
+  }, [runtimeStates, temporalValueConsumers, temporalValueQueryKey, temporalValueResultKey, temporalValueResults, timeRangeIsLive, trendTimeRange]);
+
+  const sourceBindingValues = useMemo(() => {
+    const map = new Map<string, unknown>();
+    for (const consumer of sourceBindingConsumers) {
+      const state = displayRuntimeStates.get(consumer.elementId);
+      if (state?.status === 'success') {
+        map.set(consumer.elementId, state.result?.value);
+      }
+    }
+    return map;
+  }, [displayRuntimeStates, sourceBindingConsumers]);
+  const getSourceValueForMultistate = useCallback((elementId: string, bindingType: 'multistate' | 'bg-multistate'): unknown => {
+    const key = `${elementId}:${bindingType}-source`;
+    return sourceBindingValues.get(key);
+  }, [sourceBindingValues]);
 
   const handleTrendDoubleClick = useCallback((
     event: React.MouseEvent<SVGGElement>,
@@ -1295,7 +1396,7 @@ export function DisplaySurface({
                 element={element as unknown as ValueElement}
                 runtimeState={calculation
                   ? calculationValueRuntimeState(calculation, element.id, runtimeStates)
-                  : runtimeStates.get(element.id) ?? { status: 'loading' }}
+                  : displayRuntimeStates.get(element.id) ?? { status: 'loading' }}
                 label={calculation?.name}
                 sourceValue={getSourceValueForMultistate(element.id, 'multistate')}
                 bgSourceValue={getSourceValueForMultistate(element.id, 'bg-multistate')}
@@ -1323,7 +1424,7 @@ export function DisplaySurface({
                 element={element as unknown as GaugeElement}
                 runtimeState={calculation
                   ? calculationValueRuntimeState(calculation, element.id, runtimeStates)
-                  : runtimeStates.get(element.id)}
+                  : displayRuntimeStates.get(element.id)}
                 databaseScale={databaseScales[element.id]}
                 label={calculation?.name}
                 sourceValue={getSourceValueForMultistate(element.id, 'multistate')}
@@ -1340,7 +1441,7 @@ export function DisplaySurface({
                 element={element as unknown as BarElement}
                 runtimeState={calculation
                   ? calculationValueRuntimeState(calculation, element.id, runtimeStates)
-                  : runtimeStates.get(element.id)}
+                  : displayRuntimeStates.get(element.id)}
                 databaseScale={databaseScales[element.id]}
                 label={calculation?.name}
                 sourceValue={getSourceValueForMultistate(element.id, 'multistate')}
@@ -1349,7 +1450,7 @@ export function DisplaySurface({
           }
           if (element.type === BAR_CHART_TYPE) {
             const chartElement = element as unknown as BarChartElement;
-            const enhancedStates = new Map(runtimeStates);
+            const enhancedStates = new Map(displayRuntimeStates);
             for (const item of chartElement.properties.items) {
               if (item.binding.dataSourceUid === '__pims_calculation__') {
                 const calculationId = item.binding.serverPath;
@@ -1372,7 +1473,7 @@ export function DisplaySurface({
           }
           if (element.type === TABLE_TYPE) {
             const tableElement = element as TableElement;
-            const enhancedStates = new Map(runtimeStates);
+            const enhancedStates = new Map(displayRuntimeStates);
             for (let i = 0; i < tableElement.properties.items.length; i++) {
               const item = tableElement.properties.items[i];
               if (item.binding.dataSourceUid === '__pims_calculation__') {
@@ -1384,7 +1485,7 @@ export function DisplaySurface({
                 }
               }
             }
-            return <TableElementView key={element.id} element={tableElement} runtimeStates={enhancedStates} trendStates={allTrendRuntimeStates} onTableLayoutChange={editable ? (columns, width) => onTableLayoutChange?.(element.id, columns, width) : undefined} />;
+            return <TableElementView key={element.id} element={tableElement} runtimeStates={enhancedStates} trendStates={allTrendRuntimeStates} timeRange={trendTimeRange} loadHistorical={loadTableHistorical} onTableLayoutChange={editable ? (columns, width) => onTableLayoutChange?.(element.id, columns, width) : undefined} />;
           }
           if (element.type === XY_PLOT_TYPE) {
             const xy = element as XYPlotElement;
@@ -1425,7 +1526,7 @@ export function DisplaySurface({
               : undefined;
             const runtimeState = calculation
               ? calculationValueRuntimeState(calculation, element.id, runtimeStates)
-              : runtimeStates.get(element.id);
+              : displayRuntimeStates.get(element.id);
             return renderGeometricShape(shape, runtimeState, undefined, sourceBindingValues);
           }
           if (element.type === TEXT_TYPE) {
@@ -1521,6 +1622,8 @@ export function DisplaySurface({
             return <ProgrammingDisplayElementView
               key={element.id}
               element={element as ProgrammingElement}
+              range={trendTimeRange}
+              refreshKey={trendRefreshKey}
               runtimeStates={runtimeStates}
               editable={editable}
             />;
@@ -1766,7 +1869,7 @@ function calculateHistoricalPoints(
 }
 
 function getPiBindingKey(binding: PiPointBinding): string {
-  return `${binding.dataSourceUid}\u0000${binding.serverPath}\u0000${binding.pointName}`;
+  return piBindingResultKey(binding);
 }
 
 function getTrendPoints(

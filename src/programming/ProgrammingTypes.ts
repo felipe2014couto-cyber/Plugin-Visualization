@@ -5,6 +5,8 @@ export interface ProgrammingDocument {
   html: string;
   css: string;
   javascript: string;
+  lastValue?: boolean;
+  transparentBackground?: boolean;
   query?: ProgrammingQueryReference[];
 }
 
@@ -24,6 +26,7 @@ export interface ProgrammingQueryReference {
 export interface ProgrammingPiPointContext {
   name: string;
   value: unknown;
+  samples?: Array<{ timestamp: number; value: number | string }>;
   timestamp?: string;
   unit?: string;
 }

@@ -5,22 +5,30 @@
 if (typeof window !== 'undefined') {
   // Evita Uncaught TypeError: Cannot read properties of undefined (reading 'keys')
   // quando o Grafana AppWrapper tenta acessar window.caches em contexto HTTP.
-  if (!window.caches) {
-    (window as any).caches = {
-      keys: async () => [],
-      has: async () => false,
-      open: async () => ({
-        match: async () => undefined,
-        matchAll: async () => [],
-        add: async () => {},
-        addAll: async () => {},
-        put: async () => {},
-        delete: async () => false,
-        keys: async () => [],
-      }),
-      delete: async () => false,
+  const cacheStorage = window.caches as (CacheStorage & Record<string, unknown>) | undefined;
+  const cacheStorageFallback = {
+    keys: async () => [],
+    has: async () => false,
+    open: async () => ({
       match: async () => undefined,
-    };
+      matchAll: async () => [],
+      add: async () => {},
+      addAll: async () => {},
+      put: async () => {},
+      delete: async () => false,
+      keys: async () => [],
+    }),
+    delete: async () => false,
+    match: async () => undefined,
+  };
+  if (!cacheStorage) {
+    (window as any).caches = cacheStorageFallback;
+  } else {
+    Object.entries(cacheStorageFallback).forEach(([method, fallback]) => {
+      if (typeof cacheStorage[method] !== 'function') {
+        cacheStorage[method] = fallback;
+      }
+    });
   }
 
   try {

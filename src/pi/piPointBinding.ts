@@ -2,6 +2,8 @@ export interface PiPointBinding {
   dataSourceUid: string;
   serverPath: string;
   pointName: string;
+  /** AF element path without the final |Attribute segment. */
+  afElementPath?: string;
   webId?: string;
   pointType?: string;
   kind?: 'pipoint' | 'af';
@@ -82,4 +84,13 @@ export function isPiPointBinding(value: unknown): value is PiPointBinding {
   const binding = value as Partial<PiPointBinding>;
   return [binding.dataSourceUid, binding.serverPath, binding.pointName]
     .every((field) => typeof field === 'string' && field.trim().length > 0);
+}
+
+/** Shared key for PI query results and their display consumers. */
+export function piBindingResultKey(binding: PiPointBinding): string {
+  const parts = [binding.dataSourceUid, binding.serverPath];
+  if (binding.afElementPath) {
+    parts.push(binding.afElementPath);
+  }
+  return [...parts, binding.pointName].join('\u0000');
 }

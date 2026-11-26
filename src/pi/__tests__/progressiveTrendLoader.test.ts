@@ -57,6 +57,23 @@ describe('progressive trend loader', () => {
     );
   });
 
+  it('preserva o caminho do elemento AF na chave das séries históricas', async () => {
+    const afBinding: PiPointBinding = {
+      dataSourceUid: 'ds', serverPath: 'pims', afElementPath: '\\Area\\Asset', pointName: 'Temperature',
+    };
+    const key = 'ds\u0000pims\u0000\\Area\\Asset\u0000Temperature';
+    const seriesResult: PiTrendSeriesResult = {
+      status: 'success', series: { pointName: 'Temperature', points: [{ time: 10, value: 42 }] },
+    };
+    const loader = createProgressiveTrendLoader(
+      jest.fn(async () => ({ [key]: seriesResult })),
+      jest.fn(async () => ({})),
+    );
+
+    await expect(loader.loadRecorded([afBinding], { from: 0, to: 20 }))
+      .resolves.toEqual({ [key]: seriesResult });
+  });
+
   it('exibe a janela completa em baixa resolução e mantém o refinamento no cache curto', async () => {
     const preview = {
       [resultKey]: { status: 'success' as const, series: { pointName: 'SINUSOID', points: [{ time: 1, value: 1 }] } },

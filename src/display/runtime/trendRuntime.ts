@@ -1,3 +1,4 @@
+import { piBindingResultKey } from '../../pi/piPointBinding';
 import { useEffect, useRef, useState } from 'react';
 import type { PiPointBinding } from '../../pi/piPointBinding';
 import type { PiTrendSeries, PiTrendSeriesResult } from '../../pi/piDataSource';
@@ -323,7 +324,7 @@ function hasBindingConsumer(
 }
 
 function getTrendBindingKey(binding: PiPointBinding): string {
-  return `${binding.dataSourceUid}\u0000${binding.serverPath}\u0000${binding.pointName}`;
+  return piBindingResultKey(binding);
 }
 
 export function getTrendSeriesConsumerId(elementId: string, binding: PiPointBinding): string {

@@ -1,7 +1,8 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createTable } from '../../createTable';
 import { getTableTrendConsumerId, TableElementView } from '../TableElementView';
+import type { PiTrendSeriesResult } from '../../../pi/piDataSource';
 
 const binding = { dataSourceUid: 'ds', serverPath: 'pims', pointName: 'TAG_A' };
 function pointer(target: Element, type: 'pointerdown' | 'pointermove' | 'pointerup', pointerId: number, clientX: number) {
@@ -80,5 +81,46 @@ describe('TableElementView', () => {
     // Deve renderizar a track da scrollbar
     const scrollbarTrack = container.querySelector('rect[fill="rgba(100, 100, 100, 0.2)"]');
     expect(scrollbarTrack).not.toBeNull();
+  });
+
+  it('consulta o novo período global no modo histórico e pagina as linhas alinhadas', async () => {
+    const element = createTable({ id: 'historical', item: { binding } });
+    element.properties.mode = 'historical';
+    element.properties.maxRowsPerPage = 1;
+    const loadHistorical = jest.fn(async (_bindings, range) => ({
+      'ds\u0000pims\u0000TAG_A': { status: 'success' as const, series: { pointName: 'TAG_A', points: [{ time: range.from, value: 12 }, { time: range.to, value: 15 }] } },
+    }));
+    const { rerender } = render(<svg><TableElementView element={element} runtimeStates={new Map()} timeRange={{ from: 1000, to: 2000 }} loadHistorical={loadHistorical} /></svg>);
+    await waitFor(() => expect(screen.getByText('12')).toBeInTheDocument());
+    expect(loadHistorical).toHaveBeenCalledWith([binding], { from: 1000, to: 2000 }, { maxDataPoints: 2 });
+    fireEvent.click(screen.getByRole('button', { name: 'Próxima página' }));
+    expect(await screen.findByText('15')).toBeInTheDocument();
+    rerender(<svg><TableElementView element={element} runtimeStates={new Map()} timeRange={{ from: 2000, to: 3000 }} loadHistorical={loadHistorical} /></svg>);
+    await waitFor(() => expect(loadHistorical).toHaveBeenLastCalledWith([binding], { from: 2000, to: 3000 }, { maxDataPoints: 2 }));
+  });
+
+  it('preserva as linhas anteriores enquanto uma nova janela histórica carrega', async () => {
+    const element = createTable({ id: 'historical-retain', item: { binding } });
+    element.properties.mode = 'historical';
+    let finishRefresh: ((result: Record<string, PiTrendSeriesResult>) => void) | undefined;
+    const loadHistorical = jest.fn((_bindings, range) => {
+      if (range.to === 2000) {
+        return Promise.resolve({
+          'ds\u0000pims\u0000TAG_A': { status: 'success' as const, series: { pointName: 'TAG_A', points: [{ time: 1500, value: 42 }] } },
+        });
+      }
+      return new Promise<Record<string, PiTrendSeriesResult>>((resolve) => { finishRefresh = resolve; });
+    });
+    const { rerender } = render(<svg><TableElementView element={element} runtimeStates={new Map()} timeRange={{ from: 1000, to: 2000 }} loadHistorical={loadHistorical} /></svg>);
+    await waitFor(() => expect(screen.getByText('42')).toBeInTheDocument());
+
+    rerender(<svg><TableElementView element={element} runtimeStates={new Map()} timeRange={{ from: 2000, to: 3000 }} loadHistorical={loadHistorical} /></svg>);
+
+    expect(screen.getByText('Carregando histórico…')).toBeInTheDocument();
+    expect(screen.getByText('42')).toBeInTheDocument();
+    await act(async () => finishRefresh?.({
+      'ds\u0000pims\u0000TAG_A': { status: 'success', series: { pointName: 'TAG_A', points: [{ time: 2500, value: 48 }] } },
+    }));
+    await waitFor(() => expect(screen.getByText('48')).toBeInTheDocument());
   });
 });

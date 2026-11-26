@@ -545,6 +545,17 @@ describe('PI data source integration', () => {
     expect(getResource).toHaveBeenCalledWith(expect.stringContaining('/dataservers/server-webid/points?'));
   });
 
+  it('não monta consulta de pontos quando o datasource retorna WebId sentinela', async () => {
+    const metricFindQuery = jest.fn().mockResolvedValue([{ text: 'pims', value: ' undefined ' }]);
+    const getResource = jest.fn();
+    const dataSourceSrv = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], metricFindQuery, getResource });
+    const { searchPiPointsWithStatus } = await import('../piDataSource');
+
+    await expect(searchPiPointsWithStatus('TAG*', dataSourceSrv)).resolves.toEqual({ results: [], hasMore: false });
+    expect(getResource).not.toHaveBeenCalled();
+    expect(metricFindQuery).toHaveBeenCalledTimes(1);
+  });
+
   it('consulta o valor atual pela query de PI Point e normaliza o DataFrame', async () => {
     const query = jest.fn(async (_request: unknown) => ({
       data: [{
@@ -1096,12 +1107,12 @@ describe('PI data source integration', () => {
     expect((query.mock.calls[0][0] as { range: { from: { valueOf: () => number }; to: { valueOf: () => number } } }).range.to.valueOf()).toBe(to);
   });
 
-  it('consulta PlotData pelo proxy do datasource usando o WebID da tag', async () => {
+  it('consulta StreamSets Plot pelo proxy do datasource usando o WebID da tag', async () => {
     const getResource = jest.fn(async () => ({
-      Items: [
+      Items: [{ WebId: 'point/webid', Items: [
         { Timestamp: '2026-08-05T12:00:00.000Z', Value: 10 },
         { Timestamp: '2026-08-05T12:05:00.000Z', Value: 20 },
-      ],
+      ] }],
     }));
     const dataSourceSrv = makeDataSourceSrv({
       dataSources: [makeDataSource({ isDefault: true })],
@@ -1123,16 +1134,16 @@ describe('PI data source integration', () => {
       },
     });
     expect(getResource).toHaveBeenCalledWith(
-      '/streams/point%2Fwebid/plot?startTime=2026-08-05T12%3A00%3A00.000Z&endTime=2026-08-05T13%3A00%3A00.000Z&intervals=500',
+      '/streamsets/plot?webId=point%2Fwebid&startTime=2026-08-05T12%3A00%3A00.000Z&endTime=2026-08-05T13%3A00%3A00.000Z&intervals=333&selectedFields=Items.WebId%3BItems.Items.Timestamp%3BItems.Items.Value',
     );
   });
 
   it('preserva o nome de valores estruturados retornados pelo PlotData como estado', async () => {
     const getResource = jest.fn(async () => ({
-      Items: [
+      Items: [{ WebId: 'state-webid', Items: [
         { Timestamp: '2026-08-05T12:00:00.000Z', Value: { Name: 'RJNTB', Value: 1, IsSystem: false } },
         { Timestamp: '2026-08-05T12:05:00.000Z', Value: { Name: 'P989H', Value: 2, IsSystem: false } },
-      ],
+      ] }],
     }));
     const dataSourceSrv = makeDataSourceSrv({
       dataSources: [makeDataSource({ isDefault: true })],
@@ -1154,6 +1165,156 @@ describe('PI data source integration', () => {
         },
       },
     });
+  });
+
+  it('agrupa 30 tags em dois StreamSets e mapeia respostas fora de ordem por WebId', async () => {
+    const bindings = Array.from({ length: 30 }, (_, index) => ({
+      dataSourceUid: 'pi-default', serverPath: 'pims', pointName: `TAG_${index}`, webId: `webid-${index}`,
+    }));
+    const getResource = jest.fn(async (path: string) => {
+      const webIds = new URLSearchParams(path.split('?')[1]).getAll('webId');
+      return { Items: [...webIds].reverse().map((webId) => ({
+        WebId: webId,
+        Items: [{ Timestamp: '2026-08-05T12:00:00.000Z', Value: Number(webId.split('-')[1]) }],
+      })) };
+    });
+    const dataSourceSrv = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], getResource });
+    const from = Date.parse('2026-08-05T12:00:00.000Z');
+    const to = Date.parse('2026-08-05T13:00:00.000Z');
+    const { getPiTrendsPlotDataForRange } = await import('../piDataSource');
+
+    const result = await getPiTrendsPlotDataForRange(bindings, { from, to }, dataSourceSrv);
+
+    expect(getResource).toHaveBeenCalledTimes(2);
+    expect(getResource.mock.calls.every(([path]) => path.startsWith('/streamsets/plot?'))).toBe(true);
+    expect(result['pi-default\u0000pims\u0000TAG_0']).toMatchObject({ status: 'success', series: { points: [{ value: 0 }] } });
+    expect(result['pi-default\u0000pims\u0000TAG_29']).toMatchObject({ status: 'success', series: { points: [{ value: 29 }] } });
+  });
+
+  it.each([[1, 1], [10, 1], [30, 2], [50, 3]])(
+    'reduz %s tags numéricas para %s request(s) StreamSets',
+    async (tagCount, expectedRequests) => {
+      const bindings = Array.from({ length: tagCount }, (_, index) => ({
+        dataSourceUid: 'pi-default', serverPath: 'pims', pointName: `COUNT_${index}`, webId: `count-webid-${index}`,
+      }));
+      const getResource = jest.fn(async (path: string) => ({
+        Items: new URLSearchParams(path.split('?')[1]).getAll('webId').map((webId) => ({ WebId: webId, Items: [] })),
+      }));
+      const dataSourceSrv = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], getResource });
+      const { getPiTrendsPlotDataForRange } = await import('../piDataSource');
+
+      await getPiTrendsPlotDataForRange(bindings, {
+        from: Date.parse('2026-08-05T12:00:00Z'), to: Date.parse('2026-08-05T13:00:00Z'),
+      }, dataSourceSrv);
+
+      expect(getResource).toHaveBeenCalledTimes(expectedRequests);
+    },
+  );
+
+  it('faz fallback individual somente para a série ausente de uma resposta parcial', async () => {
+    const getResource = jest.fn(async (path: string) => {
+      if (path.startsWith('/streamsets/plot')) {
+        return { Items: [{ WebId: 'webid-a', Items: [{ Timestamp: '2026-08-05T12:00:00.000Z', Value: 1 }] }] };
+      }
+      return { Items: [{ Timestamp: '2026-08-05T12:00:00.000Z', Value: 2 }] };
+    });
+    const dataSourceSrv = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], getResource });
+    const { getPiTrendsPlotDataForRange } = await import('../piDataSource');
+
+    const result = await getPiTrendsPlotDataForRange([
+      { dataSourceUid: 'pi-default', serverPath: 'pims', pointName: 'A', webId: 'webid-a' },
+      { dataSourceUid: 'pi-default', serverPath: 'pims', pointName: 'B', webId: 'webid-b' },
+    ], { from: Date.parse('2026-08-05T12:00:00Z'), to: Date.parse('2026-08-05T13:00:00Z') }, dataSourceSrv);
+
+    expect(getResource).toHaveBeenCalledTimes(2);
+    expect(getResource.mock.calls[1][0]).toContain('/streams/webid-b/plot?');
+    expect(getResource.mock.calls.some(([path]) => path.includes('/streams/webid-a/'))).toBe(false);
+    expect(Object.values(result).every((item) => item.status === 'success')).toBe(true);
+  });
+
+  it.each([404, 405, 501])('faz fallback para Plot individual quando StreamSets retorna %s', async (status) => {
+    const getResource = jest.fn(async (path: string) => {
+      if (path.startsWith('/streamsets/plot')) {
+        throw Object.assign(new Error('unsupported'), { status });
+      }
+      return { Items: [{ Timestamp: '2026-08-05T12:00:00.000Z', Value: 3 }] };
+    });
+    const dataSourceSrv = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], getResource });
+    const { getPiTrendsPlotDataForRange } = await import('../piDataSource');
+    const result = await getPiTrendsPlotDataForRange([
+      { dataSourceUid: 'pi-default', serverPath: 'pims', pointName: 'A', webId: 'webid-a' },
+    ], { from: Date.parse('2026-08-05T12:00:00Z'), to: Date.parse('2026-08-05T13:00:00Z') }, dataSourceSrv);
+
+    expect(getResource.mock.calls.map(([path]) => path.split('?')[0])).toEqual(['/streamsets/plot', '/streams/webid-a/plot']);
+    expect(result['pi-default\u0000pims\u0000A'].status).toBe('success');
+  });
+
+  it('faz fallback individual quando StreamSets excede o timeout', async () => {
+    jest.useFakeTimers();
+    try {
+      const getResource = jest.fn((path: string) => path.startsWith('/streamsets/plot')
+        ? new Promise<unknown>(() => undefined)
+        : Promise.resolve({ Items: [{ Timestamp: '2026-08-05T12:00:00.000Z', Value: 3 }] }));
+      const dataSourceSrv = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], getResource });
+      const { getPiTrendsPlotDataForRange } = await import('../piDataSource');
+      const request = getPiTrendsPlotDataForRange([
+        { dataSourceUid: 'pi-default', serverPath: 'pims', pointName: 'A', webId: 'webid-a' },
+      ], { from: Date.parse('2026-08-05T12:00:00Z'), to: Date.parse('2026-08-05T13:00:00Z') }, dataSourceSrv);
+
+      await jest.advanceTimersByTimeAsync(10_000);
+      await expect(request).resolves.toMatchObject({
+        'pi-default\u0000pims\u0000A': { status: 'success' },
+      });
+      expect(getResource.mock.calls.map(([path]) => path.split('?')[0])).toEqual(['/streamsets/plot', '/streams/webid-a/plot']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('faz fallback individual para resposta StreamSets inválida e mantém erro local para tag sem WebId', async () => {
+    const getResource = jest.fn(async (path: string) => path.startsWith('/streamsets/plot')
+      ? { unexpected: true }
+      : { Items: [{ Timestamp: '2026-08-05T12:00:00.000Z', Value: 4 }] });
+    const dataSourceSrv = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], getResource });
+    const { getPiTrendsPlotDataForRange } = await import('../piDataSource');
+    const result = await getPiTrendsPlotDataForRange([
+      { dataSourceUid: 'pi-default', serverPath: 'pims', pointName: 'A', webId: 'webid-a' },
+      { dataSourceUid: 'pi-default', serverPath: 'pims', pointName: 'NO_WEBID' },
+    ], { from: Date.parse('2026-08-05T12:00:00Z'), to: Date.parse('2026-08-05T13:00:00Z') }, dataSourceSrv);
+
+    expect(getResource).toHaveBeenCalledTimes(2);
+    expect(result['pi-default\u0000pims\u0000A'].status).toBe('success');
+    expect(result['pi-default\u0000pims\u0000NO_WEBID']).toMatchObject({ status: 'error' });
+  });
+
+  it('deduplica StreamSets simultâneo e limita intervals à resolução visual', async () => {
+    let release: ((value: unknown) => void) | undefined;
+    const response = new Promise<unknown>((resolve) => { release = resolve; });
+    const getResource = jest.fn((_path: string) => response);
+    const dataSourceSrv = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], getResource });
+    const binding = { dataSourceUid: 'pi-default', serverPath: 'pims', pointName: 'A', webId: 'webid-a' };
+    const range = { from: Date.parse('2026-08-05T12:00:00Z'), to: Date.parse('2026-08-05T13:00:00Z') };
+    const { getPiTrendsPlotDataForRange } = await import('../piDataSource');
+
+    const first = getPiTrendsPlotDataForRange([binding], range, dataSourceSrv, { maxDataPoints: 99_999 });
+    const second = getPiTrendsPlotDataForRange([binding], range, dataSourceSrv, { maxDataPoints: 99_999 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(getResource).toHaveBeenCalledTimes(1);
+    expect(getResource.mock.calls[0][0]).toContain('intervals=1333');
+    release?.({ Items: [{ WebId: 'webid-a', Items: [] }] });
+    await Promise.all([first, second]);
+  });
+
+  it('mantém resolução Plot conservadora para uma largura visual pequena', async () => {
+    const getResource = jest.fn(async (_path: string) => ({ Items: [{ WebId: 'webid-a', Items: [] }] }));
+    const dataSourceSrv = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], getResource });
+    const { getPiTrendsPlotDataForRange } = await import('../piDataSource');
+    await getPiTrendsPlotDataForRange([
+      { dataSourceUid: 'pi-default', serverPath: 'pims', pointName: 'A', webId: 'webid-a' },
+    ], { from: Date.parse('2026-08-05T12:00:00Z'), to: Date.parse('2026-08-05T13:00:00Z') }, dataSourceSrv, { maxDataPoints: 1 });
+
+    expect(getResource.mock.calls[0][0]).toContain('intervals=67');
   });
 
   it('usa interpolação adaptativa limitada pela resolução visual na prévia rápida do Trend', async () => {

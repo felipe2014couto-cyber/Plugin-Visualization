@@ -56,12 +56,14 @@ describe('parseDataSourcePath', () => {
     expect(result).not.toBeUndefined();
     expect(result!.serverPath).toBe('SERVER');
     expect(result!.pointName).toBe('Attribute');
+    expect(result!.afElementPath).toBe('SERVER\\DB\\Element');
   });
 
   it('parseia path af:\\\\ com separador de subitem pipe', () => {
     const result = parseDataSourcePath('af:\\\\MYSERVER\\PlantDB\\Pump01|Speed', uid);
     expect(result).not.toBeUndefined();
     expect(result!.pointName).toBe('Speed');
+    expect(result!.afElementPath).toBe('MYSERVER\\PlantDB\\Pump01');
   });
 
   it('retorna undefined para path vazio', () => {
@@ -708,6 +710,13 @@ describe('conversao de calculos do PI Vision', () => {
   it('traduz IF/THEN/ELSE, igualdade e operadores logicos', () => {
     expect(translatePiVisionExpression("if 'TAG_A'= 1 then 'TAG_B' else 'TAG_C' and 'TAG_D'"))
       .toBe('IF(TAG_A== 1, TAG_B, TAG_C && TAG_D)');
+  });
+
+  it('não consulta intervalos relativos de TimeEq como tags PI', () => {
+    const calculations = convertPiVisionCalculations([
+      { Name: 'Utilização', Server: 'pims', Expression: `TimeEq('TAG', '-10m', '*', "On") + TimeEq('TAG', '-8H', '*', "On")` },
+    ], 'pi');
+    expect(calculations[0].inputs.map(({ name }) => name)).toEqual(['TAG']);
   });
 
   it('ignora calculos duplicados e entradas incompletas', () => {

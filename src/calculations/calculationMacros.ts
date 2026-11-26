@@ -395,6 +395,113 @@ export function applyMetadataMacros(
   });
 }
 
+function findMatchingParenthesis(expression: string, openingIndex: number): number {
+  let depth = 0;
+  let quote: string | undefined;
+  let escaped = false;
+
+  for (let index = openingIndex; index < expression.length; index += 1) {
+    const character = expression[index];
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+      } else if (character === '\\') {
+        escaped = true;
+      } else if (character === quote) {
+        quote = undefined;
+      }
+      continue;
+    }
+
+    if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === '(') {
+      depth += 1;
+    } else if (character === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+
+  return -1;
+}
+
+function replaceBalancedFunctionCalls(
+  expression: string,
+  functionNames: string,
+  replace: (functionName: string, argumentsText: string, fullCall: string) => string,
+): string {
+  const functionNameSet = new Set(functionNames.split('|').map((name) => name.toLocaleUpperCase()));
+  let result = '';
+  let cursor = 0;
+  let index = 0;
+  let quote: string | undefined;
+  let escaped = false;
+
+  while (index < expression.length) {
+    const character = expression[index];
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+      } else if (character === '\\') {
+        escaped = true;
+      } else if (character === quote) {
+        quote = undefined;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (character === '"' || character === "'") {
+      quote = character;
+      index += 1;
+      continue;
+    }
+
+    if (!/[A-Za-z_]/.test(character)) {
+      index += 1;
+      continue;
+    }
+
+    const nameStart = index;
+    const previousCharacter = expression[nameStart - 1];
+    index += 1;
+    while (/[A-Za-z0-9_]/.test(expression[index] ?? '')) {
+      index += 1;
+    }
+    const functionName = expression.slice(nameStart, index);
+    if (previousCharacter && /[A-Za-z0-9_.:]/.test(previousCharacter)
+      || !functionNameSet.has(functionName.toLocaleUpperCase())) {
+      continue;
+    }
+
+    let openingIndex = index;
+    while (/\s/.test(expression[openingIndex] ?? '')) {
+      openingIndex += 1;
+    }
+    if (expression[openingIndex] !== '(') {
+      continue;
+    }
+
+    const closingIndex = findMatchingParenthesis(expression, openingIndex);
+    if (closingIndex < 0) {
+      continue;
+    }
+
+    const fullCall = expression.slice(nameStart, closingIndex + 1);
+    const argumentsText = expression.slice(openingIndex + 1, closingIndex);
+    result += expression.slice(cursor, nameStart) + replace(functionName, argumentsText, fullCall);
+    cursor = closingIndex + 1;
+    index = cursor;
+    quote = undefined;
+    escaped = false;
+  }
+
+  return result + expression.slice(cursor);
+}
+
 function digitalStateKey(binding: PiPointBinding): string {
   return `${binding.dataSourceUid}\u0000${binding.serverPath}\u0000${binding.pointName}`;
 }
@@ -568,6 +675,7 @@ export function parseHistoricalArguments(argsStr: string): ParsedArgument[] {
   let currentArg = '';
   let inQuotes = false;
   let quoteChar = '';
+  let parenthesisDepth = 0;
 
   for (let i = 0; i < argsStr.length; i++) {
     const char = argsStr[i];
@@ -582,7 +690,13 @@ export function parseHistoricalArguments(argsStr: string): ParsedArgument[] {
       } else {
         currentArg += char;
       }
-    } else if (char === ',' && !inQuotes) {
+    } else if (char === '(' && !inQuotes) {
+      parenthesisDepth += 1;
+      currentArg += char;
+    } else if (char === ')' && !inQuotes) {
+      parenthesisDepth = Math.max(0, parenthesisDepth - 1);
+      currentArg += char;
+    } else if (char === ',' && !inQuotes && parenthesisDepth === 0) {
       args.push(classifyArgument(currentArg.trim()));
       currentArg = '';
     } else {
@@ -614,11 +728,10 @@ export function applyHistoricalMacros(
   binding: PiPointBinding, 
   now: number,
   typedResult = false,
+  resolveTimeExpression?: (expression: string) => number,
 ): string {
   const funcNames = 'TimeEq|TimeNE|TimeGT|TimeGE|TimeLT|TimeLE|FindEq|FindNE|FindGT|FindGE|FindLT|FindLE|Average|Minimum|Maximum|Total|Count|TagAvg|TagMean|TagMin|TagMax|TagTot|EventCount|PctGood|StDev|Range|TagVal|ValueAtTime|PrevVal|NextVal|PrevEvent|NextEvent|Moving_Average|Moving_Min|Moving_Max|Moving_StdDev';
-  const histRegex = new RegExp(`(?<![A-Za-z0-9_.:])(${funcNames})\\s*\\((.*?)\\)`, 'gis');
-  
-  expression = expression.replace(histRegex, (match, funcName, argsStr) => {
+  expression = replaceBalancedFunctionCalls(expression, funcNames, (funcName, argsStr, match) => {
      const parsedArgs = parseHistoricalArguments(argsStr);
      if (parsedArgs.length === 0) return match;
      const firstArg = parsedArgs[0];
@@ -639,13 +752,25 @@ export function applyHistoricalMacros(
      let startStr = '';
      let endStr = '';
      let remainingArgs: (string | number)[] = [];
+
+     const resolveTimeArgument = (argument: ParsedArgument, parameterName: string): string => {
+       if (argument.type === 'TimeExpression' || argument.type === 'StringLiteral') {
+         return String(argument.value);
+       }
+       if (argument.type === 'PiPointReference' && resolveTimeExpression) {
+         const timestampSeconds = resolveTimeExpression(argument.value);
+         if (!Number.isFinite(timestampSeconds)) {
+           throw new Error(`Parâmetro ${parameterName} inválido para ${funcName}.`);
+         }
+         return new Date(timestampSeconds * 1000).toISOString();
+       }
+       throw new Error(`Parâmetro ${parameterName} inválido para ${funcName}.`);
+     };
      
      if (isEventFunc || isFindFunc) {
        if (parsedArgs.length !== 4) throw new Error(`${funcName} exige 4 parâmetros (Tag, Start, End, Valor).`);
-       if (parsedArgs[1].type !== 'TimeExpression' && parsedArgs[1].type !== 'StringLiteral') throw new Error(`Parâmetro Start inválido para ${funcName}.`);
-       if (parsedArgs[2].type !== 'TimeExpression' && parsedArgs[2].type !== 'StringLiteral') throw new Error(`Parâmetro End inválido para ${funcName}.`);
-       startStr = String(parsedArgs[1].value);
-       endStr = String(parsedArgs[2].value);
+       startStr = resolveTimeArgument(parsedArgs[1], 'Start');
+       endStr = resolveTimeArgument(parsedArgs[2], 'End');
        remainingArgs = [parsedArgs[3].value];
      } else if (['TAGVAL', 'VALUEATTIME', 'PREVVAL', 'NEXTVAL', 'PREVEVENT', 'NEXTEVENT'].includes(fnUp)) {
        const requiresTime = ['PREVEVENT', 'NEXTEVENT'].includes(fnUp);
@@ -658,10 +783,8 @@ export function applyHistoricalMacros(
        endStr = String(timeArg.value);
      } else {
        if (parsedArgs.length !== 3) throw new Error(`${funcName} exige 3 parâmetros (Tag, Start, End).`);
-       if (parsedArgs[1].type !== 'TimeExpression' && parsedArgs[1].type !== 'StringLiteral') throw new Error(`Parâmetro Start inválido para ${funcName}.`);
-       if (parsedArgs[2].type !== 'TimeExpression' && parsedArgs[2].type !== 'StringLiteral') throw new Error(`Parâmetro End inválido para ${funcName}.`);
-       startStr = String(parsedArgs[1].value);
-       endStr = String(parsedArgs[2].value);
+       startStr = resolveTimeArgument(parsedArgs[1], 'Start');
+       endStr = resolveTimeArgument(parsedArgs[2], 'End');
      }
      
      const cacheKey = `${funcName}:${startStr}:${endStr}:${remainingArgs.join(':')}`;
