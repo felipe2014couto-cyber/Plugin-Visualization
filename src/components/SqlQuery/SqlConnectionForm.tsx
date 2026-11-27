@@ -78,11 +78,14 @@ export function SqlConnectionForm({ onConnect, isConnecting, error }: SqlConnect
 
 const getStyles = (theme: GrafanaTheme2) => ({
   container: css`
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    padding: ${theme.spacing(4)};
+    min-width: 0;
+    width: 100%;
+    padding: ${theme.spacing(2)};
     height: 100%;
-    overflow-y: auto;
+    overflow: hidden auto;
     color: var(--text-primary);
     background-color: var(--surface-secondary);
   `,
@@ -105,10 +108,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: var(--text-secondary);
   `,
   form: css`
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: ${theme.spacing(1)};
-    max-width: 500px;
+    min-width: 0;
+    max-width: 100%;
     margin: 0 auto;
     width: 100%;
     color: var(--text-primary);
@@ -118,6 +123,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
     padding: ${theme.spacing(3)};
     border-radius: ${theme.shape.borderRadius(2)};
     border: 1px solid var(--border-color);
+
+    & > * {
+      box-sizing: border-box;
+      min-width: 0;
+      max-width: 100%;
+      width: 100%;
+    }
 
     input {
       box-sizing: border-box;
@@ -166,6 +178,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     }
   `,
   errorAlert: css`
+    box-sizing: border-box;
     background-color: var(--surface-elevated);
     color: var(--danger);
     padding: ${theme.spacing(2)};
@@ -176,7 +189,8 @@ const getStyles = (theme: GrafanaTheme2) => ({
     align-items: flex-start;
     gap: ${theme.spacing(1)};
     font-size: ${theme.typography.size.sm};
-    max-width: 500px;
+    min-width: 0;
+    max-width: 100%;
     margin: 0 auto ${theme.spacing(3)} auto;
     width: 100%;
   `,

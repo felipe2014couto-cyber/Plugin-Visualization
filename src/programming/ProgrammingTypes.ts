@@ -60,7 +60,7 @@ export interface ProgrammingQueryReference {
 export interface ProgrammingPiPointContext {
   name: string;
   value: unknown;
-  samples?: Array<{ timestamp: number; value: number | string }>;
+  samples?: Array<{ timestamp: number; value: number | string; quality?: Record<string, unknown> }>;
   timestamp?: string;
   unit?: string;
 }
@@ -79,3 +79,14 @@ export const DEFAULT_PROGRAMMING_DOCUMENT: ProgrammingDocument = {
     refreshIntervalMs: 60_000,
   },
 };
+
+export function createDefaultProgrammingDocument(): ProgrammingDocument {
+  return {
+    ...DEFAULT_PROGRAMMING_DOCUMENT,
+    query: [],
+    sip: {
+      ...DEFAULT_PROGRAMMING_DOCUMENT.sip!,
+      params: {},
+    },
+  };
+}

@@ -16,10 +16,13 @@ export function createNativeSharePanel(document: DisplayDocument) {
   const limitRefIds: string[] = [];
   const targets: Array<Record<string, unknown>> = [];
   const publicBindings = new Map<string, PiPointBinding>();
-  const addBinding = (binding: PiPointBinding, recorded: boolean, limit = false) => {
-    const key = piBindingResultKey(binding) + (limit ? ':limit' : recorded ? ':recorded' : ':trend');
+  const addBinding = (binding: PiPointBinding, mode: 'recorded' | 'snapshot' | 'trend', limit = false) => {
+    const key = piBindingResultKey(binding) + `:${mode}`;
     const existing = publicBindings.get(key);
-    if (existing) {return existing;}
+    if (existing) {
+      if (limit && !limitRefIds.includes(existing.pointName)) { limitRefIds.push(existing.pointName); }
+      return existing;
+    }
     const refId = 'PI' + (targets.length + 1);
     targets.push({
       refId,
@@ -28,10 +31,13 @@ export function createNativeSharePanel(document: DisplayDocument) {
       segments: [{ label: binding.serverPath, value: { value: binding.serverPath } }],
       attributes: [{ label: binding.pointName, value: { value: binding.pointName } }],
       isPiPoint: true,
-      useLastValue: { enable: false },
+      useLastValue: { enable: mode === 'snapshot' },
       digitalStates: { enable: true },
       interpolate: { enable: false },
-      recordedValues: { enable: recorded, maxNumber: 360, boundaryType: limit ? 'Outside' : 'Inside' },
+      // GPA's /value?time endpoint resolves the value at the selected end.
+      // Its /recorded endpoint with Outside fails for these PI points, so
+      // historical series use Inside and snapshots use /value?time.
+      recordedValues: { enable: mode === 'recorded', maxNumber: 360, boundaryType: 'Inside' },
       summary: { enable: false, types: [] },
       useUnit: { enable: false },
       expression: '',
@@ -72,7 +78,7 @@ export function createNativeSharePanel(document: DisplayDocument) {
             }
             const isLimit = /_LIM_(INF|SUP)$/i;
             const limit = isLimit.test(name) || isLimit.test(binding.pointName);
-            return { name, unit, binding: addBinding(binding, true, limit) };
+            return { name, unit, binding: addBinding(binding, lastValue === true || limit ? 'snapshot' : 'recorded', limit) };
           }),
         },
       };
@@ -88,7 +94,7 @@ export function createNativeSharePanel(document: DisplayDocument) {
       if (!isPiPointBinding(binding) || binding.afElementPath || calculationId) {
         throw new Error('O piloto aceita tendências vinculadas diretamente a pontos PI.');
       }
-      const publicBinding = addBinding(binding, false);
+      const publicBinding = addBinding(binding, 'trend');
       return { ...presentation, legendLabel: presentation.legendLabel || binding.pointName, binding: publicBinding };
     });
     return { ...trend, properties: { ...properties, series } };

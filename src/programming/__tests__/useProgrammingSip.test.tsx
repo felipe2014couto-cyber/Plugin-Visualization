@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { getOracleSessionStatus, OracleApiError, runOracleQuery } from '../../components/SqlQuery/oracleApi';
+import { ensureOracleSession, getOracleSessionStatus, OracleApiError, runOracleQuery } from '../../components/SqlQuery/oracleApi';
 import { cacheProgrammingSipResult, getCachedProgrammingSipResult, parametersWithDisplayRange, programmingSipQueryKey, useProgrammingSip } from '../useProgrammingSip';
 
 jest.mock('../../components/SqlQuery/oracleApi', () => ({
@@ -25,6 +25,17 @@ const autoConfig = { enabled: true, sql: 'SELECT 1 FROM DUAL', maxRows: 1, param
 function AutoProbe({ refreshKey }: { refreshKey: string }) {
   const runtime = useProgrammingSip(autoConfig, { automatic: true, refreshKey });
   return <span data-testid="auto-status">{runtime.data.status}</span>;
+}
+
+function SessionSwitchProbe() {
+  const [sessionKey, setSessionKey] = React.useState(0);
+  const runtime = useProgrammingSip({ enabled: true, sql: 'SELECT PRODUCAO FROM VW_PRODUCAO', maxRows: 20, params: {} }, { sessionKey });
+  return <div>
+    <span data-testid="session-switch-status">{runtime.connectionStatus}</span>
+    <span data-testid="session-switch-result">{runtime.data.status}:{runtime.data.rowCount}</span>
+    <button type="button" onClick={() => void runtime.refresh()}>refresh current</button>
+    <button type="button" onClick={() => setSessionKey((current) => current + 1)}>switch Programming</button>
+  </div>;
 }
 
 describe('useProgrammingSip', () => {
@@ -99,6 +110,25 @@ describe('useProgrammingSip', () => {
     await waitFor(() => expect(runOracleQuery).toHaveBeenCalledTimes(1));
     rerender(<AutoProbe refreshKey="two" />);
     await waitFor(() => expect(runOracleQuery).toHaveBeenCalledTimes(2));
+  });
+
+  it('descarta resultado SIP atrasado ao trocar de Programming e mantém a sessão autenticada', async () => {
+    let resolveQuery!: (result: { columns: string[]; rows: Array<Record<string, unknown>>; row_count: number; max_rows: number }) => void;
+    (runOracleQuery as jest.Mock).mockImplementation(() => new Promise((resolve) => { resolveQuery = resolve; }));
+    render(<SessionSwitchProbe />);
+
+    await waitFor(() => expect(screen.getByTestId('session-switch-status')).toHaveTextContent('connected'));
+    fireEvent.click(screen.getByRole('button', { name: 'refresh current' }));
+    await waitFor(() => expect(runOracleQuery).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'switch Programming' }));
+    await waitFor(() => expect(getOracleSessionStatus).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.getByTestId('session-switch-status')).toHaveTextContent('connected'));
+    resolveQuery({ columns: ['PRODUCAO'], rows: [{ PRODUCAO: 999 }], row_count: 1, max_rows: 20 });
+
+    await waitFor(() => expect(screen.getByTestId('session-switch-result')).toHaveTextContent('connected:0'));
+    expect(screen.getByTestId('session-switch-result')).not.toHaveTextContent('999');
+    expect(ensureOracleSession).not.toHaveBeenCalled();
   });
 
   it('mantém resultados apenas em memória e invalida o cache quando muda o período vinculado', () => {

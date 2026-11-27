@@ -38,6 +38,7 @@ import { getSmartContrastTextColor, isRedBackground, isLightBackground } from '.
 import { IMAGE_TYPE, type ImageElement } from '../../createImage';
 import { PROGRAMMING_TYPE, type ProgrammingElement } from '../../createProgramming';
 import { ProgrammingDisplayElementView, getProgrammingConsumerId } from '../../../programming/ProgrammingDisplayElementView';
+import type { ProgrammingPiPointContext } from '../../../programming/ProgrammingTypes';
 import { normalizeImportedButtonLayout } from '../../piVisionConverter';
 import { DEFAULT_LIBRARY_SYMBOL_COLOR, getLibrarySymbolColor, LIBRARY_SYMBOL_TYPE, type LibrarySymbolElement } from '../../createLibrarySymbol';
 import { extractAllGroupBindingsAndElements, findTopLevelElementId, getElementAbsoluteGeometry, GROUP_TYPE, type GroupElement } from '../../createGroup';
@@ -175,6 +176,7 @@ export interface DisplaySurfaceProps {
   loadTrend?: LoadTrendSeries;
   trendRefreshKey?: string;
   trendTimeRange?: DisplayTimeRange;
+  publicProgrammingPoints?: Readonly<Record<string, ProgrammingPiPointContext[]>>;
   timeRangeIsLive?: boolean;
   loadHistoricalValues?: (bindings: readonly PiPointBinding[], range: DisplayTimeRange, options: { maxDataPoints: number }) => Promise<Record<string, PiTrendSeriesResult>>;
   loadTableHistorical?: (bindings: readonly PiPointBinding[], range: DisplayTimeRange, options: { maxDataPoints: number }) => Promise<Record<string, PiTrendSeriesResult>>;
@@ -187,6 +189,7 @@ export interface DisplaySurfaceProps {
   onTableLayoutChange?: (elementId: string, columns: TableColumnConfig[], tableWidth: number) => void;
   onTrendLegendWidthChange?: (elementId: string, legendWidth: number) => void;
   zoom?: number;
+  fitToContainer?: boolean;
   viewCenter?: Point;
   onViewportWheelZoom?: (anchor: Point, clientX: number, clientY: number, direction: 'in' | 'out') => void;
   minZoom?: number;
@@ -248,6 +251,7 @@ export function DisplaySurface({
   loadTrend,
   trendRefreshKey,
   trendTimeRange,
+  publicProgrammingPoints,
   timeRangeIsLive = true,
   loadHistoricalValues,
   loadTableHistorical,
@@ -260,6 +264,7 @@ export function DisplaySurface({
   onTableLayoutChange,
   onTrendLegendWidthChange,
   zoom = 1,
+  fitToContainer = false,
   viewCenter,
   onViewportWheelZoom,
   minZoom = 0.1,
@@ -1240,7 +1245,7 @@ export function DisplaySurface({
       width={canvasBounds.width}
       height={canvasBounds.height}
       viewBox={`${canvasBounds.left} ${canvasBounds.top} ${canvasBounds.width} ${canvasBounds.height}`}
-      style={isCanvasEmpty ? {
+      style={fitToContainer || isCanvasEmpty ? {
         width: '100%',
         height: '100%',
         flex: '1 1 auto',
@@ -1624,6 +1629,7 @@ export function DisplaySurface({
               element={element as ProgrammingElement}
               range={trendTimeRange}
               refreshKey={trendRefreshKey}
+              publicPoints={publicProgrammingPoints?.[element.id]}
               runtimeStates={runtimeStates}
               editable={editable}
             />;

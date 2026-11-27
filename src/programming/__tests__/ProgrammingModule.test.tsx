@@ -32,6 +32,14 @@ describe('ProgrammingModule', () => {
     expect(screen.getByTitle('Programming preview')).toHaveAttribute('srcdoc', expect.stringContaining('<strong>Teste</strong>'));
   });
 
+  it('expõe a ação Novo no cabeçalho do módulo Programming', () => {
+    const onNewProgramming = jest.fn();
+    render(<ProgrammingPanel variant="editor" onNewProgramming={onNewProgramming} />);
+
+    fireEvent.click(screen.getByTestId('programming-new'));
+    expect(onNewProgramming).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['HTML', 'programming-html-editor', '<section>HTML expandido</section>'],
     ['CSS', 'programming-css-editor', 'section { color: green; }'],

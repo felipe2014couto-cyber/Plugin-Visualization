@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/developers/plugins/plugin.schema.json",
+  "type": "panel",
+  "name": "PIMS Display Preview",
+  "id": "pims-display-preview-panel",
+  "info": {
+    "keywords": ["panel", "pims", "visualization"],
+    "description": "Visualiza displays PIMS usando somente os resultados autorizados pelo dashboard público do Grafana.",
+    "author": { "name": "Pims" },
+    "logos": {
+      "small": "img/logo-visualization.png",
+      "large": "img/logo-visualization.png"
+    },
+    "screenshots": [],
+    "version": "0.1.11",
+    "updated": "%TODAY%"
+  },
+  "dependencies": {
+    "grafanaDependency": ">=9.3.16",
+    "plugins": []
+  }
+}

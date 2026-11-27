@@ -128,7 +128,7 @@ function messageFor(error: unknown): { status: ProgrammingSipStatus; message: st
 
 export function useProgrammingSip(
   config: ProgrammingSipConfig | undefined,
-  options: { refreshKey?: string | number; range?: { from: number; to: number }; automatic?: boolean } = {},
+  options: { refreshKey?: string | number; range?: { from: number; to: number }; automatic?: boolean; sessionKey?: string | number } = {},
   initialData?: ProgrammingSipContext,
 ) {
   const enabled = config?.enabled === true;
@@ -137,6 +137,7 @@ export function useProgrammingSip(
   const refreshMode = config?.refreshMode ?? 'manual';
   const refreshIntervalMs = Math.max(30_000, Math.min(config?.refreshIntervalMs ?? 60_000, 3_600_000));
   const queryKey = programmingSipQueryKey(config, options.range);
+  const requestKey = JSON.stringify([queryKey, options.sessionKey ?? null]);
   const [connectionStatus, setConnectionStatus] = useState<ProgrammingSipStatus>(enabled ? 'checking' : 'disabled');
   const [data, setData] = useState<ProgrammingSipContext>(() => enabled && initialData ? { ...initialData, enabled: true } : EMPTY_SIP);
   const [isExecuting, setIsExecuting] = useState(false);
@@ -144,21 +145,22 @@ export function useProgrammingSip(
   const executingRef = useRef(false);
   const rangeFrom = options.range?.from;
   const rangeTo = options.range?.to;
-  const previousQueryKeyRef = useRef(queryKey);
+  const previousRequestKeyRef = useRef(requestKey);
 
   useEffect(() => {
-    if (previousQueryKeyRef.current === queryKey) {return;}
-    previousQueryKeyRef.current = queryKey;
+    if (previousRequestKeyRef.current === requestKey) {return;}
+    previousRequestKeyRef.current = requestKey;
     controllerRef.current?.abort();
     controllerRef.current = null;
     executingRef.current = false;
     setIsExecuting(false);
     setData({ ...EMPTY_SIP, enabled, status: enabled ? (connectionStatus === 'connected' ? 'connected' : 'checking') : 'disabled' });
-  }, [connectionStatus, enabled, queryKey]);
+  }, [connectionStatus, enabled, requestKey]);
 
   useEffect(() => {
     if (!enabled) {
       controllerRef.current?.abort();
+      controllerRef.current = null;
       executingRef.current = false;
       setIsExecuting(false);
       setConnectionStatus('disabled');
@@ -169,6 +171,7 @@ export function useProgrammingSip(
     setConnectionStatus('checking');
     getOracleSessionStatus(controller.signal)
       .then(() => {
+        if (controller.signal.aborted) {return;}
         setConnectionStatus('connected');
         setData((current) => ({ ...current, enabled: true, status: current.rows.length ? 'success' : 'connected' }));
       })
@@ -179,7 +182,7 @@ export function useProgrammingSip(
         setData((current) => ({ ...current, enabled: true, status: state.status, message: state.message, stale: current.rows.length > 0 }));
       });
     return () => controller.abort();
-  }, [enabled]);
+  }, [enabled, requestKey]);
 
   const connect = useCallback(async (credentials: OracleConnectParams) => {
     setConnectionStatus('connecting');
@@ -188,14 +191,18 @@ export function useProgrammingSip(
     controllerRef.current = controller;
     try {
       await ensureOracleSession(credentials, controller.signal);
+      if (controller.signal.aborted || controllerRef.current !== controller) {return false;}
       setConnectionStatus('connected');
       setData((current) => ({ ...current, enabled: true, status: current.rows.length ? 'success' : 'connected', message: undefined }));
       return true;
     } catch (error) {
+      if (controller.signal.aborted || controllerRef.current !== controller) {return false;}
       const state = messageFor(error);
       setConnectionStatus(state.status === 'expired' ? 'disconnected' : state.status === 'unavailable' ? 'unavailable' : 'disconnected');
       setData((current) => ({ ...current, enabled: true, status: state.status, message: state.message, stale: current.rows.length > 0 }));
       return false;
+    } finally {
+      if (controllerRef.current === controller) {controllerRef.current = null;}
     }
   }, []);
 
@@ -209,6 +216,7 @@ export function useProgrammingSip(
     controllerRef.current = controller;
     try {
       await getOracleSessionStatus(controller.signal);
+      if (controller.signal.aborted || controllerRef.current !== controller) {return false;}
       setConnectionStatus('connected');
       const result = await runOracleQuery({
         sql: sql.trim(),
@@ -216,6 +224,7 @@ export function useProgrammingSip(
         params: parametersWithDisplayRange(sql, config?.params, rangeFrom !== undefined && rangeTo !== undefined ? { from: rangeFrom, to: rangeTo } : undefined),
         signal: controller.signal,
       });
+      if (controller.signal.aborted || controllerRef.current !== controller) {return false;}
       const updatedAt = new Date().toISOString();
       setData({
         enabled: true,
@@ -228,7 +237,7 @@ export function useProgrammingSip(
       });
       return true;
     } catch (error) {
-      if (controller.signal.aborted) {return false;}
+      if (controller.signal.aborted || controllerRef.current !== controller) {return false;}
       const state = messageFor(error);
       setConnectionStatus(state.status === 'expired' ? 'disconnected' : state.status === 'unavailable' ? 'unavailable' : 'connected');
       setData((current) => ({ ...current, enabled: true, status: state.status, message: state.message, stale: current.rows.length > 0 }));

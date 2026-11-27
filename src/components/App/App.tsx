@@ -40,12 +40,12 @@ import { PiPointSearch } from '../../pi/PiPointSearch';
 import { createPiPointBinding, isStatePiPointBinding } from '../../pi/piPointBinding';
 import type { LoadTrendSeries } from '../../display/runtime/trendRuntime';
 import { TimeRangeBar } from '../TimeRangeBar';
-import { DEFAULT_PROGRAMMING_DOCUMENT, type ProgrammingDocument, type ProgrammingQueryReference } from '../../programming/ProgrammingTypes';
+import { createDefaultProgrammingDocument, DEFAULT_PROGRAMMING_DOCUMENT, type ProgrammingDocument, type ProgrammingQueryReference } from '../../programming/ProgrammingTypes';
 import { cacheProgrammingSipResult, clearCachedProgrammingSipResult, useProgrammingSip } from '../../programming/useProgrammingSip';
 import { createSqlTable, SQL_TABLE_TYPE, type SqlTableElement } from '../../display/createSqlTable';
 import type { OracleQueryResponse } from '../SqlQuery/oracleApi';
 import { createDefaultTimeSelection, getRefreshIntervalMs, moveTimeSelectionToNow, REFRESH_INTERVAL_OPTIONS, resolveTimeSelection } from '../../time/timeRange';
-import { PLUGIN_ASSET_BASE_URL } from '../../constants';
+import { visualizationThemeDark, visualizationThemeLight } from '../../display/visualizationTheme';
 import {
   hasDashboardTitleConflict,
   isGrafanaUserAuthenticated,
@@ -183,6 +183,9 @@ type AuthenticationState = 'checking' | 'authenticated' | 'unauthenticated';
 type DashboardLoadState = 'idle' | 'loading' | 'loaded' | 'not-found' | 'error';
 type ActiveModule = 'visualization' | 'sheets' | 'sql-query' | 'programming';
 type AssetsTab = 'assets' | 'library' | 'calculations';
+type ProgrammingSession =
+  | { mode: 'create'; revision: number }
+  | { mode: 'edit'; elementId: string; revision: number };
 
 // Removed SqlDashboardTableState
 
@@ -313,15 +316,18 @@ export function App() {
   const [refreshCount, setRefreshCount] = useState<number>(0);
   const [programmingDraft, setProgrammingDraft] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
   const [programmingApplied, setProgrammingApplied] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
+  const [programmingSession, setProgrammingSession] = useState<ProgrammingSession>({ mode: 'create', revision: 0 });
+  const editingProgrammingElementId = programmingSession.mode === 'edit' ? programmingSession.elementId : null;
   const programmingSipRuntime = useProgrammingSip(programmingDraft.sip, {
     automatic: false,
     range: { from: timeSelection.range.from, to: timeSelection.range.to },
+    sessionKey: programmingSession.revision,
   });
+  const clearProgrammingSip = programmingSipRuntime.clear;
   const [programmingPiPoints, setProgrammingPiPoints] = useState<PiPointSearchResult[]>([]);
   const [isProgrammingPiSearchOpen, setIsProgrammingPiSearchOpen] = useState(true);
   const [programmingQueryExpanded, setProgrammingQueryExpanded] = useState(false);
   const [isProgrammingPiFiltersOpen, setIsProgrammingPiFiltersOpen] = useState(false);
-  const [editingProgrammingElementId, setEditingProgrammingElementId] = useState<string | null>(null);
   const kioskMode = isGrafanaKioskMode();
   const displayPiPointCount = useMemo(() => collectDisplayDataBindings(document).length, [document]);
 
@@ -349,13 +355,17 @@ export function App() {
         ...(item.unit ? { unit: item.unit } : {}),
       })),
     };
-    setEditingProgrammingElementId(elementId);
+    clearProgrammingSip();
+    setProgrammingSession((current) => ({ mode: 'edit', elementId, revision: current.revision + 1 }));
     setProgrammingDraft(next);
     setProgrammingApplied(next);
     setProgrammingPiPoints(next.query?.map(queryReferenceToPiPoint) ?? []);
+    setProgrammingSelection(undefined);
+    setProgrammingTagList('');
+    setProgrammingTagImportMessage('');
     setActiveModule('programming');
     setIsAssetsPanelOpen(true);
-  }, [document.elements]);
+  }, [clearProgrammingSip, document.elements]);
 
   const handleProgrammingApply = useCallback(() => {
     setProgrammingApplied(programmingDraft);
@@ -397,7 +407,7 @@ export function App() {
   const [programmingTagList, setProgrammingTagList] = useState('');
   const [programmingTagImportRunning, setProgrammingTagImportRunning] = useState(false);
   const [programmingTagImportMessage, setProgrammingTagImportMessage] = useState('');
-  const programmingQueryContext = JSON.stringify([getDashboardUidFromLocation(), editingProgrammingElementId]);
+  const programmingQueryContext = JSON.stringify([getDashboardUidFromLocation(), programmingSession.revision, editingProgrammingElementId]);
   const [programmingSelection, setProgrammingSelection] = useState<{ context: string; keys: string[] }>();
   const selectedProgrammingTags = new Set(programmingSelection?.context === programmingQueryContext ? programmingSelection.keys : []);
   const selectedProgrammingCount = programmingPiPoints.filter((point) => selectedProgrammingTags.has(getProgrammingPiPointKey(point))).length;
@@ -462,9 +472,35 @@ export function App() {
         (failures.length ? ` Pendências: ${failures.join('; ')}.` : '')
       );
     } finally {
-      setProgrammingTagImportRunning(false);
+      if (latestProgrammingQuery.current.programmingQueryContext === programmingQueryContext) {
+        setProgrammingTagImportRunning(false);
+      }
     }
   };
+
+  const startNewProgramming = useCallback(() => {
+    if (JSON.stringify(programmingDraft) !== JSON.stringify(programmingApplied)
+      && !window.confirm('Há alterações de Programming ainda não aplicadas. Descartá-las e iniciar um novo Programming?')) {
+      return false;
+    }
+    clearProgrammingSip();
+    const next = createDefaultProgrammingDocument();
+    setProgrammingSession((current) => ({ mode: 'create', revision: current.revision + 1 }));
+    setProgrammingDraft(next);
+    setProgrammingApplied(next);
+    setDocument((current) => ({ ...current, programming: next }));
+    setProgrammingPiPoints([]);
+    setProgrammingSelection(undefined);
+    setProgrammingTagList('');
+    setProgrammingTagImportRunning(false);
+    setProgrammingTagImportMessage('');
+    setIsProgrammingPiSearchOpen(true);
+    setProgrammingQueryExpanded(false);
+    setIsProgrammingPiFiltersOpen(false);
+    setActiveModule('programming');
+    setIsAssetsPanelOpen(true);
+    return true;
+  }, [clearProgrammingSip, programmingApplied, programmingDraft]);
 
   const handleManualRefresh = useCallback(() => {
     setTimeSelection((current) => (current.endExpression === '*' ? moveTimeSelectionToNow(current) : current));
@@ -581,6 +617,9 @@ export function App() {
     setActiveModule(module);
     setIsAssetsPanelOpen(true);
   }, [activeModule]);
+  const handleProgrammingModuleToggle = useCallback(() => {
+    startNewProgramming();
+  }, [startNewProgramming]);
   // sqlTableIdRef is no longer needed
   const progressiveTrendLoaderRef = useRef<ProgressiveTrendLoader>();
   const trendSeriesCacheRef = useRef(new Map<string, { range: PiTrendTimeRange; series: PiTrendSeries }>());
@@ -681,6 +720,8 @@ export function App() {
         }
         setDocument(savedDocument.document);
         setTimeSelection(restoreDashboardTimeSelection(savedDocument.document.timeSelection));
+        clearProgrammingSip();
+        setProgrammingSession((current) => ({ mode: 'create', revision: current.revision + 1 }));
         cacheDashboardDocument(uid, savedDocument.document);
         baselineDocumentFingerprintRef.current = serializePersistableDocument(savedDocument.document);
         const savedProgramming = savedDocument.document.programming;
@@ -689,10 +730,12 @@ export function App() {
           setProgrammingApplied(savedProgramming);
           setProgrammingPiPoints((savedProgramming.query ?? []).map(queryReferenceToPiPoint));
         } else {
-          setProgrammingDraft(DEFAULT_PROGRAMMING_DOCUMENT);
-          setProgrammingApplied(DEFAULT_PROGRAMMING_DOCUMENT);
+          const next = createDefaultProgrammingDocument();
+          setProgrammingDraft(next);
+          setProgrammingApplied(next);
           setProgrammingPiPoints([]);
         }
+        setProgrammingSelection(undefined);
         setDashboardUid(uid);
         setSelectedFolderUid(savedDocument.folderUid);
         setDashboardLoadState('loaded');
@@ -706,7 +749,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [authenticationState]);
+  }, [authenticationState, clearProgrammingSip]);
 
   useEffect(() => {
     try {
@@ -849,7 +892,9 @@ export function App() {
     setDocument((current) => appendProgramming(current, element));
     setActiveModule('visualization');
     setIsAssetsPanelOpen(true);
-    setEditingProgrammingElementId(null);
+    setProgrammingApplied(programmingDraft);
+    setProgrammingSession((current) => ({ mode: 'create', revision: current.revision + 1 }));
+    setProgrammingSelection(undefined);
   }, [document.elements, document.surface, programmingDraft, programmingPiPoints, programmingSipRuntime.data, programmingSipRuntime.queryKey, timeSelection.range]);
   const selectedSqlTable = useMemo(() => {
     if (activeModule !== 'sql-query') return null;
@@ -1400,7 +1445,7 @@ export function App() {
               aria-label="Programming"
               aria-pressed={activeModule === 'programming'}
               data-testid="pims-vision-programming-tab"
-              onClick={() => handleModuleToggle('programming')}
+              onClick={handleProgrammingModuleToggle}
             ><ProgrammingIcon /></button>
             <button
               type="button"
@@ -1516,6 +1561,9 @@ export function App() {
                   onDocumentChange={commitProgrammingDraft}
                   onApply={handleProgrammingApply}
                   onAddToDisplay={handleAddProgrammingToDisplay}
+                  onNewProgramming={startNewProgramming}
+                  sessionKey={programmingSession.revision}
+                  visualizationTheme={visualizationTheme}
                   sipRuntime={programmingSipRuntime}
                   beforeEditor={activeModule === 'programming' ? (
                     <>
@@ -1715,102 +1763,8 @@ function FolderPicker({
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
-  themeDark: css`
-    color-scheme: dark;
-    --app-bg: #080f19;
-    --surface-primary: #111923;
-    --surface-secondary: #151e2a;
-    --surface-elevated: #18212d;
-    --panel-bg: #111923;
-    --panel-header-bg: #17212d;
-    --canvas-bg: #09121f;
-    --canvas-dot: rgba(116, 143, 174, 0.2);
-    --canvas-glow: rgba(31, 66, 101, 0.16);
-    --border-color: #2b394a;
-    --border-subtle: #202d3c;
-    --text-primary: #f1f2f5;
-    --trend-cursor: #ffffff;
-    --text-secondary: #aeb3bf;
-    --text-muted: #8f9bad;
-    --text-disabled: #667386;
-    --accent: #d33b91;
-    --accent-hover: #ed62ad;
-    --accent-contrast: #ffffff;
-    --input-bg: #0c1521;
-    --button-bg: #172231;
-    --button-hover: #223146;
-    --selection-bg: rgba(211, 59, 145, 0.18);
-    --focus-ring: rgba(237, 98, 173, 0.34);
-    --success: #4ade80;
-    --danger: #f87171;
-    --warning: #fbbf24;
-    --card-bg: #151e2a;
-    --overlay-bg: rgba(3, 8, 15, 0.72);
-    --assets-header-divider: rgba(255, 255, 255, 0.22);
-    --assets-header-hover: rgba(255, 255, 255, 0.1);
-    --assets-header-active: rgba(0, 0, 0, 0.2);
-    --assets-header-focus: #ffffff;
-    --technical-image-filter: invert(1);
-    --selection-outline: #6e9fff;
-    --selection-handle-fill: #ffffff;
-    --shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-    --brand-logo: url('${PLUGIN_ASSET_BASE_URL}/img/image.png');
-    --chart-band: rgba(255, 255, 255, 0.035);
-    --element-bg: rgba(22, 31, 43, 0.92);
-    --element-border: rgba(112, 132, 157, 0.42);
-    --top-header-bg: linear-gradient(110deg, #0b131e 0%, #111a25 100%);
-    --assets-header-bg: linear-gradient(105deg, rgba(156, 31, 119, 0.92), rgba(95, 26, 79, 0.8));
-    --assets-header-text: #ffffff;
-    --assets-header-muted: rgba(255, 255, 255, 0.72);
-  `,
-  themeLight: css`
-    color-scheme: light;
-    --app-bg: #f2f5f9;
-    --surface-primary: #ffffff;
-    --surface-secondary: #f8fafc;
-    --surface-elevated: #ffffff;
-    --panel-bg: #ffffff;
-    --panel-header-bg: #f8fafc;
-    --canvas-bg: #f8fafc;
-    --canvas-dot: rgba(100, 116, 139, 0.16);
-    --canvas-glow: rgba(168, 37, 120, 0.055);
-    --border-color: #d7dee8;
-    --border-subtle: #e5e9f0;
-    --text-primary: #1e293b;
-    --trend-cursor: #000000;
-    --text-secondary: #64748b;
-    --text-muted: #64748b;
-    --text-disabled: #94a3b8;
-    --accent: #a82578;
-    --accent-hover: #c42e8d;
-    --accent-contrast: #ffffff;
-    --input-bg: #ffffff;
-    --button-bg: #f8fafc;
-    --button-hover: #eef3f8;
-    --selection-bg: rgba(168, 37, 120, 0.1);
-    --focus-ring: rgba(168, 37, 120, 0.24);
-    --success: #22c55e;
-    --danger: #dc2626;
-    --warning: #b45309;
-    --card-bg: #f8fafc;
-    --overlay-bg: rgba(15, 23, 42, 0.28);
-    --assets-header-divider: #d7dee8;
-    --assets-header-hover: #eef3f8;
-    --assets-header-active: rgba(168, 37, 120, 0.12);
-    --assets-header-focus: #a82578;
-    --technical-image-filter: none;
-    --selection-outline: #2563eb;
-    --selection-handle-fill: #ffffff;
-    --shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
-    --brand-logo: url('${PLUGIN_ASSET_BASE_URL}/img/logo-visualization-header-light.png');
-    --chart-band: rgba(100, 116, 139, 0.055);
-    --element-bg: rgba(255, 255, 255, 0.96);
-    --element-border: rgba(100, 116, 139, 0.38);
-    --top-header-bg: #ffffff;
-    --assets-header-bg: var(--panel-header-bg);
-    --assets-header-text: var(--text-primary);
-    --assets-header-muted: #64748b;
-  `,
+  themeDark: visualizationThemeDark,
+  themeLight: visualizationThemeLight,
   authGate: css`
     display: flex;
     align-items: center;

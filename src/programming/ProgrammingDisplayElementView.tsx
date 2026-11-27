@@ -13,14 +13,21 @@ export interface ProgrammingDisplayElementViewProps {
   editable: boolean;
   range?: { from: number; to: number };
   refreshKey?: string;
+  publicPoints?: ProgrammingPiPointContext[];
 }
 
 export function getProgrammingConsumerId(elementId: string, index: number): string {
   return `${elementId}:programming:${index}`;
 }
 
-export function ProgrammingDisplayElementView({ element, runtimeStates, editable, range, refreshKey }: ProgrammingDisplayElementViewProps) {
-  const history = useProgrammingHistory(element.properties.query, range?.from, range?.to, element.properties.lastValue !== false, refreshKey);
+export function ProgrammingDisplayElementView({ element, runtimeStates, editable, range, refreshKey, publicPoints }: ProgrammingDisplayElementViewProps) {
+  const history = useProgrammingHistory(
+    publicPoints === undefined ? element.properties.query : [],
+    range?.from,
+    range?.to,
+    element.properties.lastValue !== false,
+    refreshKey,
+  );
   const initialSipData = useMemo(() => getCachedProgrammingSipResult(element.id, element.properties.sip, range), [element.id, element.properties.sip, range]);
   const sip = useProgrammingSip(element.properties.sip, { refreshKey, range, automatic: true }, initialSipData);
   useEffect(() => {
@@ -59,7 +66,7 @@ export function ProgrammingDisplayElementView({ element, runtimeStates, editable
             fill
             transparentBackground={element.properties.transparentBackground === true}
             document={previewDocument}
-            piPoints={range ? history.points : piPoints}
+            piPoints={publicPoints ?? (range ? history.points : piPoints)}
             sip={element.properties.sip?.enabled ? sip.data : undefined}
             status={range ? history.status : undefined}
           />

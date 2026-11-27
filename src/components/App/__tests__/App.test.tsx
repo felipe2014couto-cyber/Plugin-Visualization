@@ -535,14 +535,24 @@ describe('App', () => {
       name,
       binding: { dataSourceUid: 'ds', serverPath: 'pims', pointName: name },
     }));
+    const existing = createProgramming({
+      id: 'programming-remove-tags',
+      html: '<div>Tags</div>',
+      css: '',
+      javascript: '',
+      query,
+      surface: initial.surface,
+    });
+    const dashboard = { ...initial, elements: [existing] };
     const get = mockGetBackendSrv.getMockImplementation()!;
     mockGetBackendSrv.mockImplementation((url: string) => url === '/api/dashboards/uid/programming-remove-tags'
-      ? Promise.resolve({ dashboard: { pimsVision: { ...initial, programming: { type: 'programming', html: '<div />', css: '', javascript: '', query } } } })
+      ? Promise.resolve({ dashboard: { pimsVision: dashboard } })
       : get(url));
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
 
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Programming' }));
+    fireEvent.contextMenu(await screen.findByTestId('display-element-programming-remove-tags'));
+    fireEvent.click(await screen.findByTestId('context-menu-edit-programming'));
     const sidebar = within(await screen.findByTestId('programming-pi-query'));
     fireEvent.click(sidebar.getByRole('button', { name: 'Remover TAG_A da consulta' }));
     expect(sidebar.getByText('Query (3)')).toBeInTheDocument();
@@ -560,9 +570,10 @@ describe('App', () => {
     fireEvent.click(expanded.getByRole('button', { name: 'Close dialogue' }));
     expect(sidebar.getByText('Query (0)')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByTestId('programming-apply'));
     fireEvent.click(screen.getByTestId('pims-vision-save-dashboard'));
     await waitFor(() => expect(mockPostBackendSrv).toHaveBeenCalledTimes(1));
-    expect(mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.programming.query).toEqual([]);
+    expect(mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.elements[0].properties.query).toEqual([]);
   }, 20_000);
 
   it('adiciona o Programming pronto como elemento persistente do Display', async () => {
@@ -606,4 +617,45 @@ describe('App', () => {
     expect(document.querySelectorAll('[data-testid^="display-element-"][data-element-type="programming"]')).toHaveLength(2);
     expect(document.querySelector('[data-element-id="existing-programming"]')).toBeInTheDocument();
   });
+
+  it('abre um rascunho novo ao reentrar pelo menu depois de editar um Programming existente', async () => {
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=programming-create-after-edit');
+    const initial = createDisplayDocument({ name: 'Criar Programming independente' });
+    const existing = createProgramming({
+      id: 'programming-a',
+      html: '<div>Conteúdo de A</div>',
+      css: '.a { color: red; }',
+      javascript: 'window.programmingA = true;',
+      transparentBackground: true,
+      query: [{ name: 'TAG_A', binding: { dataSourceUid: 'ds', serverPath: 'pims', pointName: 'TAG_A' } }],
+      sip: { enabled: true, sql: 'SELECT A FROM DUAL', maxRows: 25, params: { area: 'A' }, refreshMode: 'interval', refreshIntervalMs: 90_000 },
+      surface: initial.surface,
+    });
+    const dashboard = { ...initial, elements: [existing] };
+    const get = mockGetBackendSrv.getMockImplementation()!;
+    mockGetBackendSrv.mockImplementation((url: string) => url === '/api/dashboards/uid/programming-create-after-edit'
+      ? Promise.resolve({ dashboard: { pimsVision: dashboard } })
+      : get(url));
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+
+    render(<App />);
+    const element = await screen.findByTestId('display-element-programming-a');
+    fireEvent.contextMenu(element);
+    fireEvent.click(await screen.findByTestId('context-menu-edit-programming'));
+
+    expect(await screen.findByRole('switch', { name: 'Usar dados do SIP' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Fundo transparente' })).toBeChecked();
+    expect(screen.getByText('Query (1)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('pims-vision-programming-tab'));
+
+    expect(await screen.findByRole('switch', { name: 'Usar dados do SIP' })).not.toBeChecked();
+    expect(screen.queryByTestId('programming-sip-sql-editor')).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Fundo transparente' })).not.toBeChecked();
+    expect(screen.getByText('Query (0)')).toBeInTheDocument();
+    const workspacePreview = within(screen.getByTestId('pims-vision-programming-workspace')).getByTitle('Programming preview');
+    expect(workspacePreview).toHaveAttribute('srcdoc', expect.stringContaining('Motor ligado'));
+    expect(workspacePreview).toHaveAttribute('srcdoc', expect.not.stringContaining('Conteúdo de A'));
+    expect(screen.getByTestId('display-element-programming-a')).toBeInTheDocument();
+  }, 15_000);
 });

@@ -6,6 +6,7 @@ import { SqlConnectionForm } from '../components/SqlQuery/SqlConnectionForm';
 import { SIP_DEFAULT_MAX_ROWS, SIP_HARD_MAX_ROWS, type OracleConnectParams } from '../components/SqlQuery/oracleApi';
 import type { ProgrammingSipConfig } from './ProgrammingTypes';
 import type { ProgrammingSipRuntime } from './useProgrammingSip';
+import { useProgrammingMonacoTheme } from './useProgrammingMonacoTheme';
 
 const DEFAULT_CONFIG: ProgrammingSipConfig = {
   enabled: false,
@@ -31,10 +32,12 @@ export function ProgrammingSipSection({
   value,
   onChange,
   runtime,
+  visualizationTheme,
 }: {
   value?: ProgrammingSipConfig;
   onChange: (next: ProgrammingSipConfig) => void;
   runtime: ProgrammingSipRuntime;
+  visualizationTheme?: 'dark' | 'light';
 }) {
   const config = value ?? DEFAULT_CONFIG;
   const [expanded, setExpanded] = useState(false);
@@ -42,6 +45,7 @@ export function ProgrammingSipSection({
   const [paramsText, setParamsText] = useState(() => JSON.stringify(config.params ?? {}, null, 2));
   const [paramsError, setParamsError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
+  const onEditorDidMount = useProgrammingMonacoTheme(visualizationTheme);
 
   useEffect(() => {
     setParamsText(JSON.stringify(config.params ?? {}, null, 2));
@@ -118,7 +122,7 @@ export function ProgrammingSipSection({
               value={config.sql}
               height={142}
               showLineNumbers
-              onEditorDidMount={() => undefined}
+              onEditorDidMount={onEditorDidMount}
               onChange={(sql) => update({ sql })}
               monacoOptions={{ ...sqlOptions, ariaLabel: 'Consulta SQL SIP', fontSize: 12 }}
             />
@@ -163,7 +167,7 @@ export function ProgrammingSipSection({
               value={paramsText}
               height={76}
               showLineNumbers
-              onEditorDidMount={() => undefined}
+              onEditorDidMount={onEditorDidMount}
               onChange={(text) => {
                 setParamsText(text);
                 try {
@@ -227,7 +231,10 @@ export function ProgrammingSipSection({
               value={config.sql}
               height="min(63dvh, 635px)"
               showLineNumbers
-              onEditorDidMount={(editor) => editor.focus()}
+              onEditorDidMount={(editor, monaco) => {
+                onEditorDidMount(editor, monaco);
+                editor.focus();
+              }}
               onChange={(sql) => update({ sql })}
               monacoOptions={{ ...sqlOptions, ariaLabel: 'Consulta SQL SIP expandida', fontSize: 14 }}
             />

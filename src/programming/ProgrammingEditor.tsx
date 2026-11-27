@@ -5,6 +5,7 @@ import { css } from '@emotion/css';
 import type { ProgrammingDocument } from './ProgrammingTypes';
 import { ProgrammingSipSection } from './ProgrammingSipSection';
 import type { ProgrammingSipRuntime } from './useProgrammingSip';
+import { useProgrammingMonacoTheme } from './useProgrammingMonacoTheme';
 
 interface ProgrammingEditorProps {
   document: ProgrammingDocument;
@@ -12,9 +13,10 @@ interface ProgrammingEditorProps {
   onApply: () => void;
   onAddToDisplay?: () => void;
   sipRuntime: ProgrammingSipRuntime;
+  visualizationTheme?: 'dark' | 'light';
 }
 
-export function ProgrammingEditor({ document, onChange, onApply, onAddToDisplay, sipRuntime }: ProgrammingEditorProps) {
+export function ProgrammingEditor({ document, onChange, onApply, onAddToDisplay, sipRuntime, visualizationTheme }: ProgrammingEditorProps) {
   const update = (field: keyof Pick<ProgrammingDocument, 'html' | 'css' | 'javascript'>, value: string) => {
     onChange({ ...document, [field]: value });
   };
@@ -34,10 +36,11 @@ export function ProgrammingEditor({ document, onChange, onApply, onAddToDisplay,
         value={document.sip}
         onChange={(sip) => onChange({ ...document, sip })}
         runtime={sipRuntime}
+        visualizationTheme={visualizationTheme}
       />
-      <CodeField label="CSS" value={document.css} onChange={(value) => update('css', value)} testId="programming-css-editor" />
-      <CodeField label="HTML" value={document.html} onChange={(value) => update('html', value)} testId="programming-html-editor" />
-      <CodeField label="JavaScript" value={document.javascript} onChange={(value) => update('javascript', value)} testId="programming-javascript-editor" />
+      <CodeField label="CSS" value={document.css} onChange={(value) => update('css', value)} testId="programming-css-editor" visualizationTheme={visualizationTheme} />
+      <CodeField label="HTML" value={document.html} onChange={(value) => update('html', value)} testId="programming-html-editor" visualizationTheme={visualizationTheme} />
+      <CodeField label="JavaScript" value={document.javascript} onChange={(value) => update('javascript', value)} testId="programming-javascript-editor" visualizationTheme={visualizationTheme} />
       <div className={styles.actions}>
         <button type="button" className={styles.applyButton} data-testid="programming-apply" onClick={onApply}>Aplicar</button>
         {onAddToDisplay && <button type="button" className={styles.addButton} data-testid="programming-add-to-display" onClick={onAddToDisplay}>Adicionar ao Data</button>}
@@ -55,12 +58,13 @@ const editorOptions: CodeEditorMonacoOptions = {
   fontFamily: 'Consolas, Monaco, monospace',
 };
 
-function CodeField({ label, value, onChange, testId }: { label: string; value: string; onChange: (value: string) => void; testId: string }) {
+function CodeField({ label, value, onChange, testId, visualizationTheme }: { label: string; value: string; onChange: (value: string) => void; testId: string; visualizationTheme?: 'dark' | 'light' }) {
   const [expandedDraft, setExpandedDraft] = useState<string | null>(null);
   const update = useRef(onChange);
   update.current = onChange;
   const dismiss = () => setExpandedDraft(null);
   const language = label.toLowerCase();
+  const onEditorDidMount = useProgrammingMonacoTheme(visualizationTheme);
 
   return (
     <section className={styles.field} aria-label={label}>
@@ -74,7 +78,7 @@ function CodeField({ label, value, onChange, testId }: { label: string; value: s
           value={value}
           height={76}
           showLineNumbers
-          onEditorDidMount={() => undefined}
+          onEditorDidMount={onEditorDidMount}
           onChange={(next) => update.current(next)}
           monacoOptions={{ ...editorOptions, ariaLabel: label, fontSize: 12 }}
         />
@@ -87,7 +91,10 @@ function CodeField({ label, value, onChange, testId }: { label: string; value: s
               value={expandedDraft}
               height="min(63dvh, 635px)"
               showLineNumbers
-              onEditorDidMount={(editor) => editor.focus()}
+              onEditorDidMount={(editor, monaco) => {
+                onEditorDidMount(editor, monaco);
+                editor.focus();
+              }}
               onChange={setExpandedDraft}
               monacoOptions={{ ...editorOptions, ariaLabel: `Código ${label}`, fontSize: 15 }}
             />

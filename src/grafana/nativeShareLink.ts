@@ -61,9 +61,12 @@ export async function createDisplayShareLink(sourceUid: string): Promise<string>
   const current = await backend.get<SharedDashboard>(sharePath, undefined, undefined, { showErrorAlert: false })
     .catch((error: unknown) => { if (!isMissing(error)) throw error; return undefined; });
   const options = { isEnabled: true, timeSelectionEnabled: true, annotationsEnabled: false, share: 'public' };
+  // Public dashboard settings can drift after creation (Grafana's UI/API can
+  // change timeSelectionEnabled independently). Reapply the required policy on
+  // every share-link request, including when the link is already enabled.
   const shared = !current
     ? await backend.post<SharedDashboard>(sharePath, options)
-    : current.isEnabled ? current : await backend.patch<SharedDashboard>(`${sharePath}/${current.uid}`, options);
+    : await backend.patch<SharedDashboard>(`${sharePath}/${current.uid}`, options);
   if (!shared.accessToken) throw new Error('O Grafana não retornou o link público.');
-  return `${window.location.origin}${config.appSubUrl}/public-dashboards/${encodeURIComponent(shared.accessToken)}`;
+  return `${window.location.origin}${config.appSubUrl}/public-dashboards/${encodeURIComponent(shared.accessToken)}?kiosk=1&autofitpanels=true`;
 }

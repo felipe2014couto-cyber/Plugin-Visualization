@@ -17,6 +17,9 @@ export interface ProgrammingPanelProps {
   sipRuntime?: ProgrammingSipRuntime;
   historyStatus?: string;
   onAddToDisplay?: () => void;
+  onNewProgramming?: () => void;
+  sessionKey?: string | number;
+  visualizationTheme?: 'dark' | 'light';
 }
 
 export function ProgrammingPanel({
@@ -31,6 +34,9 @@ export function ProgrammingPanel({
   sipRuntime,
   historyStatus,
   onAddToDisplay,
+  onNewProgramming,
+  sessionKey,
+  visualizationTheme,
 }: ProgrammingPanelProps) {
   const [internalDraft, setInternalDraft] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
   const [internalApplied, setInternalApplied] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
@@ -42,7 +48,7 @@ export function ProgrammingPanel({
   const editor = (
     <div className={styles.editorBody}>
       {beforeEditor}
-      <ProgrammingEditor document={draft} onChange={setDraft} onApply={apply} onAddToDisplay={onAddToDisplay} sipRuntime={sipRuntime ?? NOOP_SIP_RUNTIME} />
+      <ProgrammingEditor key={sessionKey} document={draft} onChange={setDraft} onApply={apply} onAddToDisplay={onAddToDisplay} sipRuntime={sipRuntime ?? NOOP_SIP_RUNTIME} visualizationTheme={visualizationTheme} />
     </div>
   );
   const preview = (
@@ -56,7 +62,10 @@ export function ProgrammingPanel({
       {variant !== 'preview' && (
         <header className={styles.header}>
           <h2><span className={styles.codeMark} aria-hidden="true">&lt;/&gt;</span>Programming</h2>
-          <span>HTML Graphics</span>
+          <div className={styles.headerActions}>
+            <span>HTML Graphics</span>
+            {onNewProgramming && <button type="button" className={styles.newButton} onClick={onNewProgramming} data-testid="programming-new">+ Novo</button>}
+          </div>
         </header>
       )}
       {(variant === 'full' || variant === 'editor') && editor}
@@ -101,8 +110,9 @@ const styles = {
     padding: '12px 14px 8px',
     borderBottom: '1px solid var(--border-color, #2b394a)',
     h2: { display: 'flex', alignItems: 'center', gap: 7, margin: 0, fontSize: 16, fontWeight: 700 },
-    '& > span': { color: 'var(--text-secondary, #aeb3bf)', fontSize: 11 },
   }),
+  headerActions: css({ display: 'flex', alignItems: 'center', gap: 9, '& > span': { color: 'var(--text-secondary, #aeb3bf)', fontSize: 11 } }),
+  newButton: css({ border: '1px solid var(--border-color, #2b394a)', borderRadius: 4, padding: '4px 8px', color: 'var(--text-secondary, #aeb3bf)', background: 'transparent', fontSize: 11, cursor: 'pointer', '&:hover': { color: 'var(--text-primary, #f1f2f5)', borderColor: 'var(--text-secondary, #aeb3bf)' }, '&:focus-visible': { outline: '2px solid var(--accent, #b4167e)', outlineOffset: 2 } }),
   codeMark: css({
     color: 'var(--accent, #b4167e)',
     font: '700 13px monospace',
