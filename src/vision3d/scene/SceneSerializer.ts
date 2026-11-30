@@ -1,7 +1,8 @@
 import { VISION3D_SCHEMA_VERSION, type EquipmentType, type SceneBinding, type SceneDocument, type SceneObjectDocument, type SceneBindingProperty } from './SceneDocument';
+import { COMMON_BINDING_PROPERTIES, EQUIPMENT_DEFINITIONS, EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 
-const EQUIPMENT_TYPES: EquipmentType[] = ['motor', 'coil', 'roller', 'conveyor', 'furnace', 'sheet'];
-const BINDING_PROPERTIES: SceneBindingProperty[] = ['rotationSpeed', 'temperature', 'lineSpeed', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'];
+const EQUIPMENT_TYPES: EquipmentType[] = EQUIPMENT_DEFINITIONS.map((definition) => definition.type);
+const BINDING_PROPERTIES: SceneBindingProperty[] = [...new Set(EQUIPMENT_DEFINITIONS.flatMap((definition) => definition.bindings))];
 const MAX_OBJECTS = 500;
 const MAX_TEXT = 120;
 
@@ -52,21 +53,21 @@ function isSceneObject(value: unknown): value is SceneObjectDocument {
     && isVector(value.position) && isVector(value.rotation) && isVector(value.scale)
     && typeof value.color === 'string' && /^#[0-9a-f]{6}$/i.test(value.color)
     && typeof value.visible === 'boolean'
+    && (value.parameters === undefined || isEquipmentParameters(value.type as EquipmentType, value.parameters))
     && Array.isArray(value.bindings) && value.bindings.length <= 50 && value.bindings.every((binding) => isBinding(binding) && isPropertyAllowed(value.type as EquipmentType, binding.property));
 }
 
-const COMMON_EQUIPMENT_PROPERTIES: SceneBindingProperty[] = ['alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'color', 'opacity', 'visible', 'material.emissiveIntensity'];
-const EQUIPMENT_PROPERTIES: Record<EquipmentType, SceneBindingProperty[]> = {
-  motor: ['rotationSpeed', 'temperature'],
-  coil: ['rotationSpeed'],
-  roller: ['rotationSpeed', 'lineSpeed'],
-  conveyor: ['lineSpeed'],
-  furnace: ['temperature'],
-  sheet: ['lineSpeed', 'temperature'],
-};
-
 function isPropertyAllowed(type: EquipmentType, property: SceneBindingProperty): boolean {
-  return COMMON_EQUIPMENT_PROPERTIES.includes(property) || EQUIPMENT_PROPERTIES[type].includes(property);
+  return COMMON_BINDING_PROPERTIES.includes(property) || Boolean(EQUIPMENT_REGISTRY.get(type)?.bindings.includes(property));
+}
+
+function isEquipmentParameters(type: EquipmentType, value: unknown): boolean {
+  if (!isRecord(value) || Object.keys(value).length > 40) {return false;}
+  const allowed = new Map((EQUIPMENT_REGISTRY.get(type)?.properties ?? []).map((property) => [property.id, property]));
+  return Object.entries(value).every(([key, parameter]) => {
+    const definition = allowed.get(key);
+    return Boolean(definition && typeof parameter === 'number' && Number.isFinite(parameter) && parameter >= definition.min && parameter <= definition.max);
+  });
 }
 
 export function validateSceneDocument(value: unknown): value is SceneDocument {

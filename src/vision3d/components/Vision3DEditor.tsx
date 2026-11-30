@@ -2,25 +2,48 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { EngineMetrics, SceneEngine, TransformMode } from '../engine/SceneEngine';
 import { createDefaultScene, createEmptyScene, createSceneObject, type EquipmentType, type SceneBinding, type SceneBindingProperty, type SceneDocument, type SceneObjectDocument } from '../scene/SceneDocument';
 import { deserializeScene, serializeScene } from '../scene/SceneSerializer';
-import { createMockSamples } from '../data/MockDataProvider';
+import { createMockSceneSamples } from '../data/MockDataProvider';
 import { PiPointSearch } from '../../pi/PiPointSearch';
 import { createPiPointBinding } from '../../pi/piPointBinding';
 import type { PiPointSearchResult } from '../../pi/piDataSource';
 import { DataSubscriptionManager } from '../data/DataSubscriptionManager';
 import { valueToDisplayText } from '../data/DataNormalizer';
+import { EQUIPMENT_CATEGORIES, EQUIPMENT_REGISTRY, filterEquipmentDefinitions, type EquipmentCategory } from '../equipment/EquipmentRegistry';
+import { createSceneExample, SCENE_EXAMPLES, type SceneExampleId } from '../scene/SceneExamples';
 
 const STORAGE_KEY = 'pims-vision-3d-scene-v1';
-const equipmentLabels: Record<EquipmentType, string> = {
-  motor: 'Motor', coil: 'Bobina', roller: 'Rolo', conveyor: 'Mesa', furnace: 'Forno', sheet: 'Chapa',
-};
-const bindingPropertiesByType: Record<EquipmentType, SceneBindingProperty[]> = {
-  motor: ['rotationSpeed', 'temperature', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
-  coil: ['rotationSpeed', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
-  roller: ['rotationSpeed', 'lineSpeed', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
-  conveyor: ['lineSpeed', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
-  furnace: ['temperature', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
-  sheet: ['lineSpeed', 'temperature', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
-};
+const definitionFor = (type: EquipmentType) => EQUIPMENT_REGISTRY.get(type)!;
+
+function parseBindingRules(mapText: string, operator: 'none' | NonNullable<SceneBinding['compare']>['operator'], value: string, upper: string): Pick<SceneBinding, 'stateMap' | 'compare'> {
+  const parsed: unknown = JSON.parse(mapText);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length > 100) {throw new Error('Mapa de estados inválido.');}
+  if (!Object.values(parsed).every((item) => ['string','number','boolean'].includes(typeof item) && (typeof item !== 'number' || Number.isFinite(item)))) {throw new Error('Mapa de estados aceita apenas textos, números finitos e booleanos.');}
+  if (operator === 'none') {return { stateMap: parsed as SceneBinding['stateMap'] };}
+  const numericValue = Number(value);
+  const numericUpper = Number(upper);
+  if (!Number.isFinite(numericValue) || (operator === 'between' && (!Number.isFinite(numericUpper) || numericUpper < numericValue))) {throw new Error('Valores de comparação inválidos.');}
+  return { stateMap: parsed as SceneBinding['stateMap'], compare: { operator, value: numericValue, ...(operator === 'between' ? { upper: numericUpper } : {}) } };
+}
+
+function EquipmentThumbnail({ type, color }: { type: EquipmentType; color: string }) {
+  const stroke = '#d4e0e6';
+  const outline = { fill: color, stroke, strokeWidth: 1.6 };
+  const shape = (() => {
+    if (['pump'].includes(definitionFor(type).geometry)) {return <><circle cx="24" cy="22" r="11" {...outline} /><rect x="10" y="35" width="28" height="4" rx="1" {...outline} /><path d="M24 10V3h14v10M33 22h9" fill="none" stroke={stroke} strokeWidth="3" /></>;}
+    if (definitionFor(type).geometry === 'valve') {return <><path d="M4 24h13m14 0h13" stroke={stroke} strokeWidth="4" /><circle cx="24" cy="24" r="9" {...outline} /><path d="M24 14V5m-6 0h12" stroke={stroke} strokeWidth="2" /></>;}
+    if (definitionFor(type).geometry === 'pipe') {return <><path d={type === 'elbow90' ? 'M11 39V21a10 10 0 0 1 10-10h12' : type === 'tee' ? 'M24 42V7M7 24h34' : 'M5 24h38'} fill="none" stroke={color} strokeWidth="11" /><path d={type === 'elbow90' ? 'M11 39V21a10 10 0 0 1 10-10h12' : type === 'tee' ? 'M24 42V7M7 24h34' : 'M5 24h38'} fill="none" stroke={stroke} strokeWidth="1.5" /></>;}
+    if (definitionFor(type).geometry === 'tank') {return <><path d="M13 10q11-9 22 0v28q-11 9-22 0z" {...outline} /><path d="M14 29h20v9q-10 7-20 0z" fill="#3c9fbe" opacity=".8" /><path d="M10 41h28" stroke={stroke} strokeWidth="3" /></>;}
+    if (definitionFor(type).geometry === 'fan') {return <><circle cx="24" cy="24" r="17" fill="none" stroke={stroke} strokeWidth="2" /><circle cx="24" cy="24" r="4" {...outline} /><path d="M24 20q-1-12 5-11 5 2-2 12M28 24q12-1 11 5-2 5-12-2M24 28q1 12-5 11-5-2 2-12M20 24q-12 1-11-5 2-5 12 2" {...outline} /></>;}
+    if (definitionFor(type).geometry === 'crane') {return <><path d="M5 12h38M10 12v28m28-28v28" stroke={color} strokeWidth="6" /><path d="M24 13v18l5 4" fill="none" stroke={stroke} strokeWidth="2" /></>;}
+    if (definitionFor(type).geometry === 'signal-tower') {return <><rect x="19" y="5" width="10" height="37" rx="4" fill="#34434d" stroke={stroke} /><circle cx="24" cy="13" r="4" fill="#42b976" /><circle cx="24" cy="23" r="4" fill="#e4bd42" /><circle cx="24" cy="33" r="4" fill="#dd5147" /></>;}
+    if (['coil'].includes(definitionFor(type).geometry)) {return <><circle cx="24" cy="24" r="17" fill="none" stroke={stroke} strokeWidth="8" /><circle cx="24" cy="24" r="8" fill="#25333b" stroke={color} strokeWidth="4" /></>;}
+    if (definitionFor(type).geometry === 'heat-exchanger') {return <><rect x="6" y="14" width="36" height="20" rx="10" {...outline} /><path d="M14 16v16m7-16v16m7-16v16m7-16v16" stroke={stroke} strokeWidth="2" /></>;}
+    if (definitionFor(type).geometry === 'cylinder') {return <><rect x="6" y="16" width="27" height="16" rx="7" {...outline} /><path d="M33 24h13m-2-4 4 4-4 4" stroke={stroke} strokeWidth="3" fill="none" /></>;}
+    if (definitionFor(type).geometry === 'conveyor') {return <><path d="M5 15h38v8H5zM9 23v15m30-15v15M9 38h30" {...outline} /><path d="M11 13v-2m8 2v-2m8 2v-2m8 2v-2" stroke={stroke} strokeWidth="3" /></>;}
+    return <><rect x="8" y="14" width="32" height="22" rx="3" {...outline} /><path d="M13 31h22m-18-4 6-9 5 8 4-5" fill="none" stroke={stroke} strokeWidth="2" /></>;
+  })();
+  return <svg aria-label={`Miniatura ${definitionFor(type).label}`} role="img" viewBox="0 0 48 48" width="40" height="40" style={{ flex: '0 0 40px', borderRadius: 4, background: '#243541' }}>{shape}</svg>;
+}
 
 interface Props {
   theme: 'dark' | 'light';
@@ -44,9 +67,9 @@ export function Vision3DEditor({ theme }: Props) {
   const [scene, setScene] = useState<SceneDocument>(initialScene);
   const [selectedId, setSelectedId] = useState<string>();
   const [metrics, setMetrics] = useState<EngineMetrics>({ fps: 0, objectCount: 0, drawCalls: 0 });
-  const [simulation, setSimulation] = useState({ playing: true, speed: 1, temperature: 840, failed: false });
+  const [simulation, setSimulation] = useState({ playing: true, speed: 1, temperature: 840, failed: false, level: 50, flowRate: 20, valveOpening: 40, pistonExtension: 0.45, fanSpeed: 0.8, pressure: 6, bridgePosition: 0, trolleyPosition: 0, hookHeight: 0.5, loadWeight: 0, signalState: 'green', badQuality: false, disconnected: false });
   const dataMode = scene.dataMode ?? 'simulation';
-  const [onlineSamples, setOnlineSamples] = useState<Record<string, ReturnType<typeof createMockSamples>[string]>>({});
+  const [onlineSamples, setOnlineSamples] = useState<Record<string, ReturnType<typeof createMockSceneSamples>[string]>>({});
   const [dataError, setDataError] = useState('');
   const [bindingProperty, setBindingProperty] = useState<SceneBindingProperty>('rotationSpeed');
   const [bindingOperation, setBindingOperation] = useState<NonNullable<SceneBinding['operation']>>('linear');
@@ -55,9 +78,17 @@ export function Vision3DEditor({ theme }: Props) {
   const [bindingMinimum, setBindingMinimum] = useState('');
   const [bindingMaximum, setBindingMaximum] = useState('');
   const [bindingOnInvalid, setBindingOnInvalid] = useState<SceneBinding['onInvalid']>('hold');
+  const [bindingStateMapText, setBindingStateMapText] = useState('{}');
+  const [bindingCompareOperator, setBindingCompareOperator] = useState<'none' | NonNullable<SceneBinding['compare']>['operator']>('none');
+  const [bindingCompareValue, setBindingCompareValue] = useState('0');
+  const [bindingCompareUpper, setBindingCompareUpper] = useState('100');
   const [historicalAt, setHistoricalAt] = useState(() => new Date(scene.historicalAt ?? Date.now()).toISOString().slice(0, 16));
   const subscriptionRef = useRef(new DataSubscriptionManager());
   const [bindingField, setBindingField] = useState('lineSpeed');
+  const [equipmentSearch, setEquipmentSearch] = useState('');
+  const [equipmentCategory, setEquipmentCategory] = useState<EquipmentCategory | 'all'>('all');
+  const [favorites, setFavorites] = useState<EquipmentType[]>(() => { try { return JSON.parse(localStorage.getItem('pims-vision-3d-favorites') ?? '[]') as EquipmentType[]; } catch { return []; } });
+  const [showFavorites, setShowFavorites] = useState(false);
   const [message, setMessage] = useState('');
   const [mode, setMode] = useState<TransformMode>('translate');
   const [editMode, setEditMode] = useState(true);
@@ -65,7 +96,7 @@ export function Vision3DEditor({ theme }: Props) {
   const [showLibraryPanel, setShowLibraryPanel] = useState(false);
   const [showInspectorPanel, setShowInspectorPanel] = useState(false);
   const selected = scene.objects.find((object) => object.id === selectedId);
-  const samples = useMemo(() => createMockSamples({ timeSeconds: Date.now() / 1000, lineSpeed: simulation.speed * 42, temperature: simulation.temperature, failed: simulation.failed }), [simulation]);
+  const samples = useMemo(() => createMockSceneSamples(scene.objects, { ...simulation, timeSeconds: Date.now() / 1000, lineSpeed: simulation.speed * 42 }), [simulation, scene.objects]);
   const sceneBindings = useMemo(() => scene.objects.flatMap((object) => object.bindings), [scene.objects]);
   const bindingSignature = useMemo(() => JSON.stringify(sceneBindings), [sceneBindings]);
   const objectSignature = useMemo(() => scene.objects.map((object) => object.id).join('|'), [scene.objects]);
@@ -261,7 +292,7 @@ export function Vision3DEditor({ theme }: Props) {
   };
 
   const toggleSimulation = () => setSimulation((current) => ({ ...current, playing: !current.playing }));
-  const resetSimulation = () => setSimulation({ playing: true, speed: 1, temperature: 840, failed: false });
+  const resetSimulation = () => setSimulation({ playing: true, speed: 1, temperature: 840, failed: false, level: 50, flowRate: 20, valveOpening: 40, pistonExtension: 0.45, fanSpeed: 0.8, pressure: 6, bridgePosition: 0, trolleyPosition: 0, hookHeight: 0.5, loadWeight: 0, signalState: 'green', badQuality: false, disconnected: false });
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {void document.documentElement.requestFullscreen?.();}
     else {void document.exitFullscreen?.();}
@@ -281,20 +312,25 @@ export function Vision3DEditor({ theme }: Props) {
 
   const addBinding = () => {
     if (!selected) {return;}
-    const property: SceneBinding['property'] = bindingField === 'temperature' ? 'temperature' : bindingField === 'alarm' ? 'alarm' : (selected.type === 'sheet' || selected.type === 'conveyor' ? 'lineSpeed' : 'rotationSpeed');
-    const binding: SceneBinding = { property, field: bindingField, factor: property === 'rotationSpeed' ? 0.04 : 1, offset: 0, onInvalid: 'stop' };
+    const property = definitionFor(selected.type).bindings.includes(bindingProperty) ? bindingProperty : definitionFor(selected.type).bindings[0];
+    let rules: Pick<SceneBinding, 'stateMap' | 'compare'>;
+    try {rules = parseBindingRules(bindingStateMapText,bindingCompareOperator,bindingCompareValue,bindingCompareUpper);} catch (error) {setMessage(error instanceof Error ? error.message : 'Regras inválidas.');return;}
+    const binding: SceneBinding = { property, field: bindingField, factor: property === 'rotationSpeed' ? 0.04 : 1, offset: 0, onInvalid: bindingOnInvalid, operation: bindingOperation, ...rules };
     updateSelected({ bindings: [...selected.bindings.filter((item) => item.property !== binding.property), binding] });
   };
 
   const bindPiPoint = (point: PiPointSearchResult) => {
     if (!selected) {return;}
-    const targetProperty = bindingPropertiesByType[selected.type].includes(bindingProperty) ? bindingProperty : bindingPropertiesByType[selected.type][0];
+    const targetProperty = definitionFor(selected.type).bindings.includes(bindingProperty) ? bindingProperty : definitionFor(selected.type).bindings[0];
     const identity = createPiPointBinding({ dataSourceUid: point.dataSourceUid, name: point.name, path: point.path, webId: point.webId, pointType: point.pointType });
     if (!identity) { setMessage('A tag selecionada não possui identidade PI válida para consulta.'); return; }
     const pointIdentity = `${identity.dataSourceUid}\u0000${identity.serverPath}\u0000${identity.pointName}`;
     const field = `pi-${Array.from(pointIdentity).reduce((hash, character) => Math.imul(hash ^ character.charCodeAt(0), 16777619) >>> 0, 2166136261).toString(36)}`;
+    let rules: Pick<SceneBinding, 'stateMap' | 'compare'>;
+    try {rules = parseBindingRules(bindingStateMapText,bindingCompareOperator,bindingCompareValue,bindingCompareUpper);} catch (error) {setMessage(error instanceof Error ? error.message : 'Regras inválidas.');return;}
     const binding: SceneBinding = {
       property: targetProperty, field, factor: bindingFactor, offset: bindingOffset, onInvalid: bindingOnInvalid, operation: bindingOperation, staleAfterMs: 60_000,
+      ...rules,
       ...(bindingMinimum !== '' && Number.isFinite(Number(bindingMinimum)) ? { minimum: Number(bindingMinimum) } : {}),
       ...(bindingMaximum !== '' && Number.isFinite(Number(bindingMaximum)) ? { maximum: Number(bindingMaximum) } : {}),
       source: { ...identity, ...(point.engineeringUnit ? { engineeringUnit: point.engineeringUnit } : {}), ...(point.description ? { description: point.description } : {}) },
@@ -313,6 +349,15 @@ export function Vision3DEditor({ theme }: Props) {
     setScene((current) => ({ ...current, dataMode: nextMode }));
     if (nextMode === 'simulation') {setDataError('');}
   };
+
+  const toggleFavorite = (type: EquipmentType) => {
+    setFavorites((current) => {
+      const next = current.includes(type) ? current.filter((item) => item !== type) : [...current, type];
+      try {localStorage.setItem('pims-vision-3d-favorites', JSON.stringify(next));} catch { /* A preferência continua na memória até o próximo reload. */ }
+      return next;
+    });
+  };
+  const filteredEquipment = filterEquipmentDefinitions(equipmentSearch, equipmentCategory, showFavorites ? favorites : undefined);
 
   useEffect(() => {
     if (!simulation.playing) {return undefined;}
@@ -336,11 +381,13 @@ export function Vision3DEditor({ theme }: Props) {
     field: { display: 'grid', gap: 5, marginBottom: 10, color: dark ? '#9cadb9' : '#5e707c', fontSize: 11 },
     status: { minHeight: 30, padding: '7px 12px', borderTop: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, color: dark ? '#95a7b5' : '#61737f', background: dark ? '#17232c' : '#fff' },
   };
+  const selectedExampleId: SceneExampleId = scene.id === 'steel-line-demo' ? 'steel' : SCENE_EXAMPLES.find((example) => scene.id === `vision3d-demo-${example.id}`)?.id ?? 'steel';
 
   return (
       <div ref={shellRef} style={ui.shell} data-testid="vision3d-editor">
       <div style={ui.toolbar}>
         <strong style={{ marginRight: 8, color: dark ? '#e4edf3' : '#293c48', fontSize: 14 }}>Visão 3D</strong>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Cenário demonstrativo<select aria-label="Cenário demonstrativo" style={{ ...ui.input, width: 180 }} value={selectedExampleId} onChange={(event) => {const next = createSceneExample(event.currentTarget.value as SceneExampleId); setScene(next); setSelectedId(undefined); engineRef.current?.setScene(next);}}>{SCENE_EXAMPLES.map((example) => <option key={example.id} value={example.id}>{example.label}</option>)}</select></label>
         <input aria-label="Nome da cena" style={{ ...ui.input, width: 190 }} maxLength={120} value={scene.name} onChange={(event) => setScene((current) => ({ ...current, name: event.currentTarget.value }))} />
         <button type="button" style={{ ...ui.button, color: editMode ? '#cde6f5' : '#a4e2bc' }} aria-pressed={!editMode} onClick={() => setEditMode((current) => !current)}>{editMode ? 'Modo edição' : 'Modo visualização'}</button>
         {(['simulation', 'online', 'historical'] as const).map((nextMode) => <button key={nextMode} type="button" style={{ ...ui.button, borderColor: dataMode === nextMode ? '#67a8ca' : undefined }} aria-pressed={dataMode === nextMode} onClick={() => setDataMode(nextMode)}>{nextMode === 'simulation' ? 'Simulação' : nextMode === 'online' ? 'Online' : 'Histórico'}</button>)}
@@ -365,7 +412,10 @@ export function Vision3DEditor({ theme }: Props) {
       <div style={ui.body}>
         <aside style={{ ...ui.panel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, left: 0, zIndex: 3, width: compact ? 'min(220px, 75vw)' : 188, display: editMode && (!compact || showLibraryPanel) ? 'block' : 'none' }} aria-label="Biblioteca e hierarquia">
           <h2 style={ui.title}>Equipamentos</h2>
-          {Object.entries(equipmentLabels).map(([type, label]) => <button key={type} type="button" style={ui.rowButton} onClick={() => addEquipment(type as EquipmentType)}><span aria-hidden="true">＋</span>{label}</button>)}
+          <label style={ui.field}>Pesquisar equipamentos<input aria-label="Pesquisar equipamentos" value={equipmentSearch} onChange={(event) => setEquipmentSearch(event.currentTarget.value)} style={ui.input} placeholder="Nome ou descrição" /></label>
+          <label style={ui.field}>Categoria<select aria-label="Categoria de equipamentos" style={ui.input} value={equipmentCategory} onChange={(event) => setEquipmentCategory(event.currentTarget.value as EquipmentCategory | 'all')}><option value="all">Todas</option>{EQUIPMENT_CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}</select></label>
+          <button type="button" aria-pressed={showFavorites} style={ui.rowButton} onClick={() => setShowFavorites((current) => !current)}>★ Favoritos</button>
+          {filteredEquipment.map((item) => <div key={item.type} style={{ marginBottom: 5, borderBottom: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}` }}><button type="button" style={ui.rowButton} title={item.description} onClick={() => addEquipment(item.type)}><EquipmentThumbnail type={item.type} color={item.color} /><span aria-hidden="true">＋</span><span><strong>{item.label}</strong><small style={{ display: 'block', opacity: 0.72 }}>{item.animations.join(' · ') || 'Estático'}{item.ports?.length ? ` · ${item.ports.length} portas` : ''}</small></span></button><button type="button" aria-label={`${favorites.includes(item.type) ? 'Remover dos' : 'Adicionar aos'} favoritos: ${item.label}`} style={{ ...ui.button, margin: '0 0 6px 8px', padding: '2px 6px' }} onClick={() => toggleFavorite(item.type)}>{favorites.includes(item.type) ? '★' : '☆'}</button></div>)}
           <h2 style={{ ...ui.title, marginTop: 20 }}>Hierarquia</h2>
           {scene.objects.map((object) => <button key={object.id} type="button" style={{ ...ui.rowButton, background: object.id === selectedId ? (dark ? '#294457' : '#e7f1f7') : 'transparent', borderColor: object.id === selectedId ? (dark ? '#47718a' : '#a7c4d5') : 'transparent' }} aria-pressed={object.id === selectedId} onClick={() => { setSelectedId(object.id); engineRef.current?.select(object.id); }}>{object.visible ? '◈' : '○'} {object.name}</button>)}
         </aside>
@@ -385,25 +435,44 @@ export function Vision3DEditor({ theme }: Props) {
           <h2 style={ui.title}>Inspeção</h2>
           {selected ? <>
             <label style={ui.field}>Nome<input style={ui.input} value={selected.name} maxLength={120} onChange={(event) => updateSelected({ name: event.currentTarget.value })} /></label>
+            <div style={{ ...ui.field, marginBottom: 12 }}><strong>{definitionFor(selected.type).label}</strong><span>{definitionFor(selected.type).description}</span></div>
+            {definitionFor(selected.type).properties.length > 0 && <fieldset style={{ margin: '10px 0', padding: 8, border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}><legend>Geometria e propriedades</legend>{definitionFor(selected.type).properties.map((property) => <label key={property.id} style={ui.field}>{property.label}{property.unit ? ` (${property.unit})` : ''}<input aria-label={property.label} type="number" min={property.min} max={property.max} step="any" style={ui.input} value={Number(selected.parameters?.[property.id] ?? ((property.min + property.max) / 2))} onChange={(event) => { const value = Number(event.currentTarget.value); if (Number.isFinite(value) && value >= property.min && value <= property.max) {updateSelected({ parameters: { ...selected.parameters, [property.id]: value } });} }} /></label>)}</fieldset>}
+            {definitionFor(selected.type).ports && <details><summary>Portas de conexão (visualização)</summary>{definitionFor(selected.type).ports!.map((port) => <div key={port.id} style={{ ...ui.field, marginTop: 5 }}>{port.label} · {port.kind} · XYZ {port.position.map((part) => part.toFixed(2)).join(', ')}{port.diameter ? ` · Ø ${port.diameter} m ilustrativo` : ''}</div>)}</details>}
             <label style={ui.field}>Material e cor<input type="color" style={{ ...ui.input, height: 34, padding: 2 }} value={selected.color} onChange={(event) => updateSelected({ color: event.currentTarget.value })} /></label>
             {(['position', 'rotation', 'scale'] as const).map((property) => <fieldset key={property} style={{ margin: '10px 0', padding: '8px 7px', border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}><legend style={{ color: dark ? '#aebdca' : '#586a75' }}>{property === 'position' ? 'Posição XYZ' : property === 'rotation' ? 'Rotação XYZ' : 'Escala XYZ'}</legend><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>{(['x', 'y', 'z'] as const).map((axis) => <label key={axis} style={ui.field}>{axis.toUpperCase()}<input style={ui.input} type="number" step={property === 'rotation' ? 0.1 : 0.1} value={Number(selected[property][axis].toFixed(3))} onChange={(event) => updateSelected({ [property]: { ...selected[property], [axis]: Number(event.currentTarget.value) } } as Partial<SceneObjectDocument>)} /></label>)}</div></fieldset>)}
             <div style={{ display: 'flex', gap: 6 }}><button type="button" style={ui.button} onClick={duplicateSelected}>Duplicar</button><button type="button" style={{ ...ui.button, color: '#ff9e94' }} onClick={deleteSelected}>Excluir</button></div>
             <h3 style={{ ...ui.title, marginTop: 18 }}>Vínculos de animação</h3>
             {selected.bindings.map((binding) => <div key={`${binding.property}-${binding.field}`} style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 6, alignItems: 'center', marginBottom: 6, color: dark ? '#aebdca' : '#586a75' }}><span>{binding.property} ← {binding.source?.pointName ?? binding.field}{binding.source?.engineeringUnit ? ` · ${binding.source.engineeringUnit}` : ''}<small style={{ display: 'block' }}>{onlineSamples[binding.field] ? `${String(onlineSamples[binding.field].value ?? 'Sem dados')} · qualidade ${onlineSamples[binding.field].quality} · ${onlineSamples[binding.field].timestamp ?? 'sem timestamp'}` : dataMode === 'simulation' ? 'Fonte simulada local' : 'Aguardando amostra'}</small></span><button type="button" aria-label={`Remover vínculo ${binding.property}`} style={ui.button} onClick={() => removeBinding(binding)}>Remover</button></div>)}
             <h4 style={{ margin: '12px 0 6px' }}>Vinculação de dados</h4>
-            <label style={ui.field}>Propriedade de destino<select aria-label="Propriedade de destino" style={ui.input} value={bindingPropertiesByType[selected.type].includes(bindingProperty) ? bindingProperty : bindingPropertiesByType[selected.type][0]} onChange={(event) => setBindingProperty(event.currentTarget.value as SceneBindingProperty)}>{bindingPropertiesByType[selected.type].map((property) => <option key={property} value={property}>{property}</option>)}</select></label>
-            <label style={ui.field}>Transformação<select aria-label="Transformação" style={ui.input} value={bindingOperation} onChange={(event) => setBindingOperation(event.currentTarget.value as NonNullable<SceneBinding['operation']>)}><option value="linear">Fator e offset</option><option value="direct">Valor direto</option><option value="multiply">Multiplicar</option><option value="divide">Dividir</option><option value="clamp">Limitar faixa</option></select></label>
+            <label style={ui.field}>Propriedade de destino<select aria-label="Propriedade de destino" style={ui.input} value={definitionFor(selected.type).bindings.includes(bindingProperty) ? bindingProperty : definitionFor(selected.type).bindings[0]} onChange={(event) => setBindingProperty(event.currentTarget.value as SceneBindingProperty)}>{definitionFor(selected.type).bindings.map((property) => <option key={property} value={property}>{property}</option>)}</select></label>
+            <label style={ui.field}>Transformação<select aria-label="Transformação" style={ui.input} value={bindingOperation} onChange={(event) => setBindingOperation(event.currentTarget.value as NonNullable<SceneBinding['operation']>)}><option value="linear">Fator e offset</option><option value="direct">Valor direto</option><option value="multiply">Multiplicar</option><option value="divide">Dividir</option><option value="clamp">Limitar faixa</option><option value="map">Mapear valores</option></select></label>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}><label style={ui.field}>Fator<input aria-label="Fator de conversão" type="number" style={ui.input} value={bindingFactor} onChange={(event) => setBindingFactor(Number(event.currentTarget.value))} /></label><label style={ui.field}>Offset<input aria-label="Offset de conversão" type="number" style={ui.input} value={bindingOffset} onChange={(event) => setBindingOffset(Number(event.currentTarget.value))} /></label><label style={ui.field}>Mínimo<input aria-label="Mínimo visual" type="number" style={ui.input} value={bindingMinimum} onChange={(event) => setBindingMinimum(event.currentTarget.value)} /></label><label style={ui.field}>Máximo<input aria-label="Máximo visual" type="number" style={ui.input} value={bindingMaximum} onChange={(event) => setBindingMaximum(event.currentTarget.value)} /></label></div>
             <label style={ui.field}>Dado inválido<select aria-label="Comportamento para dado inválido" style={ui.input} value={bindingOnInvalid} onChange={(event) => setBindingOnInvalid(event.currentTarget.value as SceneBinding['onInvalid'])}><option value="hold">Manter último valor</option><option value="stop">Parar animação</option></select></label>
+            <label style={ui.field}>Mapa de estados (JSON)<textarea aria-label="Mapa de estados JSON" style={{ ...ui.input, minHeight: 56, resize: 'vertical' }} value={bindingStateMapText} onChange={(event) => setBindingStateMapText(event.currentTarget.value)} /></label>
+            <label style={ui.field}>Comparação<select aria-label="Operador de comparação" style={ui.input} value={bindingCompareOperator} onChange={(event) => setBindingCompareOperator(event.currentTarget.value as typeof bindingCompareOperator)}><option value="none">Sem comparação</option><option value="lt">Menor que</option><option value="lte">Menor ou igual</option><option value="gt">Maior que</option><option value="gte">Maior ou igual</option><option value="eq">Igual</option><option value="between">Entre</option></select></label>
+            {bindingCompareOperator !== 'none' && <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}><label style={ui.field}>Valor de comparação<input aria-label="Valor de comparação" type="number" style={ui.input} value={bindingCompareValue} onChange={(event) => setBindingCompareValue(event.currentTarget.value)} /></label>{bindingCompareOperator === 'between' && <label style={ui.field}>Limite superior<input aria-label="Limite superior da comparação" type="number" style={ui.input} value={bindingCompareUpper} onChange={(event) => setBindingCompareUpper(event.currentTarget.value)} /></label>}</div>}
             <div style={{ fontSize: 10, marginBottom: 6, color: dark ? '#9cadb9' : '#5e707c' }}>Data Source: PI padrão configurado no Grafana; consulta usa a sessão e permissões existentes.</div>
             <PiPointSearch enabled onSelect={bindPiPoint} />
-            {dataMode === 'simulation' && <><label style={ui.field}>Dado simulado<select style={ui.input} value={bindingField} onChange={(event) => setBindingField(event.currentTarget.value)}><option value="lineSpeed">Velocidade da linha</option><option value="temperature">Temperatura</option><option value="alarm">Estado de alarme</option></select></label><button type="button" style={ui.button} onClick={addBinding}>Adicionar vínculo simulado</button></>}
+            {dataMode === 'simulation' && <><label style={ui.field}>Dado simulado<select style={ui.input} value={bindingField} onChange={(event) => setBindingField(event.currentTarget.value)}>{['lineSpeed','temperature','alarm','liquidLevel','materialLevel','flowRate','flowDirection','flowSpeed','flowVisible','valveOpening','pistonExtension','fanSpeed','pressure','vibration','current','loadWeight','bridgePosition','trolleyPosition','hookHeight','signalState','materialTemperature'].map((field) => <option key={field} value={field}>{field}</option>)}</select></label><button type="button" style={ui.button} onClick={addBinding}>Adicionar vínculo simulado</button></>}
           </> : <p style={{ color: dark ? '#8fa1ae' : '#70828e' }}>Selecione um equipamento no cenário ou na hierarquia.</p>}
           {dataMode === 'simulation' && <><h2 style={{ ...ui.title, marginTop: 22 }}>Dados da demonstração</h2>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '7px 12px', marginBottom: 12 }}><span>Velocidade de linha</span><strong>{Number(samples.lineSpeed.value).toFixed(1)} m/min</strong><span>Temperatura do forno</span><strong>{Number(samples.temperature.value).toFixed(0)} °C</strong><span>Estado</span><strong style={{ color: simulation.failed ? '#ff7777' : '#75d49a' }}>{simulation.failed ? 'ALARME' : 'NORMAL'}</strong><span>Qualidade</span><strong>Desconhecida</strong></div>
           <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}><button type="button" style={ui.button} onClick={toggleSimulation}>{simulation.playing ? 'Pausar' : 'Iniciar'}</button><button type="button" style={ui.button} onClick={resetSimulation}>Reiniciar</button></div>
           <label style={ui.field}>Velocidade da linha: {simulation.speed.toFixed(1)}×<input aria-label="Velocidade da linha" type="range" min="0.2" max="2" step="0.1" value={simulation.speed} onChange={(event) => setSimulation((current) => ({ ...current, speed: Number(event.currentTarget.value) }))} /></label>
           <label style={ui.field}>Temperatura: {simulation.temperature.toFixed(0)} °C<input aria-label="Temperatura do forno" type="range" min="650" max="1050" step="10" value={simulation.temperature} onChange={(event) => setSimulation((current) => ({ ...current, temperature: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Nível: {simulation.level.toFixed(0)} %<input aria-label="Nível simulado" type="range" min="0" max="100" value={simulation.level} onChange={(event) => setSimulation((current) => ({ ...current, level: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Vazão: {simulation.flowRate.toFixed(1)} (unidade demonstrativa)<input aria-label="Vazão simulada" type="range" min="0" max="100" value={simulation.flowRate} onChange={(event) => setSimulation((current) => ({ ...current, flowRate: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Velocidade do ventilador: {simulation.fanSpeed.toFixed(1)}×<input aria-label="Velocidade simulada do ventilador" type="range" min="0" max="2" step="0.1" value={simulation.fanSpeed} onChange={(event) => setSimulation((current) => ({ ...current, fanSpeed: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Pressão demonstrativa: {simulation.pressure.toFixed(1)} (sem unidade industrial)<input aria-label="Pressão simulada" type="range" min="0" max="10" step="0.1" value={simulation.pressure} onChange={(event) => setSimulation((current) => ({ ...current, pressure: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Abertura da válvula: {simulation.valveOpening.toFixed(0)} %<input aria-label="Abertura de válvula simulada" type="range" min="0" max="100" value={simulation.valveOpening} onChange={(event) => setSimulation((current) => ({ ...current, valveOpening: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Extensão do cilindro: {simulation.pistonExtension.toFixed(2)} m fictícios<input aria-label="Extensão simulada do cilindro" type="range" min="0" max="1.4" step="0.05" value={simulation.pistonExtension} onChange={(event) => setSimulation((current) => ({ ...current, pistonExtension: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Posição da ponte: {simulation.bridgePosition.toFixed(1)} m fictícios<input aria-label="Posição simulada da ponte" type="range" min="-3" max="3" step="0.1" value={simulation.bridgePosition} onChange={(event) => setSimulation((current) => ({ ...current, bridgePosition: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Posição do carro: {simulation.trolleyPosition.toFixed(1)} m fictícios<input aria-label="Posição simulada do carro" type="range" min="-2.5" max="2.5" step="0.1" value={simulation.trolleyPosition} onChange={(event) => setSimulation((current) => ({ ...current, trolleyPosition: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Altura do gancho: {simulation.hookHeight.toFixed(1)} m fictícios<input aria-label="Altura simulada do gancho" type="range" min="0" max="1.5" step="0.1" value={simulation.hookHeight} onChange={(event) => setSimulation((current) => ({ ...current, hookHeight: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Peso demonstrativo da carga: {simulation.loadWeight.toFixed(0)} kg fictícios<input aria-label="Peso simulado da carga" type="range" min="0" max="10000" step="100" value={simulation.loadWeight} onChange={(event) => setSimulation((current) => ({ ...current, loadWeight: Number(event.currentTarget.value) }))} /></label>
+          <label style={ui.field}>Estado da torre<select aria-label="Estado simulado da torre" style={ui.input} value={simulation.signalState} onChange={(event) => setSimulation((current) => ({ ...current, signalState: event.currentTarget.value }))}><option value="green">Normal</option><option value="attention">Atenção</option><option value="alarm">Alarme</option></select></label>
+          <label style={ui.rowButton}><input type="checkbox" checked={simulation.badQuality} onChange={(event) => setSimulation((current) => ({ ...current, badQuality: event.currentTarget.checked }))} /> Simular Bad Quality</label>
+          <label style={ui.rowButton}><input type="checkbox" checked={simulation.disconnected} onChange={(event) => setSimulation((current) => ({ ...current, disconnected: event.currentTarget.checked }))} /> Simular perda de comunicação</label>
           <div style={{ display: 'flex', gap: 6 }}><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: true }))}>Simular falha</button><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: false }))}>Normalizar</button></div></>}
         </aside>
       </div>

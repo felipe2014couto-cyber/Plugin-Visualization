@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { SceneObjectDocument } from '../scene/SceneDocument';
+import type { EquipmentType, SceneObjectDocument } from '../scene/SceneDocument';
+import { EQUIPMENT_REGISTRY } from './EquipmentRegistry';
 
 function material(color: string, metalness = 0.72, roughness = 0.34): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, metalness, roughness });
@@ -102,6 +103,25 @@ function buildConveyor(group: THREE.Group, color: string): void {
   for (const z of [-1.05, 1.05]) {box(group, '#263844', [7.2, 0.18, 0.12], [0, 0.77, z], 'conveyor-rail');}
 }
 
+function buildBeltConveyor(group: THREE.Group, color: string): void {
+  box(group,'#344650',[7.2,0.22,2.25],[0,0.62,0],'belt-frame');
+  box(group,color,[6.85,0.09,1.82],[0,0.78,0],'conveyor-belt');
+  for(const x of [-3.4,3.4]) {
+    cylinder(group,'#aebbc2',0.16,1.88,[x,0.78,0],'z','belt-drum');
+    cylinder(group,'#394a53',0.06,2.15,[x,0.78,0],'z','belt-drum-shaft');
+  }
+  for(let x=-2.9;x<=2.91;x+=0.72) {
+    cylinder(group,'#8799a2',0.07,1.95,[x,0.44,0],'z','belt-return-roller');
+  }
+  for(const x of [-3,3]) {
+    for(const z of [-0.82,0.82]) {box(group,'#52636c',[0.15,0.9,0.15],[x,0.1,z],'belt-leg');}
+  }
+  for(const z of [-1,1]) {box(group,'#263842',[7.2,0.18,0.12],[0,0.98,z],'belt-rail');}
+  const flow=new THREE.Group();flow.name='flow-indicators';
+  for(let i=0;i<6;i+=1){const pellet=new THREE.Mesh(new THREE.SphereGeometry(0.12,10,8),material('#d9a74d',0.5,0.5));pellet.position.set(-2.8+i*1.12,1.0,0);pellet.name='flow-bead';flow.add(pellet);}
+  flow.visible=false;group.add(flow);
+}
+
 function buildFurnace(group: THREE.Group, color: string): void {
   const shell = box(group, color, [2.7, 2.5, 3.4], [0, 1.35, 0], 'furnace-shell');
   shell.material = material(color, 0.45, 0.62);
@@ -125,27 +145,219 @@ function buildSheet(group: THREE.Group, color: string): void {
   group.add(reflections);
 }
 
+function buildPump(group: THREE.Group, color: string, vertical: boolean): void {
+  box(group, '#344550', [1.8, 0.16, 0.85], [0, 0.08, 0], 'pump-base');
+  const casing = new THREE.Mesh(new THREE.SphereGeometry(0.58, 24, 16), material(color));
+  casing.scale.set(1.15, 0.82, 0.9); casing.position.set(vertical ? 0 : 0.05, vertical ? 1.15 : 0.72, 0); casing.name = 'pump-volute'; casing.castShadow = true; group.add(casing);
+  cylinder(group, '#bac5cb', 0.12, 0.68, [0, 0.9, 0], vertical ? 'y' : 'x', 'pump-shaft');
+  cylinder(group, '#536875', 0.31, 0.48, [0, vertical ? 1.85 : 0.72, 0], vertical ? 'y' : 'x', 'pump-motor');
+  cylinder(group, '#b8c4ca', 0.21, 0.12, [vertical ? 0 : 0.67, 0.72, 0], 'x', 'pump-inlet');
+  cylinder(group, '#b8c4ca', 0.2, 0.65, [0, vertical ? 1.55 : 1.15, 0], 'y', 'pump-outlet');
+  const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.23,0.23,0.07,24),material('#e5e9e9',0.12,0.3));gauge.rotation.x=Math.PI/2;gauge.position.set(0.3,vertical?2.35:1.42,0.48);gauge.name='pressure-gauge';group.add(gauge);
+  const needle = box(group,'#b34236',[0.025,0.16,0.025],[0.3,vertical?2.35:1.42,0.54],'pressure-needle');
+  needle.rotation.z=-0.7;
+  needle.visible=false;
+  const flow = new THREE.Group();flow.name='flow-indicators';
+  for(let i=0;i<4;i+=1){const bead=new THREE.Mesh(new THREE.SphereGeometry(0.07,8,6),new THREE.MeshStandardMaterial({color:'#50d1ee',emissive:'#34c6e6',emissiveIntensity:0.8}));bead.position.set(0,1.45+i*0.28,0);bead.name='flow-bead';flow.add(bead);}
+  flow.visible=false;group.add(flow);
+  for (const x of [-0.65, 0.65]) {cylinder(group, '#d3a047', 0.055, 0.1, [x, 0.2, 0.43], 'y', 'pump-anchor');}
+}
+
+function buildValve(group: THREE.Group, color: string, type: string): void {
+  cylinder(group, color, 0.43, 0.75, [0, 0.48, 0], 'x', 'valve-body');
+  cylinder(group, '#c1ccd1', 0.55, 0.09, [-0.43, 0.48, 0], 'x', 'valve-flange');
+  cylinder(group, '#c1ccd1', 0.55, 0.09, [0.43, 0.48, 0], 'x', 'valve-flange');
+  cylinder(group, '#455966', 0.1, 0.46, [0, 0.92, 0], 'y', 'valve-stem');
+  if (type === 'butterflyValve') {
+    const disk = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.07, 32), material('#d7dde0'));
+    disk.rotation.x = Math.PI / 2; disk.position.set(0, 0.48, 0); disk.name = 'valve-disc'; group.add(disk);
+  } else if (type === 'ballValve') {
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.29, 20, 14), material('#e1b45d'));
+    ball.position.set(0, 0.48, 0); ball.name = 'valve-ball'; group.add(ball);
+  } else {
+    cylinder(group, '#dfb459', 0.34, 0.14, [0, 1.17, 0], 'y', 'valve-handwheel');
+    box(group, '#e0bb64', [0.58, 0.12, 0.58], [0, 0.53, 0], 'valve-gate');
+  }
+}
+
+function buildPipe(group: THREE.Group, color: string, type: string): void {
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 2.8, 24, 1, true), new THREE.MeshStandardMaterial({ color, metalness: 0.72, roughness: 0.31, side: THREE.DoubleSide }));
+  pipe.rotation.z = Math.PI / 2; pipe.position.y = 0.42; pipe.name = 'pipe-body'; pipe.castShadow = true; group.add(pipe);
+  if (type === 'elbow90') {
+    const elbow = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.29, 16, 28, Math.PI / 2), material(color));
+    elbow.rotation.x = Math.PI / 2; elbow.position.set(0.65, 1.1, 0); elbow.name = 'pipe-elbow'; group.add(elbow);
+  }
+  if (type === 'tee') {cylinder(group, color, 0.29, 1.15, [0, 0.92, 0], 'y', 'pipe-branch');}
+  for (const x of [-1.25, 1.25]) {
+    cylinder(group, '#c3cbd0', 0.42, 0.13, [x, 0.42, 0], 'x', 'pipe-flange');
+    const bolts = new THREE.InstancedMesh(new THREE.SphereGeometry(0.045, 8, 6), material('#424d53'), 8);
+    bolts.name = 'pipe-bolts';
+    for (let i=0; i<8; i+=1) {const a=i*Math.PI/4; bolts.setMatrixAt(i,new THREE.Matrix4().makeTranslation(x,0.42+Math.cos(a)*0.34,Math.sin(a)*0.34));}
+    bolts.instanceMatrix.needsUpdate=true; group.add(bolts);
+  }
+  if (type === 'flange') {cylinder(group, '#c3cbd0', 0.58, 0.18, [0, 0.42, 0], 'x', 'pipe-central-flange');}
+  const flow = new THREE.Group(); flow.name = 'flow-indicators';
+  for (let i=0;i<5;i+=1) {const bead=new THREE.Mesh(new THREE.SphereGeometry(0.075,10,8),new THREE.MeshStandardMaterial({color:'#54d4ef',emissive:'#25bfe4',emissiveIntensity:0.8}));bead.position.set(-1.1+i*0.55,0.42,0);bead.name='flow-bead';flow.add(bead);}
+  flow.visible=false; group.add(flow);
+}
+
+function buildTank(group: THREE.Group, color: string, type: string): void {
+  if (type === 'rectangularReservoir') {
+    box(group, color, [2.4, 1.9, 1.8], [0, 0.98, 0], 'tank-shell');
+    const liquid = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.85, 1.55), new THREE.MeshStandardMaterial({ color: '#3c9fbe', transparent: true, opacity: 0.62, roughness: 0.2 }));
+    liquid.position.set(0, 0.5, 0); liquid.name = 'tank-liquid'; group.add(liquid);
+    for (const x of [-0.95,0.95]) {box(group, '#d4dcdf', [0.08,1.75,0.08], [x,1,0.94], 'tank-post');}
+  } else {
+    const horizontal = type === 'horizontalTank';
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.88,0.88,2.5,40,1,true),new THREE.MeshStandardMaterial({color,metalness:0.62,roughness:0.3,side:THREE.DoubleSide}));
+    body.rotation.z = horizontal ? Math.PI/2 : 0; body.position.set(0,horizontal?1:1.25,0); body.name='tank-shell'; body.castShadow=true; group.add(body);
+    const capGeom = new THREE.SphereGeometry(0.88,32,16,0,Math.PI*2,0,Math.PI/2);
+    const top = new THREE.Mesh(capGeom,material(color)); top.position.y=2.5; top.name='tank-roof'; group.add(top);
+    cylinder(group,'#667982',0.12,0.35,[0,0.16,0],'y','tank-drain');
+    const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.81,0.81,0.6,32),new THREE.MeshStandardMaterial({color:'#328ba8',transparent:true,opacity:0.64,roughness:0.18}));
+    liquid.position.y=0.45; liquid.name='tank-liquid'; group.add(liquid);
+    for (const x of [-0.55,0.55]) {box(group,'#445761',[0.13,0.7,0.13],[x,0.35,0.75],'tank-leg');}
+  }
+}
+
+function buildFan(group: THREE.Group, color: string, tower: boolean): void {
+  if (tower) {
+    for (const x of [-1.1,1.1]) {box(group,color,[0.15,3.2,0.15],[x,1.6,0],'tower-leg');}
+    for (let y=0.5;y<2.9;y+=0.5) {box(group,'#78969a',[2.3,0.07,1.3],[0,y,0],'tower-louver');}
+    box(group,'#3b6976',[2.5,0.25,1.5],[0,0.1,0],'tower-basin');
+    cylinder(group,'#3d555e',0.76,0.16,[0,3.24,0],'y','tower-fan-ring');
+    const fan = new THREE.Group(); fan.name='fan-blades'; fan.position.y=3.35;
+    cylinder(fan,'#d0d9dd',0.16,0.2,[0,0,0],'y','tower-fan-hub');
+    for(let i=0;i<5;i+=1){const blade=box(fan,color,[1.1,0.08,0.22],[0.48,0,0],'tower-fan-blade');blade.rotation.y=i*Math.PI*2/5;}
+    group.add(fan);
+  } else {
+    cylinder(group,'#384e5a',1.05,0.35,[0,1.1,0],'z','fan-housing');
+    const blades=new THREE.Group(); blades.name='fan-blades'; blades.position.y=1.1;
+    cylinder(blades,'#d3dce1',0.13,0.2,[0,0,0],'z','fan-hub');
+    for(let i=0;i<5;i+=1){const blade=box(blades,color,[0.16,0.77,0.08],[0,0.45,0],'fan-blade'); blade.rotation.z=i*Math.PI*2/5;}
+    group.add(blades);
+    for(let i=0;i<12;i+=1){const a=i*Math.PI/6;box(group,'#b3c0c6',[0.04,1.85,0.04],[Math.cos(a)*0.91,1.1+Math.sin(a)*0.91,0],'fan-guard');}
+  }
+}
+
+function buildHeatExchanger(group: THREE.Group, color: string): void {
+  cylinder(group,color,0.78,2.4,[0,1.15,0],'x','exchanger-shell');
+  for(const x of [-1.28,1.28]) {cylinder(group,'#c5ced3',0.81,0.12,[x,1.15,0],'x','exchanger-head');}
+  for(const y of [0.35,0.68,1,1.32,1.65,1.98]) {cylinder(group,'#d6a75d',0.055,2.0,[0,y,0],'x','exchanger-tube');}
+  for(const x of [-0.65,0.65]) {box(group,'#4e626c',[0.17,0.48,0.17],[x,0.24,0],'exchanger-saddle');}
+  for(const x of [-0.85,0.85]) {cylinder(group,'#d9e0e3',0.16,0.55,[x,1.72,0],'y','exchanger-nozzle');}
+}
+
+function buildCylinder(group: THREE.Group, color: string): void {
+  cylinder(group,'#384b57',0.52,2.2,[0,0.55,0],'x','cylinder-barrel');
+  cylinder(group,'#aab9c2',0.4,0.17,[-1.1,0.55,0],'x','cylinder-cap');
+  const rod=cylinder(group,'#d2d9dd',0.16,1.3,[0.15,0.55,0],'x','piston-rod');
+  rod.userData.basePosition=rod.position.x;
+  cylinder(group,'#6b7b84',0.3,0.14,[1.1,0.55,0],'x','cylinder-gland');
+  for(const x of [-1.05,1.05]) {const lug=new THREE.Mesh(new THREE.TorusGeometry(0.28,0.08,8,20),material('#657783')); lug.position.set(x,0.55,0); lug.name='cylinder-eye'; group.add(lug);}
+}
+
+function buildCrane(group: THREE.Group, hoistOnly: boolean): void {
+  if (!hoistOnly) {
+    box(group,'#d7a544',[7,0.32,0.48],[0,2.8,0],'crane-bridge');
+    for(const z of [-2.7,2.7]) {box(group,'#b98432',[0.38,0.28,6],[0,2.55,z],'crane-end-carriage');}
+  }
+  else {box(group,'#5d6e76',[2.8,0.22,0.45],[0,3.02,0],'hoist-support');}
+  const trolley=new THREE.Group(); trolley.name='crane-trolley';
+  box(trolley,'#344751',[1.1,0.3,0.9],[0,2.55,0],'crane-trolley-body');
+  box(trolley,'#c8973f',[0.14,0.12,0.14],[-0.4,2.75,-0.3],'crane-wheel');
+  const cables=new THREE.Group(); cables.name='crane-cables';
+  for(const x of [-0.24,0.24]) {cylinder(cables,'#303c42',0.025,1.35,[x,1.78,0],'y','crane-cable');}
+  const hook=new THREE.Mesh(new THREE.TorusGeometry(0.28,0.07,10,20,Math.PI*1.65),material('#e4ab45')); hook.position.set(0,1.06,0); hook.rotation.z=-Math.PI/2; hook.name='crane-hook'; cables.add(hook);
+  const load=box(cables,'#9aa6ad',[0.9,0.45,1.0],[0,0.45,0],'crane-load');load.visible=false;
+  trolley.add(cables); group.add(trolley);
+}
+
+function buildSignalTower(group: THREE.Group, color: string): void {
+  cylinder(group,'#53636b',0.12,0.5,[0,0.25,0],'y','signal-base');
+  const colors=['#36ad68','#e1b73f','#df5549'];
+  colors.forEach((lamp,i)=>{const lens=new THREE.Mesh(new THREE.SphereGeometry(0.23,16,12),new THREE.MeshStandardMaterial({color:lamp,emissive:lamp,emissiveIntensity:0.08,transparent:true,opacity:0.72}));lens.position.y=0.62+i*0.48;lens.name=`signal-lamp-${i}`;group.add(lens);});
+  cylinder(group,color,0.28,0.08,[0,1.82,0],'y','signal-cap');
+}
+
+function buildFourHighMill(group: THREE.Group, color: string): void {
+  for (const z of [-0.72, 0.72]) {
+    for (const y of [0.72, 1.85]) {
+      cylinder(group, y < 1 ? color : '#647682', y < 1 ? 0.34 : 0.46, 2.25, [0, y, z], 'z', y < 1 ? 'mill-work-roll' : 'mill-backup-roll');
+      for (const x of [-1.22, 1.22]) {box(group,'#3f515c',[0.22,0.22,0.22],[x,y,z],'mill-bearing');}
+    }
+  }
+  for (const x of [-1.42,1.42]) {box(group,'#52646e',[0.22,2.75,0.38],[x,1.34,0],'mill-housing');}
+  box(group,'#384a54',[3.3,0.24,2.4],[0,0.12,0],'mill-base');
+}
+
+export function updateEquipmentParameters(group: THREE.Group, document: SceneObjectDocument): void {
+  group.userData.animationBaseY = document.position.y;
+  const parameters = document.parameters ?? {};
+  Object.entries(parameters).forEach(([key, value]) => {
+    if (typeof value === 'number' && Number.isFinite(value)) {group.userData[key] = value;}
+  });
+  const liquid = group.getObjectByName('tank-liquid');
+  if (liquid && typeof group.userData.liquidLevel !== 'number' && typeof group.userData.materialLevel !== 'number') {liquid.visible = false;}
+  const definition = EQUIPMENT_REGISTRY.get(document.type);
+  const defaultFor = (id: string) => definition?.properties.find((property) => property.id === id)?.defaultValue;
+  const ratio = (id: string) => {
+    const configured = parameters[id];
+    const baseline = defaultFor(id);
+    return typeof configured === 'number' && baseline && baseline > 0 ? Math.max(0.1, Math.min(5, configured / baseline)) : 1;
+  };
+  let x = ratio('length');
+  if (document.type === 'bridgeCrane') {x = ratio('span');}
+  let y = ratio('height');
+  let z = ratio('width');
+  if (['coil','uncoiler','recoiler'].includes(document.type)) {
+    const diameter = ratio('diameter');
+    x *= diameter; y *= diameter; z *= ratio('width');
+  } else if (['verticalTank','horizontalTank','silo'].includes(document.type)) {
+    const diameter = ratio('diameter');
+    if (document.type === 'horizontalTank') {y *= diameter; z *= diameter;}
+    else {x *= diameter; z *= diameter;}
+  }
+  group.scale.set(document.scale.x * x, document.scale.y * y, document.scale.z * z);
+}
+
 export function createEquipmentMesh(document: SceneObjectDocument): THREE.Group {
   const group = new THREE.Group();
   group.name = document.name;
   group.userData.objectId = document.id;
   group.userData.animationBaseX = document.position.x;
-  switch (document.type) {
+  const definition = EQUIPMENT_REGISTRY.get(document.type);
+  switch (definition?.geometry) {
     case 'motor': buildMotor(group, document.color); break;
     case 'coil': buildCoil(group, document.color); break;
-    case 'roller': buildRoller(group, document.color); break;
-    case 'conveyor': buildConveyor(group, document.color); break;
+    case 'roller': document.type === 'fourHighMill' ? buildFourHighMill(group, document.color) : buildRoller(group, document.color); break;
+    case 'conveyor': document.type === 'beltConveyor' ? buildBeltConveyor(group, document.color) : buildConveyor(group, document.color); break;
     case 'furnace': buildFurnace(group, document.color); break;
     case 'sheet': buildSheet(group, document.color); break;
+    case 'pump': buildPump(group, document.color, document.type === 'verticalPump'); break;
+    case 'valve': buildValve(group, document.color, document.type); break;
+    case 'pipe': buildPipe(group, document.color, document.type); break;
+    case 'tank': buildTank(group, document.color, document.type); break;
+    case 'fan': buildFan(group, document.color, document.type === 'coolingTower'); break;
+    case 'heat-exchanger': buildHeatExchanger(group, document.color); break;
+    case 'cylinder': buildCylinder(group, document.color); break;
+    case 'crane': buildCrane(group, document.type === 'hoist'); break;
+    case 'signal-tower': buildSignalTower(group, document.color); break;
   }
+  definition?.ports?.forEach((port) => {
+    const marker = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), new THREE.MeshStandardMaterial({ color: '#f2b544', emissive: '#a66c17', emissiveIntensity: 0.35 }));
+    marker.position.set(...port.position); marker.name = `connection-port:${port.id}`;
+    marker.userData.connectionPort = { ...port };
+    group.add(marker);
+  });
   group.position.set(document.position.x, document.position.y, document.position.z);
   group.rotation.set(document.rotation.x, document.rotation.y, document.rotation.z);
-  group.scale.set(document.scale.x, document.scale.y, document.scale.z);
+  updateEquipmentParameters(group, document);
   group.visible = document.visible;
   return group;
 }
 
-export function updateEquipmentAnimation(group: THREE.Group, type: SceneObjectDocument['type'], delta: number, speed: number, temperature?: number): void {
+export function updateEquipmentAnimation(group: THREE.Group, type: EquipmentType, delta: number, speed: number, temperature?: number): void {
   if (type === 'motor') {
     const shaft = group.getObjectByName('shaft');
     if (shaft) {shaft.rotation.x += delta * speed * 3;}
@@ -171,12 +383,105 @@ export function updateEquipmentAnimation(group: THREE.Group, type: SceneObjectDo
       }
     }
   }
+  if (type === 'beltConveyor') {
+    const drum = group.getObjectByName('belt-drum');
+    if (drum) {drum.rotation.z += delta * speed;}
+  }
   if (type === 'sheet') {group.position.x = Number(group.userData.animationBaseX) + (speed === 0 ? 0 : Math.sin(performance.now() / 3500) * 0.45);}
   if (type === 'furnace' && temperature !== undefined && Number.isFinite(temperature)) {
     const glow = group.getObjectByName('furnace-glow');
     if (glow && glow instanceof THREE.Mesh && glow.material instanceof THREE.MeshStandardMaterial) {
       glow.material.emissiveIntensity = Math.min(2.8, Math.max(0.35, temperature / 420));
     }
+  }
+  const definition = EQUIPMENT_REGISTRY.get(type);
+  if (['centrifugalPump','verticalPump','butterflyValve','ballValve','industrialFan','coolingTower','fourHighMill','uncoiler','recoiler'].includes(type)) {
+    const rotating = group.getObjectByName(type === 'industrialFan' || type === 'coolingTower' ? 'fan-blades' : type === 'centrifugalPump' || type === 'verticalPump' ? 'pump-shaft' : type === 'butterflyValve' ? 'valve-disc' : type === 'ballValve' ? 'valve-ball' : type === 'uncoiler' || type === 'recoiler' ? 'coil-winding' : type === 'fourHighMill' ? 'mill-work-roll' : type === 'coil' ? 'coil-winding' : type === 'roller' ? 'roller-drum' : 'shaft');
+    if (rotating) {
+      const axis = type === 'centrifugalPump' ? 'x' : type === 'verticalPump' || type === 'coolingTower' ? 'y' : 'z';
+      rotating.rotation[axis] += delta * speed;
+    }
+    if (type === 'fourHighMill') {group.children.filter((child) => child.name === 'mill-backup-roll').forEach((child) => {child.rotation.y += delta * speed * 0.65;});}
+  }
+  if (definition?.animations.includes('linear')) {
+    const baseX = Number(group.userData.animationBaseX ?? group.position.x);
+    const trolley = group.getObjectByName('crane-trolley');
+    if (trolley && type === 'bridgeCrane') {trolley.position.x = Math.max(-3, Math.min(3, Number(group.userData.bridgePosition ?? group.userData.travel ?? 0))); trolley.position.z = Math.max(-2.5, Math.min(2.5, Number(group.userData.trolleyPosition ?? group.userData.trolley ?? 0)));}
+    const cables = group.getObjectByName('crane-cables');
+    if (cables && (type === 'bridgeCrane' || type === 'hoist')) {cables.position.y = -Math.max(0, Math.min(1.5, Number(group.userData.hookHeight ?? 0)));}
+    if (type === 'hydraulicCylinder') {
+      const rod = group.getObjectByName('piston-rod');
+      if (rod) {rod.position.x = Number(rod.userData.basePosition ?? 0) + Math.max(0, Math.min(Number(group.userData.stroke ?? 1.4), Number(group.userData.pistonExtension ?? 0)));}
+    }
+    if (type === 'sheet') {group.position.x = baseX + (speed === 0 ? 0 : Math.sin(performance.now() / 3500) * 0.45);}
+  }
+  if (type === 'motor') {
+    const vibration = Math.max(0,Math.min(100,Number(group.userData.vibration ?? 0)));
+    group.userData.vibrationPhase = Number(group.userData.vibrationPhase ?? 0) + delta * 40;
+    group.position.y = Number(group.userData.animationBaseY ?? group.position.y) + Math.sin(Number(group.userData.vibrationPhase)) * vibration * 0.0005;
+    const housing = group.getObjectByName('motor-housing') as THREE.Mesh | undefined;
+    if (housing?.material instanceof THREE.MeshStandardMaterial && typeof temperature === 'number') {
+      const heat = Math.max(0,Math.min(1,(temperature-30)/900));
+      housing.material.color.copy(new THREE.Color('#416b8a').lerp(new THREE.Color('#de5636'),heat));
+      housing.material.emissive.set('#8e2e1e'); housing.material.emissiveIntensity=heat*0.5;
+    }
+  }
+  if (type === 'bridgeCrane' || type === 'hoist') {
+    const load = group.getObjectByName('crane-load');
+    if (load) {load.visible = typeof group.userData.loadWeight === 'number' && group.userData.loadWeight > 0;}
+  }
+  if (definition?.animations.includes('level')) {
+    const liquid = group.getObjectByName('tank-liquid');
+    const level = group.userData.liquidLevel ?? group.userData.materialLevel;
+    if (liquid && typeof level === 'number' && Number.isFinite(level)) {
+      liquid.visible = true;
+      const percent = Math.max(0, Math.min(100, level)) / 100;
+      liquid.scale.y = percent;
+      liquid.position.y = type === 'horizontalTank' ? 0.2 + percent * 0.5 : 0.15 + percent * (type === 'rectangularReservoir' ? 1.25 : 1.2);
+    }
+  }
+  if (definition?.animations.includes('flow')) {
+    const flow = group.getObjectByName('flow-indicators');
+    const visible = group.userData.flowVisible === true || (typeof group.userData.flowRate === 'number' && Math.abs(group.userData.flowRate) > 0);
+    if (flow) {
+      flow.visible = visible;
+      const flowSpeed = Math.max(0, Math.min(20, Math.abs(Number(group.userData.flowSpeed ?? speed))));
+      flow.userData.phase = Number(flow.userData.phase ?? 0) + delta * flowSpeed * 1.5;
+      flow.children.forEach((bead) => {
+        const halfLength = type === 'beltConveyor' ? 2.8 : 1.1;
+        const phase = Number(flow.userData.phase) % (2 * halfLength);
+        if (type === 'centrifugalPump' || type === 'verticalPump') {bead.position.y = 1.2 + phase / (2 * halfLength) * 0.9;}
+        else {bead.position.x = Number(group.userData.flowDirection ?? 1) < 0 ? halfLength - phase : -halfLength + phase;}
+      });
+    }
+  }
+  const pressureNeedle = group.getObjectByName('pressure-needle');
+  if (pressureNeedle) {
+    const available = typeof group.userData.pressure === 'number' && Number.isFinite(group.userData.pressure);
+    pressureNeedle.visible = available;
+    if (available) {pressureNeedle.rotation.z = -1.1 + Math.max(0,Math.min(10,Number(group.userData.pressure)))/10*2.2;}
+  }
+  if (definition?.animations.includes('valve')) {
+    const openness = Math.max(0, Math.min(100, Number(group.userData.valveOpening ?? 0))) / 100;
+    const disc = group.getObjectByName(type === 'butterflyValve' ? 'valve-disc' : type === 'ballValve' ? 'valve-ball' : 'valve-handwheel');
+    if (disc) {disc.rotation.x = Math.PI / 2 * (1 - openness);}
+    const gate = group.getObjectByName('valve-gate');
+    if (gate) {gate.position.y = 0.18 + openness * 0.72;}
+  }
+  if (definition?.animations.includes('temperature') && temperature !== undefined) {
+    const normalized = Math.max(0, Math.min(1, (temperature + 100) / 1200));
+    group.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) {return;}
+      (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((mat) => {
+        if (mat instanceof THREE.MeshStandardMaterial && object.name.includes('glow')) {mat.emissiveIntensity = 0.3 + normalized * 2;}
+        if (mat instanceof THREE.MeshStandardMaterial && object.name === 'tank-liquid') {mat.color.copy(new THREE.Color('#268fbf').lerp(new THREE.Color('#e85434'), normalized));}
+        if (mat instanceof THREE.MeshStandardMaterial && object.name === 'exchanger-shell') {
+          mat.color.copy(new THREE.Color('#9ba9ae').lerp(new THREE.Color('#d96b35'),normalized));
+          mat.emissive.set('#9b3518');mat.emissiveIntensity=normalized*0.22;
+        }
+      });
+    });
   }
 }
 

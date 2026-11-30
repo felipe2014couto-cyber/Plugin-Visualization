@@ -1,8 +1,10 @@
+import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
+
 export const VISION3D_SCHEMA_VERSION = 2 as const;
 
-export type EquipmentType = 'motor' | 'coil' | 'roller' | 'conveyor' | 'furnace' | 'sheet';
+export type EquipmentType = 'motor' | 'coil' | 'roller' | 'conveyor' | 'furnace' | 'sheet' | 'centrifugalPump' | 'verticalPump' | 'butterflyValve' | 'gateValve' | 'ballValve' | 'straightPipe' | 'elbow90' | 'tee' | 'flange' | 'verticalTank' | 'horizontalTank' | 'rectangularReservoir' | 'silo' | 'industrialFan' | 'coolingTower' | 'heatExchanger' | 'hydraulicCylinder' | 'beltConveyor' | 'bridgeCrane' | 'hoist' | 'fourHighMill' | 'uncoiler' | 'recoiler' | 'signalTower';
 export type DataQuality = 'good' | 'bad' | 'uncertain' | 'unknown';
-export type SceneBindingProperty = 'rotationSpeed' | 'temperature' | 'lineSpeed' | 'alarm' | 'operatingState' | 'label' | 'position.x' | 'position.y' | 'position.z' | 'rotation.x' | 'rotation.y' | 'rotation.z' | 'scale.x' | 'scale.y' | 'scale.z' | 'visible' | 'color' | 'opacity' | 'material.emissiveIntensity';
+export type SceneBindingProperty = 'rotationSpeed' | 'temperature' | 'lineSpeed' | 'alarm' | 'operatingState' | 'label' | 'position.x' | 'position.y' | 'position.z' | 'rotation.x' | 'rotation.y' | 'rotation.z' | 'scale.x' | 'scale.y' | 'scale.z' | 'visible' | 'color' | 'opacity' | 'material.emissiveIntensity' | 'liquidLevel' | 'materialLevel' | 'flowRate' | 'flowDirection' | 'flowSpeed' | 'flowVisible' | 'valveOpening' | 'pistonExtension' | 'fanSpeed' | 'pressure' | 'current' | 'vibration' | 'loadWeight' | 'bridgePosition' | 'trolleyPosition' | 'hookHeight' | 'signalState' | 'materialTemperature';
 
 export interface Vector3Value {
   x: number;
@@ -54,6 +56,8 @@ export interface SceneObjectDocument {
   color: string;
   visible: boolean;
   bindings: SceneBinding[];
+  /** Ilustrative, bounded equipment-specific values; never industrial control setpoints. */
+  parameters?: Record<string, number | string | boolean>;
 }
 
 export interface SceneDocument {
@@ -77,16 +81,32 @@ export interface SceneDocument {
 
 export function createSceneObject(type: EquipmentType, index: number): SceneObjectDocument {
   const label: Record<EquipmentType, string> = {
-    motor: 'Motor', coil: 'Bobina', roller: 'Rolo', conveyor: 'Mesa transportadora', furnace: 'Forno', sheet: 'Chapa',
+    motor: 'Motor elétrico', coil: 'Bobina de aço', roller: 'Rolo industrial', conveyor: 'Mesa transportadora', furnace: 'Forno industrial', sheet: 'Chapa de aço',
+    centrifugalPump: 'Bomba centrífuga', verticalPump: 'Bomba vertical', butterflyValve: 'Válvula borboleta', gateValve: 'Válvula gaveta', ballValve: 'Válvula esfera', straightPipe: 'Tubo reto', elbow90: 'Curva de 90°', tee: 'Conexão T', flange: 'Flange', verticalTank: 'Tanque vertical', horizontalTank: 'Tanque horizontal', rectangularReservoir: 'Reservatório retangular', silo: 'Silo', industrialFan: 'Ventilador industrial', coolingTower: 'Torre de resfriamento', heatExchanger: 'Trocador de calor', hydraulicCylinder: 'Cilindro hidráulico', beltConveyor: 'Esteira transportadora', bridgeCrane: 'Ponte rolante', hoist: 'Talha', fourHighMill: 'Laminador de quatro cilindros', uncoiler: 'Desbobinador', recoiler: 'Bobinador', signalTower: 'Torre de sinalização',
   };
   const color: Record<EquipmentType, string> = {
     motor: '#416b8a', coil: '#9ca8b4', roller: '#aab4bd', conveyor: '#40505f', furnace: '#bb6544', sheet: '#d0d8df',
+    centrifugalPump: '#2585a0', verticalPump: '#21829a', butterflyValve: '#df9d43', gateValve: '#ce8744', ballValve: '#c9813e', straightPipe: '#9aa9b2', elbow90: '#93a4af', tee: '#93a4af', flange: '#bbc5ca', verticalTank: '#57869b', horizontalTank: '#64899a', rectangularReservoir: '#548a9a', silo: '#87969d', industrialFan: '#487c99', coolingTower: '#648d87', heatExchanger: '#a07a55', hydraulicCylinder: '#82939d', beltConveyor: '#3f525c', bridgeCrane: '#d5a147', hoist: '#cc9a48', fourHighMill: '#6d8493', uncoiler: '#718392', recoiler: '#748897', signalTower: '#34434d',
   };
-  const bindings: SceneBinding[] = type === 'furnace'
-    ? [{ property: 'temperature', field: 'temperature', factor: 1, offset: 0, onInvalid: 'hold' }, { property: 'alarm', field: 'alarm', factor: 1, offset: 0, onInvalid: 'hold' }]
-    : type === 'sheet' || type === 'conveyor' || type === 'roller' || type === 'motor' || type === 'coil'
-      ? [{ property: type === 'sheet' || type === 'conveyor' ? 'lineSpeed' : 'rotationSpeed', field: 'lineSpeed', factor: type === 'roller' ? 0.12 : 0.04, offset: 0, onInvalid: 'stop' }, { property: 'alarm', field: 'alarm', factor: 1, offset: 0, onInvalid: 'hold' }]
-      : [];
+  const bindings: SceneBinding[] = [];
+  const bind = (property: SceneBindingProperty, field = property, factor = 1) => bindings.push({ property, field, factor, offset: 0, onInvalid: 'hold' });
+  if (['motor','coil','roller','conveyor','beltConveyor','sheet','centrifugalPump','verticalPump','industrialFan','fourHighMill','uncoiler','recoiler'].includes(type)) {
+    bind(type === 'sheet' || type === 'conveyor' || type === 'beltConveyor' ? 'lineSpeed' : 'rotationSpeed', 'lineSpeed', type === 'roller' ? 0.12 : 0.04);
+  }
+  if (type === 'coolingTower') {bind('fanSpeed');}
+  if (type === 'furnace' || type === 'heatExchanger') {bind('temperature');}
+  if (type === 'sheet') {bind('materialTemperature');}
+  if (['verticalTank','horizontalTank','rectangularReservoir'].includes(type)) {bind('liquidLevel');}
+  if (type === 'silo') {bind('materialLevel');}
+  if (['centrifugalPump','verticalPump','straightPipe','elbow90','tee'].includes(type)) {bind('flowRate');}
+  if (type === 'centrifugalPump' || type === 'verticalPump') {bind('pressure');}
+  if (['butterflyValve','gateValve','ballValve'].includes(type)) {bind('valveOpening');}
+  if (type === 'hydraulicCylinder') {bind('pistonExtension');}
+  if (type === 'bridgeCrane') {bind('bridgePosition'); bind('trolleyPosition'); bind('hookHeight'); bind('loadWeight');}
+  if (type === 'hoist') {bind('hookHeight'); bind('loadWeight');}
+  if (type === 'signalTower') {bind('signalState');}
+  if (['furnace','motor','centrifugalPump','verticalPump','butterflyValve','gateValve','ballValve'].includes(type)) {bind('alarm');}
+  const parameters: Record<string, number | string | boolean> = Object.fromEntries((EQUIPMENT_REGISTRY.get(type)?.properties ?? []).map((property) => [property.id, property.defaultValue]));
   return {
     id: `${type}-${index}-${Math.random().toString(36).slice(2, 8)}`,
     name: `${label[type]} ${String(index).padStart(2, '0')}`,
@@ -97,6 +117,7 @@ export function createSceneObject(type: EquipmentType, index: number): SceneObje
     color: color[type],
     visible: true,
     bindings,
+    parameters,
   };
 }
 

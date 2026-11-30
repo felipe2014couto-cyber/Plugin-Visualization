@@ -33,13 +33,13 @@ export function resolveBindingSample(binding: SceneBinding, sample: DataSample |
   if (typeof sample.value === 'string') {
     const mapped = binding.stateMap?.[String(sample.value)];
     if (mapped !== undefined) {return mapped;}
-    if (binding.property === 'operatingState' || binding.property === 'label' || binding.property === 'color') {return sample.value;}
+    if (binding.property === 'operatingState' || binding.property === 'label' || binding.property === 'color' || binding.property === 'signalState' || binding.property === 'flowDirection') {return sample.value;}
     return undefined;
   }
   if (typeof sample.value === 'boolean') {
     const mapped = binding.stateMap?.[String(sample.value)];
     if (mapped !== undefined) {return mapped;}
-    if (binding.property === 'alarm' || binding.property === 'visible') {return sample.value;}
+    if (binding.property === 'alarm' || binding.property === 'visible' || binding.property === 'flowVisible') {return sample.value;}
     return undefined;
   }
   return transformBindingValue(binding, sample.value);

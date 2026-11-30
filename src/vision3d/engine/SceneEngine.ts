@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { createEquipmentMesh, updateEquipmentAlarm, updateEquipmentAnimation } from '../equipment/EquipmentFactory';
+import { createEquipmentMesh, updateEquipmentAlarm, updateEquipmentAnimation, updateEquipmentParameters } from '../equipment/EquipmentFactory';
 import type { DataSample, SceneDocument, SceneObjectDocument } from '../scene/SceneDocument';
 import { resolveBindingSample } from '../bindings/BindingEngine';
 import { disposeSceneResources } from './ResourceManager';
@@ -165,11 +165,13 @@ export class SceneEngine {
         }
         const previousValue = lastValues.get(binding.property);
         lastValues.set(binding.property, value);
-        if (binding.property === 'rotationSpeed' || binding.property === 'lineSpeed') {speed = Math.max(-20, Math.min(20, value as number));}
-        if (binding.property === 'temperature') {temperature = Math.max(-100, Math.min(2000, value as number));}
+        if (binding.property === 'rotationSpeed' || binding.property === 'lineSpeed' || binding.property === 'fanSpeed') {speed = Math.max(-20, Math.min(20, value as number));}
+        if (binding.property === 'temperature' || binding.property === 'materialTemperature') {temperature = Math.max(-100, Math.min(2000, value as number));}
         if (binding.property === 'alarm') {alarm = value === true;}
         if (previousValue !== value) {this.applyBoundProperty(group, binding.property, value);}
       }
+      const operatingState = String(group.userData.operatingState ?? '').toLocaleLowerCase();
+      if (['stopped','stop','off','parado','desligado','0'].includes(operatingState)) {speed = 0;}
       if (!this.simulationPlaying) {speed = 0;}
       updateEquipmentAlarm(group, alarm);
       updateEquipmentAnimation(group, objectDocument.type, delta * (this.simulationPlaying ? 1 : 0), speed, temperature);
@@ -210,6 +212,7 @@ export class SceneEngine {
   add(document: SceneObjectDocument): void {
     const group = createEquipmentMesh(document);
     group.traverse((object) => { object.userData.objectId = document.id; });
+    group.traverse((object) => { if (object.name.startsWith('connection-port:')) {object.visible = this.editMode;} });
     this.objects.set(document.id, { document, group });
     this.scene.add(group);
   }
@@ -221,6 +224,7 @@ export class SceneEngine {
         this.scene.remove(current.group);
         disposeSceneResources(current.group);
         this.objects.delete(document.id);
+        this.bindingValues.delete(document.id);
       }
       this.add(document);
       if (this.selectedId === document.id) {this.select(document.id);}
@@ -231,7 +235,7 @@ export class SceneEngine {
     current.group.name = document.name;
     current.group.position.set(document.position.x, document.position.y, document.position.z);
     current.group.rotation.set(document.rotation.x, document.rotation.y, document.rotation.z);
-    current.group.scale.set(document.scale.x, document.scale.y, document.scale.z);
+    updateEquipmentParameters(current.group, document);
     current.group.visible = document.visible;
     if (document.type === 'sheet') {current.group.userData.animationBaseX = document.position.x;}
   }
@@ -252,6 +256,7 @@ export class SceneEngine {
 
   setEditMode(enabled: boolean): void {
     this.editMode = enabled;
+    this.objects.forEach(({ group }) => group.traverse((object) => { if (object.name.startsWith('connection-port:')) {object.visible = enabled;} }));
     if (!enabled) {this.transform.detach();}
     else {this.select(this.selectedId);}
   }
@@ -299,6 +304,8 @@ export class SceneEngine {
   }
 
   private applyBoundProperty(group: THREE.Group, property: SceneObjectDocument['bindings'][number]['property'], value: number | boolean | string): void {
+    const dynamicKeys = ['liquidLevel','materialLevel','flowRate','flowDirection','flowSpeed','flowVisible','valveOpening','pistonExtension','fanSpeed','pressure','current','vibration','loadWeight','bridgePosition','trolleyPosition','hookHeight','signalState','materialTemperature'];
+    if (dynamicKeys.includes(property)) {group.userData[property] = value;}
     const vectorTarget = property.startsWith('position.') ? group.position
       : property.startsWith('rotation.') ? group.rotation
         : property.startsWith('scale.') ? group.scale : undefined;
@@ -308,6 +315,7 @@ export class SceneEngine {
       return;
     }
     if (property === 'visible' && typeof value === 'boolean') {group.visible = value;}
+    if (property === 'operatingState') {group.userData.operatingState = value;}
     if (property === 'label' && typeof value === 'string') {group.userData.operatingLabel = value.slice(0, 120);}
     if (property === 'color' && typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) {
       group.traverse((object) => {
@@ -330,6 +338,18 @@ export class SceneEngine {
       group.traverse((object) => {
         const mesh = object as THREE.Mesh;
         if (mesh.isMesh) {(Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => { if ('emissiveIntensity' in material) {(material as THREE.MeshStandardMaterial).emissiveIntensity = intensity;} });}
+      });
+    }
+    if (property === 'signalState') {
+      const active = typeof value === 'string' ? value.toLowerCase() : String(value);
+      group.traverse((object) => {
+        if (!object.name.startsWith('signal-lamp-')) {return;}
+        const index = Number(object.name.slice(-1));
+        const enabled = active === String(index) || active === ['green','attention','alarm'][index] || (typeof value === 'number' && value === index + 1);
+        const lamp = object as THREE.Mesh;
+        const mat = lamp.material as THREE.MeshStandardMaterial;
+        mat.emissiveIntensity = enabled ? 2.2 : 0.08;
+        mat.opacity = enabled ? 1 : 0.48;
       });
     }
   }
