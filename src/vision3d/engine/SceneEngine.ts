@@ -34,7 +34,7 @@ export class SceneEngine {
   private readonly orbit: OrbitControls;
   private readonly transform: TransformControls;
   private readonly objects = new Map<string, EngineObject>();
-  private readonly bindingValues = new Map<string, Map<SceneObjectDocument['bindings'][number]['property'], number | boolean>>();
+  private readonly bindingValues = new Map<string, Map<SceneObjectDocument['bindings'][number]['property'], number | boolean | string>>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly resizeObserver: ResizeObserver;
@@ -53,7 +53,7 @@ export class SceneEngine {
   private transformDragging = false;
   private lastCameraUpdate = 0;
   private simulationSpeed = 1;
-  private simulationTemperature = 840;
+  private simulationTemperature: number | undefined = 840;
   private simulationPlaying = true;
   private editMode = true;
   private samples: Record<string, DataSample> = {};
@@ -154,8 +154,8 @@ export class SceneEngine {
     for (const { document: objectDocument, group } of this.objects.values()) {
       let speed = this.simulationPlaying ? this.simulationSpeed : 0;
       let temperature = this.simulationTemperature;
-      let alarm = false;
-      const lastValues = this.bindingValues.get(objectDocument.id) ?? new Map<SceneObjectDocument['bindings'][number]['property'], number | boolean>();
+      let alarm: boolean | undefined;
+      const lastValues = this.bindingValues.get(objectDocument.id) ?? new Map<SceneObjectDocument['bindings'][number]['property'], number | boolean | string>();
       for (const binding of objectDocument.bindings) {
         let value = resolveBindingSample(binding, this.samples[binding.field]);
         if (value === undefined) {
@@ -163,10 +163,12 @@ export class SceneEngine {
           else {value = lastValues.get(binding.property);}
           if (value === undefined) {continue;}
         }
+        const previousValue = lastValues.get(binding.property);
         lastValues.set(binding.property, value);
         if (binding.property === 'rotationSpeed' || binding.property === 'lineSpeed') {speed = Math.max(-20, Math.min(20, value as number));}
         if (binding.property === 'temperature') {temperature = Math.max(-100, Math.min(2000, value as number));}
         if (binding.property === 'alarm') {alarm = value === true;}
+        if (previousValue !== value) {this.applyBoundProperty(group, binding.property, value);}
       }
       if (!this.simulationPlaying) {speed = 0;}
       updateEquipmentAlarm(group, alarm);
@@ -225,6 +227,7 @@ export class SceneEngine {
       return;
     }
     current.document = document;
+    this.bindingValues.delete(document.id);
     current.group.name = document.name;
     current.group.position.set(document.position.x, document.position.y, document.position.z);
     current.group.rotation.set(document.rotation.x, document.rotation.y, document.rotation.z);
@@ -273,11 +276,62 @@ export class SceneEngine {
     this.axes.visible = showAxes;
   }
 
-  setSimulation(speed: number, temperature: number, playing: boolean, samples: Record<string, DataSample>): void {
+  getOverlayPosition(id: string): { x: number; y: number; visible: boolean } | undefined {
+    const entry = this.objects.get(id);
+    if (!entry || !entry.group.visible) {return undefined;}
+    const width = this.host.clientWidth;
+    const height = this.host.clientHeight;
+    if (width <= 0 || height <= 0) {return undefined;}
+    this.camera.updateMatrixWorld();
+    const position = entry.group.getWorldPosition(new THREE.Vector3());
+    position.y += 1.2 * Math.max(0.5, entry.group.scale.y);
+    position.project(this.camera);
+    const x = (position.x + 1) * width / 2;
+    const y = (1 - position.y) * height / 2;
+    return { x, y, visible: position.z >= -1 && position.z <= 1 && x >= 0 && x <= width && y >= 0 && y <= height };
+  }
+
+  setSimulation(speed: number, temperature: number | undefined, playing: boolean, samples: Record<string, DataSample>): void {
     this.simulationSpeed = speed;
     this.simulationTemperature = temperature;
     this.simulationPlaying = playing;
     this.samples = samples;
+  }
+
+  private applyBoundProperty(group: THREE.Group, property: SceneObjectDocument['bindings'][number]['property'], value: number | boolean | string): void {
+    const vectorTarget = property.startsWith('position.') ? group.position
+      : property.startsWith('rotation.') ? group.rotation
+        : property.startsWith('scale.') ? group.scale : undefined;
+    if (vectorTarget) {
+      const axis = property.slice(-1) as 'x' | 'y' | 'z';
+      if (typeof value === 'number' && Number.isFinite(value)) {vectorTarget[axis] = Math.max(-10000, Math.min(10000, value));}
+      return;
+    }
+    if (property === 'visible' && typeof value === 'boolean') {group.visible = value;}
+    if (property === 'label' && typeof value === 'string') {group.userData.operatingLabel = value.slice(0, 120);}
+    if (property === 'color' && typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) {
+      group.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.isMesh) {
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          materials.forEach((material) => { if ('color' in material) {(material as THREE.MeshStandardMaterial).color.set(value);} });
+        }
+      });
+    }
+    if (property === 'opacity' && typeof value === 'number') {
+      const opacity = Math.max(0, Math.min(1, value));
+      group.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.isMesh) {(Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => { material.transparent = opacity < 1; material.opacity = opacity; });}
+      });
+    }
+    if (property === 'material.emissiveIntensity' && typeof value === 'number') {
+      const intensity = Math.max(0, Math.min(10, value));
+      group.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.isMesh) {(Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => { if ('emissiveIntensity' in material) {(material as THREE.MeshStandardMaterial).emissiveIntensity = intensity;} });}
+      });
+    }
   }
 
   select(id: string | undefined): void {

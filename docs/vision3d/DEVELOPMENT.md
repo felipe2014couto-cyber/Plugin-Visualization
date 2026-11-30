@@ -10,6 +10,8 @@ npm run lint
 npm run build
 ```
 
-O `npm run dev` acompanha o plugin por webpack segundo a configuração atual do repositório. Para validar o WebGL integrado, carregue o build do plugin num Grafana compatível, abra **Visão 3D**, confira se o canvas desenha, teste seleção, órbita, zoom, transformações e alternância de câmera. Jest usa mocks para geometria, schema e bindings; Jest por si só não prova que WebGL desenha num navegador.
+O `npm run dev` acompanha o plugin por webpack segundo a configuração atual do repositório. Para usar a integração, configure no Grafana um datasource PI já suportado pelo projeto e com acesso autorizado; a busca PI usa o datasource atual resolvido pelo app. Use **Online** para snapshots, escolha 5, 10, 30 ou 60 segundos e **Histórico** para consultar o instante escolhido. A integração 3D não fornece credenciais nem cria datasource.
+
+Para homologar localmente, `docker-compose.yaml` usa Grafana 12; o manifesto declara suporte a partir de 9.3.16. `npm run server` exige Docker disponível e um build prévio (`npm run build`). A execução do Grafana local deve usar apenas datasource/fixtures de desenvolvimento. Os testes Jest cobrem schema, normalização, bindings e cancelamento; eles não homologam conexão PI real nem WebGL do Grafana.
 
 Ao adicionar um equipamento, atualize `EquipmentType`, `createSceneObject`, `EquipmentFactory` e os testes. Mantenha geometrias/materiais próprios por grupo e libere-os ao remover/desmontar. Grade, eixos e sombras podem ser ligados/desligados na barra de ferramentas; sombras iniciam desligadas para preservar desempenho.

@@ -145,7 +145,7 @@ export function createEquipmentMesh(document: SceneObjectDocument): THREE.Group 
   return group;
 }
 
-export function updateEquipmentAnimation(group: THREE.Group, type: SceneObjectDocument['type'], delta: number, speed: number, temperature: number): void {
+export function updateEquipmentAnimation(group: THREE.Group, type: SceneObjectDocument['type'], delta: number, speed: number, temperature?: number): void {
   if (type === 'motor') {
     const shaft = group.getObjectByName('shaft');
     if (shaft) {shaft.rotation.x += delta * speed * 3;}
@@ -172,7 +172,7 @@ export function updateEquipmentAnimation(group: THREE.Group, type: SceneObjectDo
     }
   }
   if (type === 'sheet') {group.position.x = Number(group.userData.animationBaseX) + (speed === 0 ? 0 : Math.sin(performance.now() / 3500) * 0.45);}
-  if (type === 'furnace') {
+  if (type === 'furnace' && temperature !== undefined && Number.isFinite(temperature)) {
     const glow = group.getObjectByName('furnace-glow');
     if (glow && glow instanceof THREE.Mesh && glow.material instanceof THREE.MeshStandardMaterial) {
       glow.material.emissiveIntensity = Math.min(2.8, Math.max(0.35, temperature / 420));
@@ -180,8 +180,8 @@ export function updateEquipmentAnimation(group: THREE.Group, type: SceneObjectDo
   }
 }
 
-export function updateEquipmentAlarm(group: THREE.Group, alarm: boolean): void {
-  if (group.userData.alarmState === alarm) {return;}
+export function updateEquipmentAlarm(group: THREE.Group, alarm: boolean | undefined): void {
+  if (Object.prototype.hasOwnProperty.call(group.userData, 'alarmState') && group.userData.alarmState === alarm) {return;}
   group.userData.alarmState = alarm;
   group.traverse((object) => {
     if (!(object instanceof THREE.Mesh) || object.name === 'furnace-glow') {return;}
@@ -192,8 +192,8 @@ export function updateEquipmentAlarm(group: THREE.Group, alarm: boolean): void {
         item.userData.baseEmissive = item.emissive.getHex();
         item.userData.baseEmissiveIntensity = item.emissiveIntensity;
       }
-      item.emissive.set(alarm ? '#ab1e22' : item.userData.baseEmissive as number);
-      item.emissiveIntensity = alarm ? 0.38 : Number(item.userData.baseEmissiveIntensity ?? 0);
+      item.emissive.set(alarm === true ? '#ab1e22' : alarm === false ? item.userData.baseEmissive as number : '#77705a');
+      item.emissiveIntensity = alarm === true ? 0.38 : alarm === false ? Number(item.userData.baseEmissiveIntensity ?? 0) : 0.18;
     });
   });
 }

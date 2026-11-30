@@ -1,6 +1,6 @@
 # Visão 3D
 
-Fundação experimental para editar e visualizar cenas industriais 3D dentro do PIMS Vision. A primeira versão usa Three.js carregado sob demanda, geometria procedural e um contrato de cena JSON versionado.
+Editor experimental de cenas industriais 3D dentro do PIMS Vision. Usa Three.js sob demanda, geometria procedural e contrato JSON versionado.
 
 > **MODO SIMULAÇÃO — DADOS FICTÍCIOS.** Os valores desta demonstração são locais e não representam uma instalação ou processo real.
 
@@ -10,9 +10,15 @@ Fundação experimental para editar e visualizar cenas industriais 3D dentro do 
 2. Selecione **Visão 3D** na barra lateral.
 3. **Nova cena** abre um cenário vazio; use a biblioteca para inserir equipamentos e a hierarquia para selecionar. A linha demonstrativa abre por padrão.
 4. Edite nome, cor, posição, rotação e escala no inspetor; use os controles no cenário para transformar objetos.
-5. Exporte/importa cenas em JSON. **Salvar local** grava uma cópia no `localStorage` deste navegador.
+5. Escolha **Simulação**, **Online** ou **Histórico** na barra superior. Online e Histórico consultam o Data Source PI padrão configurado no Grafana através dos serviços atuais do plugin, em modo somente leitura.
+6. No inspetor, escolha a propriedade de destino em **Vinculação de dados**, pesquise uma tag PI, confira nome/unidade e selecione o resultado. Uma mesma tag pode alimentar vários equipamentos; as consultas atuais são agrupadas pelo serviço PI existente.
+7. **Salvar local** grava a cena neste navegador. Importação e exportação JSON continuam disponíveis.
 
-A demonstração “Linha Industrial 3D — Demonstração” abre por padrão. Câmera orbital: arraste com o botão esquerdo; zoom: roda; pan: arraste com o botão direito. Nenhuma ação desta fase escreve em tags nem chama PI, PLC ou serviço externo.
+A demonstração “Linha Industrial 3D — Demonstração” abre por padrão. Simulação usa somente dados fictícios e nunca é fallback de Online. Online mostra indisponibilidade quando não há resposta. Histórico consulta o valor mais próximo do instante escolhido, sem replay animado. Câmera orbital: arraste com o botão esquerdo; zoom: roda; pan: botão direito. Nenhuma ação escreve tags nem envia comandos a PLC.
+
+Bindings podem definir fator, offset, limites, mapeamento explícito de estados digitais e política `stop`/`hold`. Strings digitais não são convertidas automaticamente para números. Dados sem informação de qualidade são identificados como desconhecidos; ausências e erros não viram zero.
+
+**Etiquetas** liga/desliga overlays HTML dos equipamentos. Eles acompanham a câmera, ocultam-se quando o ponto projetado sai do viewport e exibem até três tags vinculadas com unidade/qualidade no tooltip. Posição é atualizada a 10 Hz; o DOM não é recriado no loop WebGL.
 
 ## Documentação
 

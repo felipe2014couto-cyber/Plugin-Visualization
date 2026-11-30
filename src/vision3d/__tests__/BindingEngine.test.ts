@@ -34,4 +34,24 @@ describe('vision3d data bindings', () => {
     expect(resolveBindingSample(alarm, sample(true), now)).toBe(true);
     expect(resolveBindingSample(alarm, sample('true'), now)).toBeUndefined();
   });
+
+  it('supports division, bounds, and rejects division by zero and NaN', () => {
+    expect(transformBindingValue({ ...binding, operation: 'divide', factor: 2, minimum: 0, maximum: 3 }, 10)).toBe(3);
+    expect(transformBindingValue({ ...binding, operation: 'divide', factor: 0 }, 10)).toBeUndefined();
+    expect(transformBindingValue(binding, NaN)).toBeUndefined();
+  });
+
+  it('maps digital text only through explicit state rules', () => {
+    const state: SceneBinding = { ...binding, property: 'operatingState', stateMap: { Running: 'Em operação' } };
+    const now = Date.parse('2025-01-01T00:00:20.000Z');
+    expect(resolveBindingSample(state, sample('Running'), now)).toBe('Em operação');
+    expect(resolveBindingSample(state, sample('Stopped'), now)).toBe('Stopped');
+    expect(resolveBindingSample(binding, sample('12'), now)).toBeUndefined();
+  });
+
+  it('does not apply stale or bad quality data even when a state map exists', () => {
+    const state: SceneBinding = { ...binding, property: 'operatingState', stateMap: { Running: 'Em operação' } };
+    expect(resolveBindingSample(state, sample('Running', { quality: 'bad' }))).toBeUndefined();
+    expect(resolveBindingSample(state, sample('Running', { updateState: 'stale' }))).toBeUndefined();
+  });
 });

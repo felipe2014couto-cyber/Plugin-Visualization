@@ -1,12 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineMetrics, SceneEngine, TransformMode } from '../engine/SceneEngine';
-import { createDefaultScene, createEmptyScene, createSceneObject, type EquipmentType, type SceneBinding, type SceneDocument, type SceneObjectDocument } from '../scene/SceneDocument';
+import { createDefaultScene, createEmptyScene, createSceneObject, type EquipmentType, type SceneBinding, type SceneBindingProperty, type SceneDocument, type SceneObjectDocument } from '../scene/SceneDocument';
 import { deserializeScene, serializeScene } from '../scene/SceneSerializer';
 import { createMockSamples } from '../data/MockDataProvider';
+import { PiPointSearch } from '../../pi/PiPointSearch';
+import { createPiPointBinding } from '../../pi/piPointBinding';
+import type { PiPointSearchResult } from '../../pi/piDataSource';
+import { DataSubscriptionManager } from '../data/DataSubscriptionManager';
+import { valueToDisplayText } from '../data/DataNormalizer';
 
 const STORAGE_KEY = 'pims-vision-3d-scene-v1';
 const equipmentLabels: Record<EquipmentType, string> = {
   motor: 'Motor', coil: 'Bobina', roller: 'Rolo', conveyor: 'Mesa', furnace: 'Forno', sheet: 'Chapa',
+};
+const bindingPropertiesByType: Record<EquipmentType, SceneBindingProperty[]> = {
+  motor: ['rotationSpeed', 'temperature', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
+  coil: ['rotationSpeed', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
+  roller: ['rotationSpeed', 'lineSpeed', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
+  conveyor: ['lineSpeed', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
+  furnace: ['temperature', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
+  sheet: ['lineSpeed', 'temperature', 'alarm', 'operatingState', 'label', 'position.x', 'position.y', 'position.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z', 'visible', 'color', 'opacity', 'material.emissiveIntensity'],
 };
 
 interface Props {
@@ -32,6 +45,18 @@ export function Vision3DEditor({ theme }: Props) {
   const [selectedId, setSelectedId] = useState<string>();
   const [metrics, setMetrics] = useState<EngineMetrics>({ fps: 0, objectCount: 0, drawCalls: 0 });
   const [simulation, setSimulation] = useState({ playing: true, speed: 1, temperature: 840, failed: false });
+  const dataMode = scene.dataMode ?? 'simulation';
+  const [onlineSamples, setOnlineSamples] = useState<Record<string, ReturnType<typeof createMockSamples>[string]>>({});
+  const [dataError, setDataError] = useState('');
+  const [bindingProperty, setBindingProperty] = useState<SceneBindingProperty>('rotationSpeed');
+  const [bindingOperation, setBindingOperation] = useState<NonNullable<SceneBinding['operation']>>('linear');
+  const [bindingFactor, setBindingFactor] = useState(1);
+  const [bindingOffset, setBindingOffset] = useState(0);
+  const [bindingMinimum, setBindingMinimum] = useState('');
+  const [bindingMaximum, setBindingMaximum] = useState('');
+  const [bindingOnInvalid, setBindingOnInvalid] = useState<SceneBinding['onInvalid']>('hold');
+  const [historicalAt, setHistoricalAt] = useState(() => new Date(scene.historicalAt ?? Date.now()).toISOString().slice(0, 16));
+  const subscriptionRef = useRef(new DataSubscriptionManager());
   const [bindingField, setBindingField] = useState('lineSpeed');
   const [message, setMessage] = useState('');
   const [mode, setMode] = useState<TransformMode>('translate');
@@ -41,6 +66,79 @@ export function Vision3DEditor({ theme }: Props) {
   const [showInspectorPanel, setShowInspectorPanel] = useState(false);
   const selected = scene.objects.find((object) => object.id === selectedId);
   const samples = useMemo(() => createMockSamples({ timeSeconds: Date.now() / 1000, lineSpeed: simulation.speed * 42, temperature: simulation.temperature, failed: simulation.failed }), [simulation]);
+  const sceneBindings = useMemo(() => scene.objects.flatMap((object) => object.bindings), [scene.objects]);
+  const bindingSignature = useMemo(() => JSON.stringify(sceneBindings), [sceneBindings]);
+  const objectSignature = useMemo(() => scene.objects.map((object) => object.id).join('|'), [scene.objects]);
+  const displayedSamples = dataMode === 'simulation' ? Object.values(samples) : Object.values(onlineSamples);
+  const validSampleCount = displayedSamples.filter((sample) => sample.updateState === 'current' && sample.quality === 'good').length;
+  const unknownQualityCount = displayedSamples.filter((sample) => sample.updateState === 'current' && sample.quality === 'unknown').length;
+  const invalidSampleCount = displayedSamples.filter((sample) => sample.updateState === 'error' || sample.updateState === 'no-data' || sample.quality === 'bad').length;
+  const staleSampleCount = displayedSamples.filter((sample) => sample.updateState === 'stale').length;
+  const lastSampleUpdate = displayedSamples.map((sample) => sample.queriedAt).filter((value): value is string => Boolean(value)).sort().slice(-1)[0];
+
+  useEffect(() => {
+    subscriptionRef.current.stop();
+    setDataError('');
+    if (dataMode === 'simulation') {
+      setOnlineSamples({});
+      return undefined;
+    }
+    const bindings = JSON.parse(bindingSignature) as SceneBinding[];
+    if (!bindings.some((binding) => binding.source)) {
+      setOnlineSamples({});
+      setDataError('Nenhuma tag vinculada. Pesquise e vincule uma tag no inspetor.');
+      return undefined;
+    }
+    const historical = Date.parse(historicalAt);
+    return subscriptionRef.current.subscribe(bindings, dataMode, scene.pollingIntervalMs ?? 10_000,
+      (next) => { setDataError(''); setOnlineSamples((current) => ({ ...current, ...next })); },
+      (error) => { setDataError(error.message || 'Falha ao consultar o Data Source.'); setOnlineSamples({}); },
+      dataMode === 'historical' ? { at: Number.isFinite(historical) ? historical : Date.now() } : undefined);
+  }, [bindingSignature, dataMode, historicalAt, scene.pollingIntervalMs]);
+
+  useEffect(() => {
+    if (scene.showLabels === false) {return undefined;}
+    let frameId = 0;
+    let lastUpdate = 0;
+    const updateOverlayPositions = (time: number) => {
+      if (time - lastUpdate >= 100) {
+        const root = shellRef.current;
+        const viewport = canvasRef.current;
+        if (root && viewport) {
+          const placed: Array<{ left: number; top: number; right: number; bottom: number }> = [];
+          root.querySelectorAll<HTMLElement>('[data-vision3d-label]').forEach((label) => {
+            const id = label.dataset.vision3dLabel;
+            const projected = id ? engineRef.current?.getOverlayPosition(id) : undefined;
+            if (!projected?.visible) {label.style.display = 'none'; return;}
+            label.style.display = 'block';
+            const width = label.offsetWidth;
+            const height = label.offsetHeight;
+            const shifts = [{ x: 0, y: 0 }];
+            for (let ring = 1; ring <= 5; ring += 1) {
+              shifts.push({ x: ring * (width + 8), y: 0 }, { x: -ring * (width + 8), y: 0 });
+              shifts.push({ x: 0, y: -ring * (height + 5) }, { x: 0, y: ring * (height + 5) });
+              shifts.push({ x: ring * (width / 2 + 4), y: -ring * (height + 5) }, { x: -ring * (width / 2 + 4), y: -ring * (height + 5) });
+            }
+            const position = shifts.map((shift) => ({ x: projected.x + shift.x, y: projected.y + shift.y }))
+              .find((candidate) => {
+                const rect = { left: candidate.x - width / 2, top: candidate.y - height, right: candidate.x + width / 2, bottom: candidate.y };
+                return rect.left >= 2 && rect.top >= 2 && rect.right <= viewport.clientWidth - 2 && rect.bottom <= viewport.clientHeight - 2
+                  && placed.every((previous) => rect.right <= previous.left || rect.left >= previous.right || rect.bottom <= previous.top || rect.top >= previous.bottom);
+              });
+            if (!position) {label.style.display = 'none'; return;}
+            const rect = { left: position.x - width / 2, top: position.y - height, right: position.x + width / 2, bottom: position.y };
+            placed.push(rect);
+            label.style.left = `${position.x}px`;
+            label.style.top = `${position.y}px`;
+          });
+        }
+        lastUpdate = time;
+      }
+      frameId = requestAnimationFrame(updateOverlayPositions);
+    };
+    frameId = requestAnimationFrame(updateOverlayPositions);
+    return () => cancelAnimationFrame(frameId);
+  }, [objectSignature, scene.showLabels]);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -80,7 +178,7 @@ export function Vision3DEditor({ theme }: Props) {
         engineRef.current = engine;
         engine.setTransformMode(mode);
         engine.setEditMode(editMode);
-        engine.setSimulation(simulation.speed, simulation.temperature, simulation.playing, samples);
+        engine.setSimulation(dataMode === 'simulation' ? simulation.speed : 0, dataMode === 'simulation' ? simulation.temperature : undefined, dataMode === 'historical' ? false : dataMode === 'online' || simulation.playing, dataMode === 'simulation' ? samples : onlineSamples);
       } catch {
         setMessage('WebGL indisponível neste navegador ou dispositivo.');
       }
@@ -96,7 +194,7 @@ export function Vision3DEditor({ theme }: Props) {
 
   useEffect(() => { engineRef.current?.setTransformMode(mode); }, [mode]);
   useEffect(() => { engineRef.current?.setEditMode(editMode); }, [editMode]);
-  useEffect(() => { engineRef.current?.setSimulation(simulation.speed, simulation.temperature, simulation.playing, samples); }, [simulation, samples]);
+  useEffect(() => { engineRef.current?.setSimulation(dataMode === 'simulation' ? simulation.speed : 0, dataMode === 'simulation' ? simulation.temperature : undefined, dataMode === 'historical' ? false : dataMode === 'online' || simulation.playing, dataMode === 'simulation' ? samples : onlineSamples); }, [simulation, samples, dataMode, onlineSamples]);
 
   const addEquipment = (type: EquipmentType) => {
     const nextObject = createSceneObject(type, scene.objects.filter((object) => object.type === type).length + 1);
@@ -188,6 +286,34 @@ export function Vision3DEditor({ theme }: Props) {
     updateSelected({ bindings: [...selected.bindings.filter((item) => item.property !== binding.property), binding] });
   };
 
+  const bindPiPoint = (point: PiPointSearchResult) => {
+    if (!selected) {return;}
+    const targetProperty = bindingPropertiesByType[selected.type].includes(bindingProperty) ? bindingProperty : bindingPropertiesByType[selected.type][0];
+    const identity = createPiPointBinding({ dataSourceUid: point.dataSourceUid, name: point.name, path: point.path, webId: point.webId, pointType: point.pointType });
+    if (!identity) { setMessage('A tag selecionada não possui identidade PI válida para consulta.'); return; }
+    const pointIdentity = `${identity.dataSourceUid}\u0000${identity.serverPath}\u0000${identity.pointName}`;
+    const field = `pi-${Array.from(pointIdentity).reduce((hash, character) => Math.imul(hash ^ character.charCodeAt(0), 16777619) >>> 0, 2166136261).toString(36)}`;
+    const binding: SceneBinding = {
+      property: targetProperty, field, factor: bindingFactor, offset: bindingOffset, onInvalid: bindingOnInvalid, operation: bindingOperation, staleAfterMs: 60_000,
+      ...(bindingMinimum !== '' && Number.isFinite(Number(bindingMinimum)) ? { minimum: Number(bindingMinimum) } : {}),
+      ...(bindingMaximum !== '' && Number.isFinite(Number(bindingMaximum)) ? { maximum: Number(bindingMaximum) } : {}),
+      source: { ...identity, ...(point.engineeringUnit ? { engineeringUnit: point.engineeringUnit } : {}), ...(point.description ? { description: point.description } : {}) },
+    };
+    updateSelected({ bindings: [...selected.bindings.filter((item) => item.property !== binding.property), binding] });
+    setDataError('');
+    setMessage(`Tag ${point.name} vinculada a ${binding.property}.`);
+  };
+
+  const removeBinding = (binding: SceneBinding) => {
+    if (!selected) {return;}
+    updateSelected({ bindings: selected.bindings.filter((item) => item !== binding) });
+  };
+
+  const setDataMode = (nextMode: 'simulation' | 'online' | 'historical') => {
+    setScene((current) => ({ ...current, dataMode: nextMode }));
+    if (nextMode === 'simulation') {setDataError('');}
+  };
+
   useEffect(() => {
     if (!simulation.playing) {return undefined;}
     const timer = window.setInterval(() => {
@@ -217,6 +343,9 @@ export function Vision3DEditor({ theme }: Props) {
         <strong style={{ marginRight: 8, color: dark ? '#e4edf3' : '#293c48', fontSize: 14 }}>Visão 3D</strong>
         <input aria-label="Nome da cena" style={{ ...ui.input, width: 190 }} maxLength={120} value={scene.name} onChange={(event) => setScene((current) => ({ ...current, name: event.currentTarget.value }))} />
         <button type="button" style={{ ...ui.button, color: editMode ? '#cde6f5' : '#a4e2bc' }} aria-pressed={!editMode} onClick={() => setEditMode((current) => !current)}>{editMode ? 'Modo edição' : 'Modo visualização'}</button>
+        {(['simulation', 'online', 'historical'] as const).map((nextMode) => <button key={nextMode} type="button" style={{ ...ui.button, borderColor: dataMode === nextMode ? '#67a8ca' : undefined }} aria-pressed={dataMode === nextMode} onClick={() => setDataMode(nextMode)}>{nextMode === 'simulation' ? 'Simulação' : nextMode === 'online' ? 'Online' : 'Histórico'}</button>)}
+        {dataMode === 'online' && <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Atualização <select aria-label="Frequência de atualização" style={ui.input} value={scene.pollingIntervalMs ?? 10_000} onChange={(event) => setScene((current) => ({ ...current, pollingIntervalMs: Number(event.currentTarget.value) }))}><option value={5000}>5 s</option><option value={10000}>10 s</option><option value={30000}>30 s</option><option value={60000}>60 s</option></select></label>}
+        {dataMode === 'historical' && <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Instante <input aria-label="Instante histórico" type="datetime-local" style={ui.input} value={historicalAt} onChange={(event) => { setHistoricalAt(event.currentTarget.value); setScene((current) => ({ ...current, historicalAt: Date.parse(event.currentTarget.value) })); }} /></label>}
         {compact && editMode && <><button type="button" style={ui.button} aria-expanded={showLibraryPanel} onClick={() => setShowLibraryPanel((current) => !current)}>Biblioteca</button><button type="button" style={ui.button} aria-expanded={showInspectorPanel} onClick={() => setShowInspectorPanel((current) => !current)}>Inspeção</button></>}
         <button type="button" style={ui.button} onClick={() => { const empty = createEmptyScene(); setScene(empty); setSelectedId(undefined); engineRef.current?.setScene(empty); }}>Nova cena</button>
         <button type="button" style={ui.button} onClick={() => importRef.current?.click()}>Importar JSON</button>
@@ -229,6 +358,7 @@ export function Vision3DEditor({ theme }: Props) {
         <button type="button" style={ui.button} aria-pressed={scene.showGrid} onClick={() => toggleSceneHelper('showGrid')}>Grade {scene.showGrid ? 'on' : 'off'}</button>
         <button type="button" style={ui.button} aria-pressed={scene.showAxes} onClick={() => toggleSceneHelper('showAxes')}>Eixos {scene.showAxes ? 'on' : 'off'}</button>
         <button type="button" style={ui.button} aria-pressed={scene.shadowsEnabled} onClick={() => { const shadowsEnabled = !scene.shadowsEnabled; setScene((current) => ({ ...current, shadowsEnabled })); engineRef.current?.setShadows(shadowsEnabled); }}>Sombras {scene.shadowsEnabled ? 'on' : 'off'}</button>
+        <button type="button" style={ui.button} aria-pressed={scene.showLabels !== false} onClick={() => setScene((current) => ({ ...current, showLabels: current.showLabels === false }))}>Etiquetas {scene.showLabels === false ? 'off' : 'on'}</button>
         <button type="button" style={ui.button} onClick={toggleFullscreen}>Tela cheia</button>
         <input ref={importRef} type="file" accept="application/json,.json" onChange={importScene} hidden aria-label="Importar cena JSON" />
       </div>
@@ -241,13 +371,17 @@ export function Vision3DEditor({ theme }: Props) {
         </aside>
         <section style={ui.canvas} aria-label="Viewport 3D">
           <div ref={canvasRef} style={{ position: 'absolute', inset: 0 }} />
+          <div aria-label="Etiquetas dos equipamentos" style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
+            {scene.showLabels !== false && scene.objects.map((object) => <div key={object.id} data-vision3d-label={object.id} style={{ display: 'none', position: 'absolute', maxWidth: 190, transform: 'translate(-50%, -100%)', padding: '5px 7px', border: '1px solid rgba(125,164,190,.6)', borderRadius: 4, color: '#e6edf2', background: 'rgba(16,26,35,.88)', fontSize: 10, lineHeight: 1.35, whiteSpace: 'nowrap' }}><strong>{object.name}</strong>{object.bindings.slice(0, 3).map((binding) => { const sample = (dataMode === 'simulation' ? samples : onlineSamples)[binding.field]; return <div key={`${binding.property}-${binding.field}`} title={`Qualidade ${sample?.quality ?? 'desconhecida'} · Timestamp ${sample?.timestamp ?? 'indisponível'}`}>{binding.source?.pointName ?? binding.field}: {valueToDisplayText(sample, 1)} · Q {sample?.quality ?? 'unknown'}</div>; })}</div>)}
+          </div>
           {message && <div role="status" style={{ position: 'absolute', left: 12, bottom: 42, padding: '8px 10px', borderRadius: 5, color: '#fff', background: 'rgba(17,26,34,.9)' }}>{message}</div>}
-          <div style={{ position: 'absolute', top: 12, left: 12, pointerEvents: 'none', padding: '6px 9px', borderRadius: 4, border: '1px solid #cc8d3e', color: '#ffe0ad', background: 'rgba(45,32,19,.82)', fontWeight: 700, letterSpacing: '.06em' }}>MODO SIMULAÇÃO — DADOS FICTÍCIOS</div>
+          <div style={{ position: 'absolute', top: 12, left: 12, pointerEvents: 'none', padding: '6px 9px', borderRadius: 4, border: `1px solid ${dataMode === 'simulation' ? '#cc8d3e' : dataMode === 'online' ? '#5bbf88' : '#779dcc'}`, color: '#ffe0ad', background: 'rgba(25,35,44,.88)', fontWeight: 700, letterSpacing: '.04em' }}>{dataMode === 'simulation' ? 'MODO SIMULAÇÃO — DADOS FICTÍCIOS' : dataMode === 'online' ? 'MODO ONLINE — MONITORAMENTO SOMENTE LEITURA' : `MODO HISTÓRICO — ${new Date(Date.parse(historicalAt) || Date.now()).toLocaleString()}`}</div>
+          {dataError && <div role="status" style={{ position: 'absolute', left: 12, top: 52, maxWidth: 420, padding: '8px 10px', borderRadius: 5, color: '#ffd5cf', background: 'rgba(85,32,28,.92)' }}>{dataError}</div>}
           {editMode && <div style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', gap: 5, padding: 5, borderRadius: 5, background: 'rgba(15,24,32,.82)' }}>
             {(['translate', 'rotate', 'scale'] as TransformMode[]).map((transformMode) => <button key={transformMode} type="button" aria-pressed={mode === transformMode} style={{ ...ui.button, padding: '5px 8px', color: mode === transformMode ? '#fff' : '#c4d0d8', background: mode === transformMode ? '#315a73' : 'transparent' }} onClick={() => setMode(transformMode)}>{transformMode === 'translate' ? 'Mover' : transformMode === 'rotate' ? 'Rotacionar' : 'Escalar'}</button>)}
           </div>}
         </section>
-        <aside style={{ ...ui.rightPanel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, right: 0, zIndex: 3, width: compact ? 'min(280px, 78vw)' : 270, display: editMode && (!compact || showInspectorPanel) ? 'block' : 'none' }} aria-label="Propriedades e simulação">
+        <aside style={{ ...ui.rightPanel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, right: 0, zIndex: 3, width: compact ? 'min(280px, 78vw)' : 270, display: (editMode || selected) && (!compact || showInspectorPanel || !editMode) ? 'block' : 'none' }} aria-label="Propriedades e simulação">
           <h2 style={ui.title}>Inspeção</h2>
           {selected ? <>
             <label style={ui.field}>Nome<input style={ui.input} value={selected.name} maxLength={120} onChange={(event) => updateSelected({ name: event.currentTarget.value })} /></label>
@@ -255,19 +389,25 @@ export function Vision3DEditor({ theme }: Props) {
             {(['position', 'rotation', 'scale'] as const).map((property) => <fieldset key={property} style={{ margin: '10px 0', padding: '8px 7px', border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}><legend style={{ color: dark ? '#aebdca' : '#586a75' }}>{property === 'position' ? 'Posição XYZ' : property === 'rotation' ? 'Rotação XYZ' : 'Escala XYZ'}</legend><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>{(['x', 'y', 'z'] as const).map((axis) => <label key={axis} style={ui.field}>{axis.toUpperCase()}<input style={ui.input} type="number" step={property === 'rotation' ? 0.1 : 0.1} value={Number(selected[property][axis].toFixed(3))} onChange={(event) => updateSelected({ [property]: { ...selected[property], [axis]: Number(event.currentTarget.value) } } as Partial<SceneObjectDocument>)} /></label>)}</div></fieldset>)}
             <div style={{ display: 'flex', gap: 6 }}><button type="button" style={ui.button} onClick={duplicateSelected}>Duplicar</button><button type="button" style={{ ...ui.button, color: '#ff9e94' }} onClick={deleteSelected}>Excluir</button></div>
             <h3 style={{ ...ui.title, marginTop: 18 }}>Vínculos de animação</h3>
-            {selected.bindings.map((binding) => <div key={`${binding.property}-${binding.field}`} style={{ marginBottom: 5, color: dark ? '#aebdca' : '#586a75' }}>{binding.property} ← {binding.field} · {binding.factor}× + {binding.offset}</div>)}
-            <label style={ui.field}>Dado simulado<select style={ui.input} value={bindingField} onChange={(event) => setBindingField(event.currentTarget.value)}><option value="lineSpeed">Velocidade da linha</option><option value="temperature">Temperatura</option><option value="alarm">Estado de alarme</option></select></label>
-            <button type="button" style={ui.button} onClick={addBinding}>Adicionar vínculo</button>
+            {selected.bindings.map((binding) => <div key={`${binding.property}-${binding.field}`} style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 6, alignItems: 'center', marginBottom: 6, color: dark ? '#aebdca' : '#586a75' }}><span>{binding.property} ← {binding.source?.pointName ?? binding.field}{binding.source?.engineeringUnit ? ` · ${binding.source.engineeringUnit}` : ''}<small style={{ display: 'block' }}>{onlineSamples[binding.field] ? `${String(onlineSamples[binding.field].value ?? 'Sem dados')} · qualidade ${onlineSamples[binding.field].quality} · ${onlineSamples[binding.field].timestamp ?? 'sem timestamp'}` : dataMode === 'simulation' ? 'Fonte simulada local' : 'Aguardando amostra'}</small></span><button type="button" aria-label={`Remover vínculo ${binding.property}`} style={ui.button} onClick={() => removeBinding(binding)}>Remover</button></div>)}
+            <h4 style={{ margin: '12px 0 6px' }}>Vinculação de dados</h4>
+            <label style={ui.field}>Propriedade de destino<select aria-label="Propriedade de destino" style={ui.input} value={bindingPropertiesByType[selected.type].includes(bindingProperty) ? bindingProperty : bindingPropertiesByType[selected.type][0]} onChange={(event) => setBindingProperty(event.currentTarget.value as SceneBindingProperty)}>{bindingPropertiesByType[selected.type].map((property) => <option key={property} value={property}>{property}</option>)}</select></label>
+            <label style={ui.field}>Transformação<select aria-label="Transformação" style={ui.input} value={bindingOperation} onChange={(event) => setBindingOperation(event.currentTarget.value as NonNullable<SceneBinding['operation']>)}><option value="linear">Fator e offset</option><option value="direct">Valor direto</option><option value="multiply">Multiplicar</option><option value="divide">Dividir</option><option value="clamp">Limitar faixa</option></select></label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}><label style={ui.field}>Fator<input aria-label="Fator de conversão" type="number" style={ui.input} value={bindingFactor} onChange={(event) => setBindingFactor(Number(event.currentTarget.value))} /></label><label style={ui.field}>Offset<input aria-label="Offset de conversão" type="number" style={ui.input} value={bindingOffset} onChange={(event) => setBindingOffset(Number(event.currentTarget.value))} /></label><label style={ui.field}>Mínimo<input aria-label="Mínimo visual" type="number" style={ui.input} value={bindingMinimum} onChange={(event) => setBindingMinimum(event.currentTarget.value)} /></label><label style={ui.field}>Máximo<input aria-label="Máximo visual" type="number" style={ui.input} value={bindingMaximum} onChange={(event) => setBindingMaximum(event.currentTarget.value)} /></label></div>
+            <label style={ui.field}>Dado inválido<select aria-label="Comportamento para dado inválido" style={ui.input} value={bindingOnInvalid} onChange={(event) => setBindingOnInvalid(event.currentTarget.value as SceneBinding['onInvalid'])}><option value="hold">Manter último valor</option><option value="stop">Parar animação</option></select></label>
+            <div style={{ fontSize: 10, marginBottom: 6, color: dark ? '#9cadb9' : '#5e707c' }}>Data Source: PI padrão configurado no Grafana; consulta usa a sessão e permissões existentes.</div>
+            <PiPointSearch enabled onSelect={bindPiPoint} />
+            {dataMode === 'simulation' && <><label style={ui.field}>Dado simulado<select style={ui.input} value={bindingField} onChange={(event) => setBindingField(event.currentTarget.value)}><option value="lineSpeed">Velocidade da linha</option><option value="temperature">Temperatura</option><option value="alarm">Estado de alarme</option></select></label><button type="button" style={ui.button} onClick={addBinding}>Adicionar vínculo simulado</button></>}
           </> : <p style={{ color: dark ? '#8fa1ae' : '#70828e' }}>Selecione um equipamento no cenário ou na hierarquia.</p>}
-          <h2 style={{ ...ui.title, marginTop: 22 }}>Dados da demonstração</h2>
+          {dataMode === 'simulation' && <><h2 style={{ ...ui.title, marginTop: 22 }}>Dados da demonstração</h2>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '7px 12px', marginBottom: 12 }}><span>Velocidade de linha</span><strong>{Number(samples.lineSpeed.value).toFixed(1)} m/min</strong><span>Temperatura do forno</span><strong>{Number(samples.temperature.value).toFixed(0)} °C</strong><span>Estado</span><strong style={{ color: simulation.failed ? '#ff7777' : '#75d49a' }}>{simulation.failed ? 'ALARME' : 'NORMAL'}</strong><span>Qualidade</span><strong>Desconhecida</strong></div>
           <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}><button type="button" style={ui.button} onClick={toggleSimulation}>{simulation.playing ? 'Pausar' : 'Iniciar'}</button><button type="button" style={ui.button} onClick={resetSimulation}>Reiniciar</button></div>
           <label style={ui.field}>Velocidade da linha: {simulation.speed.toFixed(1)}×<input aria-label="Velocidade da linha" type="range" min="0.2" max="2" step="0.1" value={simulation.speed} onChange={(event) => setSimulation((current) => ({ ...current, speed: Number(event.currentTarget.value) }))} /></label>
           <label style={ui.field}>Temperatura: {simulation.temperature.toFixed(0)} °C<input aria-label="Temperatura do forno" type="range" min="650" max="1050" step="10" value={simulation.temperature} onChange={(event) => setSimulation((current) => ({ ...current, temperature: Number(event.currentTarget.value) }))} /></label>
-          <div style={{ display: 'flex', gap: 6 }}><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: true }))}>Simular falha</button><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: false }))}>Normalizar</button></div>
+          <div style={{ display: 'flex', gap: 6 }}><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: true }))}>Simular falha</button><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: false }))}>Normalizar</button></div></>}
         </aside>
       </div>
-      <footer style={ui.status}><span>Objetos: {metrics.objectCount}</span><span style={{ marginLeft: 16 }}>FPS: {metrics.fps}</span><span style={{ marginLeft: 16 }}>Draw calls: {metrics.drawCalls}</span><span style={{ marginLeft: 16 }}>{message || 'Editor visual • Three.js/WebGL'}</span></footer>
+      <footer style={ui.status}><span>Objetos: {metrics.objectCount}</span><span style={{ marginLeft: 12 }}>Bindings: {sceneBindings.length}</span><span style={{ marginLeft: 12 }}>Tags únicas: {new Set(sceneBindings.filter((binding) => binding.source).map((binding) => `${binding.source?.dataSourceUid}/${binding.source?.serverPath}/${binding.source?.pointName}`)).size}</span><span style={{ marginLeft: 12 }}>Válidos: {validSampleCount}</span><span style={{ marginLeft: 12 }}>Qualidade desconhecida: {unknownQualityCount}</span><span style={{ marginLeft: 12 }}>Inválidos: {invalidSampleCount}</span><span style={{ marginLeft: 12 }}>Desatualizados: {staleSampleCount}</span><span style={{ marginLeft: 12 }}>Origem: {dataMode === 'simulation' ? 'fictícia' : 'PI/Grafana'}</span><span style={{ marginLeft: 12 }}>Atualização: {lastSampleUpdate ? new Date(lastSampleUpdate).toLocaleTimeString() : '—'}</span><span style={{ marginLeft: 12 }}>FPS: {metrics.fps}</span><span style={{ marginLeft: 12 }}>Draw calls: {metrics.drawCalls}</span><span style={{ marginLeft: 12 }}>{dataError || message || 'Editor visual • Three.js/WebGL'}</span></footer>
     </div>
   );
 }

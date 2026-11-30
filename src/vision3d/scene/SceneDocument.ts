@@ -1,7 +1,8 @@
-export const VISION3D_SCHEMA_VERSION = 1 as const;
+export const VISION3D_SCHEMA_VERSION = 2 as const;
 
 export type EquipmentType = 'motor' | 'coil' | 'roller' | 'conveyor' | 'furnace' | 'sheet';
 export type DataQuality = 'good' | 'bad' | 'uncertain' | 'unknown';
+export type SceneBindingProperty = 'rotationSpeed' | 'temperature' | 'lineSpeed' | 'alarm' | 'operatingState' | 'label' | 'position.x' | 'position.y' | 'position.z' | 'rotation.x' | 'rotation.y' | 'rotation.z' | 'scale.x' | 'scale.y' | 'scale.z' | 'visible' | 'color' | 'opacity' | 'material.emissiveIntensity';
 
 export interface Vector3Value {
   x: number;
@@ -15,18 +16,33 @@ export interface DataSample {
   valueType: 'number' | 'string' | 'boolean' | 'null';
   unit?: string;
   timestamp: string | null;
+  queriedAt?: string;
+  contextTimestamp?: string;
   quality: DataQuality;
   updateState: 'current' | 'stale' | 'no-data' | 'error';
-  source: 'mock' | 'grafana';
+  source: 'mock' | 'grafana' | 'pi';
+  sourceId?: string;
+  tagId?: string;
+  originalValue?: unknown;
+  error?: string;
 }
 
 export interface SceneBinding {
-  property: 'rotationSpeed' | 'temperature' | 'lineSpeed' | 'alarm';
+  property: SceneBindingProperty;
   field: string;
   factor: number;
   offset: number;
   onInvalid: 'stop' | 'hold';
+  source?: { dataSourceUid: string; serverPath: string; pointName: string; webId?: string; pointType?: string; engineeringUnit?: string; description?: string };
+  operation?: 'direct' | 'multiply' | 'divide' | 'linear' | 'clamp' | 'map';
+  minimum?: number;
+  maximum?: number;
+  staleAfterMs?: number;
+  stateMap?: Record<string, number | boolean | string>;
+  compare?: { operator: 'lt' | 'lte' | 'gt' | 'gte' | 'eq' | 'between'; value: number | string | boolean; upper?: number };
 }
+
+export type SceneDataMode = 'simulation' | 'online' | 'historical';
 
 export interface SceneObjectDocument {
   id: string;
@@ -52,6 +68,10 @@ export interface SceneDocument {
   showGrid: boolean;
   showAxes: boolean;
   shadowsEnabled: boolean;
+  dataMode?: SceneDataMode;
+  historicalAt?: number;
+  pollingIntervalMs?: number;
+  showLabels?: boolean;
   objects: SceneObjectDocument[];
 }
 
@@ -105,6 +125,9 @@ export function createDefaultScene(): SceneDocument {
     showGrid: true,
     showAxes: true,
     shadowsEnabled: false,
+    dataMode: 'simulation',
+    pollingIntervalMs: 10_000,
+    showLabels: true,
     objects,
   };
 }
