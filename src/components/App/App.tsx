@@ -174,6 +174,10 @@ const ProgrammingPanel = React.lazy(async () => {
   const module = await import('../../programming/ProgrammingModule');
   return { default: module.ProgrammingPanel };
 });
+const Vision3DEditor = React.lazy(async () => {
+  const module = await import('../../vision3d/components/Vision3DEditor');
+  return { default: module.Vision3DEditor };
+});
 
 export type VisualizationTheme = 'dark' | 'light';
 
@@ -181,7 +185,7 @@ export const VISUALIZATION_THEME_STORAGE_KEY = 'aperam-visualization-theme';
 
 type AuthenticationState = 'checking' | 'authenticated' | 'unauthenticated';
 type DashboardLoadState = 'idle' | 'loading' | 'loaded' | 'not-found' | 'error';
-type ActiveModule = 'visualization' | 'sheets' | 'sql-query' | 'programming';
+type ActiveModule = 'visualization' | 'sheets' | 'sql-query' | 'programming' | 'vision3d';
 type AssetsTab = 'assets' | 'library' | 'calculations';
 type ProgrammingSession =
   | { mode: 'create'; revision: number }
@@ -1402,7 +1406,7 @@ export function App() {
       <div className={presentationMode ? styles.workspacePresentation : styles.workspace}>
         <aside
           className={isAssetsPanelOpen ? styles.assetsPanel : styles.assetsPanelCollapsed}
-          style={{ display: (presentationMode || (kioskMode && editorMode === 'view')) ? 'none' : undefined }}
+          style={{ display: (activeModule === 'vision3d' || presentationMode || (kioskMode && editorMode === 'view')) ? 'none' : undefined }}
           data-testid="pims-vision-assets-panel"
           aria-label="Data, Library e Calculation"
         >
@@ -1447,6 +1451,15 @@ export function App() {
               data-testid="pims-vision-programming-tab"
               onClick={handleProgrammingModuleToggle}
             ><ProgrammingIcon /></button>
+            <button
+              type="button"
+              className={activeModule === 'vision3d' ? styles.assetsRailActive : styles.assetsRailButton}
+              title="Visão 3D"
+              aria-label="Visão 3D"
+              aria-pressed={activeModule === 'vision3d'}
+              data-testid="pims-vision-3d-tab"
+              onClick={() => handleModuleToggle('vision3d')}
+            ><span aria-hidden="true" style={{ fontSize: 11, fontWeight: 700 }}>3D</span></button>
             <button
               type="button"
               className={piChatOpen ? styles.assetsRailActive : styles.assetsRailButton}
@@ -1588,6 +1601,9 @@ export function App() {
           )}
         </aside>
         <main className={styles.editorArea} data-testid="pims-vision-editor-area">
+          <div style={{ display: activeModule === 'vision3d' ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }} data-testid="pims-vision-3d-workspace">
+            {loadedModulesRef.current.has('vision3d') && <Suspense fallback={<p>Carregando Visão 3D...</p>}><Vision3DEditor theme={visualizationTheme} /></Suspense>}
+          </div>
           <div style={{ display: activeModule === 'visualization' || activeModule === 'sql-query' ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}>
             <div className={styles.sqlDashboardWorkspace}>
               <DisplayEditor

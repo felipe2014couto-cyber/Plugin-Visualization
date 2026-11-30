@@ -33,6 +33,7 @@
     "@types/react-dom": "17.0.20",
     "@types/recharts": "^2.0.1",
     "@types/testing-library__jest-dom": "5.14.8",
+    "@types/three": "0.160.0",
     "copy-webpack-plugin": "^11.0.0",
     "css-loader": "^6.7.3",
     "eslint-plugin-deprecation": "^2.0.0",
@@ -72,6 +73,7 @@
     "react-router-dom": "^6.4.0",
     "recharts": "^3.10.1",
     "rxjs": "7.5.7",
+    "three": "0.160.1",
     "tslib": "2.4.1"
   },
   "packageManager": "npm@10.2.4"

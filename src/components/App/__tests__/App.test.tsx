@@ -45,6 +45,10 @@ jest.mock('../../../pi', () => ({
   getPiTrendsRecordedHistoryForRange: jest.fn(async () => ({})),
 }));
 
+jest.mock('../../../vision3d/components/Vision3DEditor', () => ({
+  Vision3DEditor: () => <div data-testid="vision3d-editor">MODO SIMULAÇÃO — DADOS FICTÍCIOS</div>,
+}));
+
 describe('App', () => {
   const checkPiConnectionMock = checkPiConnection as jest.MockedFunction<typeof checkPiConnection>;
 
@@ -71,6 +75,15 @@ describe('App', () => {
       return Promise.resolve({});
     });
     mockPostBackendSrv.mockResolvedValue({ uid: 'new-dashboard-uid', url: '/d/new-dashboard-uid' });
+  });
+
+  it('abre a Visão 3D em um módulo independente pela navegação lateral', async () => {
+    checkPiConnectionMock.mockResolvedValue({ status: 'connected' });
+    render(<App />);
+    fireEvent.click(await screen.findByTestId('pims-vision-3d-tab'));
+
+    expect(await screen.findByTestId('vision3d-editor')).toHaveTextContent('MODO SIMULAÇÃO — DADOS FICTÍCIOS');
+    expect(screen.getByTestId('pims-vision-3d-workspace')).toBeVisible();
   });
 
   it('usa PlotData para séries numéricas e Recorded para estados no carregamento final do popup', async () => {
