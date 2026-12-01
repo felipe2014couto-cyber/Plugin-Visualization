@@ -2,6 +2,8 @@
 
 Pré-requisitos: Node.js 20 ou superior e npm conforme `packageManager` no `package.json`.
 
+Para recuperar ou migrar a máquina de desenvolvimento, siga [configuração do ambiente](ENVIRONMENT_SETUP.md). Os scripts `scripts/dev/check-environment.sh`, `scripts/dev/build-plugin.sh` e `scripts/dev/install-local-plugin.sh` verificam ferramentas, constroem frontend/backend e atualizam uma instância Grafana local com backup.
+
 ```bash
 npm ci
 npm run typecheck

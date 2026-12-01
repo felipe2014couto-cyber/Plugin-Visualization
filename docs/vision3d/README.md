@@ -26,6 +26,7 @@ Bindings podem definir fator, offset, limites, mapeamento explícito de estados 
 
 - [Arquitetura](ARCHITECTURE.md)
 - [Desenvolvimento e testes](DEVELOPMENT.md)
+- [Configuração e recuperação do ambiente](ENVIRONMENT_SETUP.md)
 - [Biblioteca de equipamentos](EQUIPMENT_LIBRARY.md)
 - [Desenvolvimento de equipamentos](EQUIPMENT_DEVELOPMENT.md)
 - [Cenários demonstrativos](SCENE_EXAMPLES.md)

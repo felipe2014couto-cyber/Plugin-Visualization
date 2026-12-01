@@ -1,5 +1,5 @@
 # Portas de conexão
 
-Equipamentos compatíveis declaram portas locais no registro central. Cada porta tem identificador, posição, orientação, tipo (fluido, eixo, material ou carga) e, quando aplicável, diâmetro. Na edição, marcadores dourados ajudam a localizar e selecionar visualmente os pontos; eles não são exibidos em modo de visualização.
+Equipamentos declaram portas locais no registro central. Cada porta tem identificador, posição, orientação, tipo (fluido, eixo, material ou carga) e, quando aplicável, diâmetro. Na edição, marcadores dourados ajudam a localizar e selecionar visualmente os pontos; eles não são exibidos em modo de visualização. `evaluatePortCompatibility` valida tipos iguais, diâmetros inválidos e diferenças de diâmetro que exigem adaptador.
 
-Nesta fase as portas são metadados e pistas visuais. O documento ainda não persiste ligações entre portas, não valida compatibilidade, não faz snap/alinhamento e não roteia tubos. Nenhum estado ou vazão é propagado entre equipamentos. Esses recursos pertencem à Fase 4, que poderá adicionar seleção de pares, alinhamento, undo/redo e conexões editáveis.
+As regras são apenas uma validação estática: diâmetros diferentes exigem um adaptador e diâmetros ausentes permanecem desconhecidos. O editor ainda não cria nem persiste ligações entre portas, não faz snap/alinhamento ou roteamento, e não propaga estados ou vazão. A integração da validação ao fluxo visual de conexão permanece pendente junto com essas funções de edição.
