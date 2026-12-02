@@ -1,5 +1,7 @@
-import { VISION3D_SCHEMA_VERSION, type EquipmentType, type SceneBinding, type SceneDocument, type SceneObjectDocument, type SceneBindingProperty } from './SceneDocument';
+import { VISION3D_SCHEMA_VERSION, type EquipmentType, type SceneBinding, type SceneConnection, type SceneDocument, type SceneObjectDocument, type SceneBindingProperty } from './SceneDocument';
 import { COMMON_BINDING_PROPERTIES, EQUIPMENT_DEFINITIONS, EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
+import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
+import { isEquipmentMaterialId } from '../equipment/MaterialLibrary';
 
 const EQUIPMENT_TYPES: EquipmentType[] = EQUIPMENT_DEFINITIONS.map((definition) => definition.type);
 const BINDING_PROPERTIES: SceneBindingProperty[] = [...new Set(EQUIPMENT_DEFINITIONS.flatMap((definition) => definition.bindings))];
@@ -52,6 +54,7 @@ function isSceneObject(value: unknown): value is SceneObjectDocument {
     && EQUIPMENT_TYPES.includes(value.type as EquipmentType)
     && isVector(value.position) && isVector(value.rotation) && isVector(value.scale)
     && typeof value.color === 'string' && /^#[0-9a-f]{6}$/i.test(value.color)
+    && (value.materialPreset === undefined || isEquipmentMaterialId(value.materialPreset))
     && typeof value.visible === 'boolean'
     && (value.parameters === undefined || isEquipmentParameters(value.type as EquipmentType, value.parameters))
     && Array.isArray(value.bindings) && value.bindings.length <= 50 && value.bindings.every((binding) => isBinding(binding) && isPropertyAllowed(value.type as EquipmentType, binding.property));
@@ -70,6 +73,38 @@ function isEquipmentParameters(type: EquipmentType, value: unknown): boolean {
   });
 }
 
+function validateConnections(value: unknown, objects: SceneObjectDocument[]): value is SceneConnection[] {
+  if (!Array.isArray(value) || value.length > 2000) {return false;}
+  const objectById = new Map(objects.map((object) => [object.id, object]));
+  const ids = new Set<string>();
+  const pairs = new Set<string>();
+  for (const item of value) {
+    if (!isRecord(item) || !isText(item.id) || !item.id || ids.has(item.id)
+      || !isRecord(item.from) || !isText(item.from.objectId) || !isText(item.from.portId)
+      || !isRecord(item.to) || !isText(item.to.objectId) || !isText(item.to.portId)
+      || (item.label !== undefined && !isText(item.label))) {return false;}
+    ids.add(item.id);
+    const from = item.from as Record<string, unknown>;
+    const to = item.to as Record<string, unknown>;
+    const fromObjectId = from.objectId as string;
+    const fromPortId = from.portId as string;
+    const toObjectId = to.objectId as string;
+    const toPortId = to.portId as string;
+    if (fromObjectId === toObjectId) {return false;}
+    const leftObject = objectById.get(fromObjectId);
+    const rightObject = objectById.get(toObjectId);
+    if (!leftObject || !rightObject) {return false;}
+    const leftPort = EQUIPMENT_REGISTRY.get(leftObject.type)?.ports?.find((port) => port.id === fromPortId);
+    const rightPort = EQUIPMENT_REGISTRY.get(rightObject.type)?.ports?.find((port) => port.id === toPortId);
+    if (!leftPort || !rightPort || evaluatePortCompatibility(leftPort, rightPort).status === 'incompatible') {return false;}
+    const endpoints = [`${fromObjectId}:${fromPortId}`, `${toObjectId}:${toPortId}`].sort();
+    const pair = endpoints.join('|');
+    if (pairs.has(pair)) {return false;}
+    pairs.add(pair);
+  }
+  return true;
+}
+
 export function validateSceneDocument(value: unknown): value is SceneDocument {
   if (!isRecord(value) || value.schemaVersion !== VISION3D_SCHEMA_VERSION || !isText(value.id) || !isText(value.name)) {return false;}
   if (!isRecord(value.camera) || !['perspective', 'orthographic'].includes(String(value.camera.projection))) {return false;}
@@ -80,6 +115,7 @@ export function validateSceneDocument(value: unknown): value is SceneDocument {
   if (value.pollingIntervalMs !== undefined && (typeof value.pollingIntervalMs !== 'number' || !Number.isFinite(value.pollingIntervalMs) || value.pollingIntervalMs < 1000)) {return false;}
   if (value.showLabels !== undefined && typeof value.showLabels !== 'boolean') {return false;}
   if (!Array.isArray(value.objects) || value.objects.length > MAX_OBJECTS || !value.objects.every(isSceneObject)) {return false;}
+  if (value.connections !== undefined && !validateConnections(value.connections, value.objects as SceneObjectDocument[])) {return false;}
   const ids = value.objects.map((object) => (object as SceneObjectDocument).id);
   return new Set(ids).size === ids.length;
 }
@@ -103,6 +139,7 @@ export function deserializeScene(json: string): SceneDocument {
       schemaVersion: VISION3D_SCHEMA_VERSION,
       dataMode: 'simulation',
       showLabels: true,
+      connections: [],
     };
     if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
     return migrated;

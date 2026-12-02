@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineMetrics, SceneEngine, TransformMode } from '../engine/SceneEngine';
-import { createDefaultScene, createEmptyScene, createSceneObject, type EquipmentType, type SceneBinding, type SceneBindingProperty, type SceneDocument, type SceneObjectDocument } from '../scene/SceneDocument';
-import { deserializeScene, serializeScene } from '../scene/SceneSerializer';
+import { createDefaultScene, createEmptyScene, createSceneObject, type EquipmentType, type SceneBinding, type SceneBindingProperty, type SceneConnection, type SceneDocument, type SceneObjectDocument } from '../scene/SceneDocument';
+import { deserializeScene, serializeScene, validateSceneDocument } from '../scene/SceneSerializer';
 import { createMockSceneSamples } from '../data/MockDataProvider';
 import { PiPointSearch } from '../../pi/PiPointSearch';
 import { createPiPointBinding } from '../../pi/piPointBinding';
@@ -10,6 +10,8 @@ import { DataSubscriptionManager } from '../data/DataSubscriptionManager';
 import { valueToDisplayText } from '../data/DataNormalizer';
 import { EQUIPMENT_CATEGORIES, EQUIPMENT_REGISTRY, filterEquipmentDefinitions, type EquipmentCategory } from '../equipment/EquipmentRegistry';
 import { createSceneExample, SCENE_EXAMPLES, type SceneExampleId } from '../scene/SceneExamples';
+import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
+import { EQUIPMENT_MATERIALS } from '../equipment/MaterialLibrary';
 
 const STORAGE_KEY = 'pims-vision-3d-scene-v1';
 const definitionFor = (type: EquipmentType) => EQUIPMENT_REGISTRY.get(type)!;
@@ -66,7 +68,7 @@ export function Vision3DEditor({ theme }: Props) {
   const importRef = useRef<HTMLInputElement>(null);
   const [scene, setScene] = useState<SceneDocument>(initialScene);
   const [selectedId, setSelectedId] = useState<string>();
-  const [metrics, setMetrics] = useState<EngineMetrics>({ fps: 0, objectCount: 0, drawCalls: 0 });
+  const [metrics, setMetrics] = useState<EngineMetrics>({ fps: 0, frameTimeMs: 0, objectCount: 0, drawCalls: 0, triangles: 0, geometries: 0, materials: 0 });
   const [simulation, setSimulation] = useState({ playing: true, speed: 1, temperature: 840, failed: false, level: 50, flowRate: 20, valveOpening: 40, pistonExtension: 0.45, fanSpeed: 0.8, pressure: 6, bridgePosition: 0, trolleyPosition: 0, hookHeight: 0.5, loadWeight: 0, signalState: 'green', badQuality: false, disconnected: false });
   const dataMode = scene.dataMode ?? 'simulation';
   const [onlineSamples, setOnlineSamples] = useState<Record<string, ReturnType<typeof createMockSceneSamples>[string]>>({});
@@ -87,6 +89,9 @@ export function Vision3DEditor({ theme }: Props) {
   const [bindingField, setBindingField] = useState('lineSpeed');
   const [equipmentSearch, setEquipmentSearch] = useState('');
   const [equipmentCategory, setEquipmentCategory] = useState<EquipmentCategory | 'all'>('all');
+  const [connectionFrom, setConnectionFrom] = useState('');
+  const [connectionTo, setConnectionTo] = useState('');
+  const [editingConnectionId, setEditingConnectionId] = useState<string>();
   const [favorites, setFavorites] = useState<EquipmentType[]>(() => { try { return JSON.parse(localStorage.getItem('pims-vision-3d-favorites') ?? '[]') as EquipmentType[]; } catch { return []; } });
   const [showFavorites, setShowFavorites] = useState(false);
   const [message, setMessage] = useState('');
@@ -100,6 +105,7 @@ export function Vision3DEditor({ theme }: Props) {
   const sceneBindings = useMemo(() => scene.objects.flatMap((object) => object.bindings), [scene.objects]);
   const bindingSignature = useMemo(() => JSON.stringify(sceneBindings), [sceneBindings]);
   const objectSignature = useMemo(() => scene.objects.map((object) => object.id).join('|'), [scene.objects]);
+  const connectionSignature = JSON.stringify(scene.connections ?? []);
   const displayedSamples = dataMode === 'simulation' ? Object.values(samples) : Object.values(onlineSamples);
   const validSampleCount = displayedSamples.filter((sample) => sample.updateState === 'current' && sample.quality === 'good').length;
   const unknownQualityCount = displayedSamples.filter((sample) => sample.updateState === 'current' && sample.quality === 'unknown').length;
@@ -128,7 +134,6 @@ export function Vision3DEditor({ theme }: Props) {
   }, [bindingSignature, dataMode, historicalAt, scene.pollingIntervalMs]);
 
   useEffect(() => {
-    if (scene.showLabels === false) {return undefined;}
     let frameId = 0;
     let lastUpdate = 0;
     const updateOverlayPositions = (time: number) => {
@@ -137,7 +142,7 @@ export function Vision3DEditor({ theme }: Props) {
         const viewport = canvasRef.current;
         if (root && viewport) {
           const placed: Array<{ left: number; top: number; right: number; bottom: number }> = [];
-          root.querySelectorAll<HTMLElement>('[data-vision3d-label]').forEach((label) => {
+          if (scene.showLabels !== false) {root.querySelectorAll<HTMLElement>('[data-vision3d-label]').forEach((label) => {
             const id = label.dataset.vision3dLabel;
             const projected = id ? engineRef.current?.getOverlayPosition(id) : undefined;
             if (!projected?.visible) {label.style.display = 'none'; return;}
@@ -161,6 +166,15 @@ export function Vision3DEditor({ theme }: Props) {
             placed.push(rect);
             label.style.left = `${position.x}px`;
             label.style.top = `${position.y}px`;
+          });}
+          root.querySelectorAll<SVGLineElement>('[data-vision3d-connection]').forEach((line) => {
+            const connection = (scene.connections ?? []).find((item) => item.id === line.dataset.vision3dConnection);
+            const from = connection && engineRef.current?.getPortOverlayPosition(connection.from.objectId, connection.from.portId);
+            const to = connection && engineRef.current?.getPortOverlayPosition(connection.to.objectId, connection.to.portId);
+            if (!from?.visible || !to?.visible) {line.style.display = 'none'; return;}
+            line.style.display = 'block';
+            line.setAttribute('x1', String(from.x)); line.setAttribute('y1', String(from.y));
+            line.setAttribute('x2', String(to.x)); line.setAttribute('y2', String(to.y));
           });
         }
         lastUpdate = time;
@@ -169,7 +183,7 @@ export function Vision3DEditor({ theme }: Props) {
     };
     frameId = requestAnimationFrame(updateOverlayPositions);
     return () => cancelAnimationFrame(frameId);
-  }, [objectSignature, scene.showLabels]);
+  }, [objectSignature, connectionSignature, scene.connections, scene.showLabels]);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -251,7 +265,7 @@ export function Vision3DEditor({ theme }: Props) {
   const deleteSelected = () => {
     if (!selected) {return;}
     engineRef.current?.remove(selected.id);
-    setScene((current) => ({ ...current, objects: current.objects.filter((object) => object.id !== selected.id) }));
+    setScene((current) => ({ ...current, objects: current.objects.filter((object) => object.id !== selected.id), connections: (current.connections ?? []).filter((connection) => connection.from.objectId !== selected.id && connection.to.objectId !== selected.id) }));
     setSelectedId(undefined);
   };
 
@@ -345,6 +359,41 @@ export function Vision3DEditor({ theme }: Props) {
     updateSelected({ bindings: selected.bindings.filter((item) => item !== binding) });
   };
 
+  const connectionPortOptions = scene.objects.flatMap((object) => (definitionFor(object.type).ports ?? []).map((port) => ({
+    value: JSON.stringify([object.id, port.id]), label: `${object.name} · ${port.label}`,
+  })));
+  const saveConnection = () => {
+    let fromParts: [string, string]; let toParts: [string, string];
+    try {fromParts = JSON.parse(connectionFrom) as [string, string]; toParts = JSON.parse(connectionTo) as [string, string];}
+    catch {setMessage('Selecione duas portas de conexão.'); return;}
+    if (fromParts.length !== 2 || toParts.length !== 2 || fromParts[0] === toParts[0]) {setMessage('Uma conexão deve ligar portas de dois equipamentos diferentes.'); return;}
+    const fromObject = scene.objects.find((object) => object.id === fromParts[0]);
+    const toObject = scene.objects.find((object) => object.id === toParts[0]);
+    const fromPort = fromObject && definitionFor(fromObject.type).ports?.find((port) => port.id === fromParts[1]);
+    const toPort = toObject && definitionFor(toObject.type).ports?.find((port) => port.id === toParts[1]);
+    if (!fromObject || !toObject || !fromPort || !toPort) {setMessage('Uma das portas selecionadas não existe mais.'); return;}
+    const compatibility = evaluatePortCompatibility(fromPort, toPort);
+    if (compatibility.status === 'incompatible') {setMessage(`Conexão incompatível: ${compatibility.reason}.`); return;}
+    const connection: SceneConnection = {
+      id: editingConnectionId ?? `connection-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      from: { objectId: fromParts[0], portId: fromParts[1] }, to: { objectId: toParts[0], portId: toParts[1] },
+    };
+    const nextConnections = [...(scene.connections ?? []).filter((item) => item.id !== editingConnectionId), connection];
+    if (!validateSceneDocument({ ...scene, connections: nextConnections })) {setMessage('Conexão duplicada ou referência inválida.'); return;}
+    setScene((current) => ({ ...current, connections: nextConnections }));
+    setEditingConnectionId(undefined); setConnectionFrom(''); setConnectionTo('');
+    setMessage(compatibility.status === 'adapter-required' ? 'Conexão salva; os diâmetros exigem adaptador. Nenhum valor físico é propagado.' : 'Conexão salva. Nenhum valor físico é propagado.');
+  };
+  const editConnection = (connection: SceneConnection) => {
+    setEditingConnectionId(connection.id);
+    setConnectionFrom(JSON.stringify([connection.from.objectId, connection.from.portId]));
+    setConnectionTo(JSON.stringify([connection.to.objectId, connection.to.portId]));
+  };
+  const removeConnection = (id: string) => {
+    setScene((current) => ({ ...current, connections: (current.connections ?? []).filter((connection) => connection.id !== id) }));
+    if (editingConnectionId === id) {setEditingConnectionId(undefined); setConnectionFrom(''); setConnectionTo('');}
+  };
+
   const setDataMode = (nextMode: 'simulation' | 'online' | 'historical') => {
     setScene((current) => ({ ...current, dataMode: nextMode }));
     if (nextMode === 'simulation') {setDataError('');}
@@ -421,6 +470,9 @@ export function Vision3DEditor({ theme }: Props) {
         </aside>
         <section style={ui.canvas} aria-label="Viewport 3D">
           <div ref={canvasRef} style={{ position: 'absolute', inset: 0 }} />
+          <svg aria-label="Ligações entre portas" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible', pointerEvents: 'none' }}>
+            {(scene.connections ?? []).map((connection) => <line key={connection.id} data-vision3d-connection={connection.id} x1="0" y1="0" x2="0" y2="0" style={{ display: 'none' }} stroke="#54c6dd" strokeWidth="2.5" strokeDasharray="7 4"><title>Ligação visual sem propagação de valores</title></line>)}
+          </svg>
           <div aria-label="Etiquetas dos equipamentos" style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
             {scene.showLabels !== false && scene.objects.map((object) => <div key={object.id} data-vision3d-label={object.id} style={{ display: 'none', position: 'absolute', maxWidth: 190, transform: 'translate(-50%, -100%)', padding: '5px 7px', border: '1px solid rgba(125,164,190,.6)', borderRadius: 4, color: '#e6edf2', background: 'rgba(16,26,35,.88)', fontSize: 10, lineHeight: 1.35, whiteSpace: 'nowrap' }}><strong>{object.name}</strong>{object.bindings.slice(0, 3).map((binding) => { const sample = (dataMode === 'simulation' ? samples : onlineSamples)[binding.field]; return <div key={`${binding.property}-${binding.field}`} title={`Qualidade ${sample?.quality ?? 'desconhecida'} · Timestamp ${sample?.timestamp ?? 'indisponível'}`}>{binding.source?.pointName ?? binding.field}: {valueToDisplayText(sample, 1)} · Q {sample?.quality ?? 'unknown'}</div>; })}</div>)}
           </div>
@@ -433,12 +485,25 @@ export function Vision3DEditor({ theme }: Props) {
         </section>
         <aside style={{ ...ui.rightPanel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, right: 0, zIndex: 3, width: compact ? 'min(280px, 78vw)' : 270, display: (editMode || selected) && (!compact || showInspectorPanel || !editMode) ? 'block' : 'none' }} aria-label="Propriedades e simulação">
           <h2 style={ui.title}>Inspeção</h2>
+          {editMode && <section aria-label="Editor de conexões" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}` }}>
+            <h3 style={ui.title}>Conexões ({(scene.connections ?? []).length})</h3>
+            <label style={ui.field}>Porta inicial<select aria-label="Porta inicial" style={ui.input} value={connectionFrom} onChange={(event) => setConnectionFrom(event.currentTarget.value)}><option value="">Selecione equipamento e porta</option>{connectionPortOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+            <label style={ui.field}>Porta final<select aria-label="Porta final" style={ui.input} value={connectionTo} onChange={(event) => setConnectionTo(event.currentTarget.value)}><option value="">Selecione equipamento e porta</option>{connectionPortOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+            <div style={{ display: 'flex', gap: 5, marginBottom: 8 }}><button type="button" style={ui.button} onClick={saveConnection}>{editingConnectionId ? 'Salvar edição' : 'Conectar portas'}</button>{editingConnectionId && <button type="button" style={ui.button} onClick={() => {setEditingConnectionId(undefined); setConnectionFrom(''); setConnectionTo('');}}>Cancelar</button>}</div>
+            <p style={{ margin: '5px 0 8px', color: dark ? '#91a5b2' : '#637682' }}>As ligações são visuais e ficam no JSON da cena. Não propagam vazão, pressão nem comandos.</p>
+            {(scene.connections ?? []).map((connection) => {
+              const from = scene.objects.find((object) => object.id === connection.from.objectId);
+              const to = scene.objects.find((object) => object.id === connection.to.objectId);
+              return <div key={connection.id} style={{ display: 'flex', gap: 5, alignItems: 'center', marginBottom: 5 }}><button type="button" style={{ ...ui.rowButton, flex: 1, margin: 0 }} aria-label={`Editar conexão ${from?.name ?? 'ausente'} para ${to?.name ?? 'ausente'}`} onClick={() => editConnection(connection)}>{from?.name ?? 'Equipamento ausente'}:{connection.from.portId} ↔ {to?.name ?? 'Equipamento ausente'}:{connection.to.portId}</button><button type="button" style={ui.button} aria-label="Remover conexão" onClick={() => removeConnection(connection.id)}>×</button></div>;
+            })}
+          </section>}
           {selected ? <>
             <label style={ui.field}>Nome<input style={ui.input} value={selected.name} maxLength={120} onChange={(event) => updateSelected({ name: event.currentTarget.value })} /></label>
             <div style={{ ...ui.field, marginBottom: 12 }}><strong>{definitionFor(selected.type).label}</strong><span>{definitionFor(selected.type).description}</span></div>
             {definitionFor(selected.type).properties.length > 0 && <fieldset style={{ margin: '10px 0', padding: 8, border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}><legend>Geometria e propriedades</legend>{definitionFor(selected.type).properties.map((property) => <label key={property.id} style={ui.field}>{property.label}{property.unit ? ` (${property.unit})` : ''}<input aria-label={property.label} type="number" min={property.min} max={property.max} step="any" style={ui.input} value={Number(selected.parameters?.[property.id] ?? ((property.min + property.max) / 2))} onChange={(event) => { const value = Number(event.currentTarget.value); if (Number.isFinite(value) && value >= property.min && value <= property.max) {updateSelected({ parameters: { ...selected.parameters, [property.id]: value } });} }} /></label>)}</fieldset>}
             {definitionFor(selected.type).ports && <details><summary>Portas de conexão (visualização)</summary>{definitionFor(selected.type).ports!.map((port) => <div key={port.id} style={{ ...ui.field, marginTop: 5 }}>{port.label} · {port.kind} · XYZ {port.position.map((part) => part.toFixed(2)).join(', ')}{port.diameter ? ` · Ø ${port.diameter} m ilustrativo` : ''}</div>)}</details>}
-            <label style={ui.field}>Material e cor<input type="color" style={{ ...ui.input, height: 34, padding: 2 }} value={selected.color} onChange={(event) => updateSelected({ color: event.currentTarget.value })} /></label>
+            <label style={ui.field}>Biblioteca de materiais<select aria-label="Material" style={ui.input} value={selected.materialPreset ?? 'painted-steel'} onChange={(event) => updateSelected({ materialPreset: event.currentTarget.value as SceneObjectDocument['materialPreset'] })}>{EQUIPMENT_MATERIALS.map((material) => <option key={material.id} value={material.id}>{material.label}</option>)}</select></label>
+            <label style={ui.field}>Cor de base<input aria-label="Cor de base" type="color" style={{ ...ui.input, height: 34, padding: 2 }} value={selected.color} onChange={(event) => updateSelected({ color: event.currentTarget.value })} /></label>
             {(['position', 'rotation', 'scale'] as const).map((property) => <fieldset key={property} style={{ margin: '10px 0', padding: '8px 7px', border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}><legend style={{ color: dark ? '#aebdca' : '#586a75' }}>{property === 'position' ? 'Posição XYZ' : property === 'rotation' ? 'Rotação XYZ' : 'Escala XYZ'}</legend><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>{(['x', 'y', 'z'] as const).map((axis) => <label key={axis} style={ui.field}>{axis.toUpperCase()}<input style={ui.input} type="number" step={property === 'rotation' ? 0.1 : 0.1} value={Number(selected[property][axis].toFixed(3))} onChange={(event) => updateSelected({ [property]: { ...selected[property], [axis]: Number(event.currentTarget.value) } } as Partial<SceneObjectDocument>)} /></label>)}</div></fieldset>)}
             <div style={{ display: 'flex', gap: 6 }}><button type="button" style={ui.button} onClick={duplicateSelected}>Duplicar</button><button type="button" style={{ ...ui.button, color: '#ff9e94' }} onClick={deleteSelected}>Excluir</button></div>
             <h3 style={{ ...ui.title, marginTop: 18 }}>Vínculos de animação</h3>
@@ -476,7 +541,7 @@ export function Vision3DEditor({ theme }: Props) {
           <div style={{ display: 'flex', gap: 6 }}><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: true }))}>Simular falha</button><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: false }))}>Normalizar</button></div></>}
         </aside>
       </div>
-      <footer style={ui.status}><span>Objetos: {metrics.objectCount}</span><span style={{ marginLeft: 12 }}>Bindings: {sceneBindings.length}</span><span style={{ marginLeft: 12 }}>Tags únicas: {new Set(sceneBindings.filter((binding) => binding.source).map((binding) => `${binding.source?.dataSourceUid}/${binding.source?.serverPath}/${binding.source?.pointName}`)).size}</span><span style={{ marginLeft: 12 }}>Válidos: {validSampleCount}</span><span style={{ marginLeft: 12 }}>Qualidade desconhecida: {unknownQualityCount}</span><span style={{ marginLeft: 12 }}>Inválidos: {invalidSampleCount}</span><span style={{ marginLeft: 12 }}>Desatualizados: {staleSampleCount}</span><span style={{ marginLeft: 12 }}>Origem: {dataMode === 'simulation' ? 'fictícia' : 'PI/Grafana'}</span><span style={{ marginLeft: 12 }}>Atualização: {lastSampleUpdate ? new Date(lastSampleUpdate).toLocaleTimeString() : '—'}</span><span style={{ marginLeft: 12 }}>FPS: {metrics.fps}</span><span style={{ marginLeft: 12 }}>Draw calls: {metrics.drawCalls}</span><span style={{ marginLeft: 12 }}>{dataError || message || 'Editor visual • Three.js/WebGL'}</span></footer>
+      <footer style={ui.status}><span>Objetos: {metrics.objectCount}</span><span style={{ marginLeft: 12 }}>Bindings: {sceneBindings.length}</span><span style={{ marginLeft: 12 }}>Tags únicas: {new Set(sceneBindings.filter((binding) => binding.source).map((binding) => `${binding.source?.dataSourceUid}/${binding.source?.serverPath}/${binding.source?.pointName}`)).size}</span><span style={{ marginLeft: 12 }}>Válidos: {validSampleCount}</span><span style={{ marginLeft: 12 }}>Qualidade desconhecida: {unknownQualityCount}</span><span style={{ marginLeft: 12 }}>Inválidos: {invalidSampleCount}</span><span style={{ marginLeft: 12 }}>Desatualizados: {staleSampleCount}</span><span style={{ marginLeft: 12 }}>Origem: {dataMode === 'simulation' ? 'fictícia' : 'PI/Grafana'}</span><span style={{ marginLeft: 12 }}>Atualização: {lastSampleUpdate ? new Date(lastSampleUpdate).toLocaleTimeString() : '—'}</span><span style={{ marginLeft: 12 }}>FPS: {metrics.fps}</span><span style={{ marginLeft: 12 }}>Frame: {metrics.frameTimeMs.toFixed(1)} ms</span>{metrics.firstRenderMs !== undefined && <span style={{ marginLeft: 12 }}>1º frame: {metrics.firstRenderMs.toFixed(0)} ms</span>}<span style={{ marginLeft: 12 }}>Draw calls: {metrics.drawCalls}</span><span style={{ marginLeft: 12 }}>Triângulos: {metrics.triangles}</span><span style={{ marginLeft: 12 }}>Geometrias: {metrics.geometries}</span><span style={{ marginLeft: 12 }}>Materiais: {metrics.materials}</span>{metrics.heapBytes !== undefined && <span style={{ marginLeft: 12 }}>Heap JS: {(metrics.heapBytes / 1024 / 1024).toFixed(1)} MiB</span>}<span style={{ marginLeft: 12 }}>{dataError || message || 'Editor visual • Three.js/WebGL'}</span></footer>
     </div>
   );
 }

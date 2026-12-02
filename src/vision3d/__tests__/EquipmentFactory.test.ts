@@ -89,4 +89,21 @@ describe('vision3d procedural equipment', () => {
     expect(dispose).not.toHaveBeenCalled();
     dispose.mockRestore();
   });
+
+  it('applies the selected material finish and keeps it in the scene document', () => {
+    const document = createSceneObject('centrifugalPump', 1);
+    document.materialPreset = 'stainless-steel';
+    const group = createEquipmentMesh(document);
+    const material = group.children.find((child) => (child as THREE.Mesh).isMesh) as THREE.Mesh;
+    expect((material.material as THREE.MeshStandardMaterial).metalness).toBe(0.9);
+    expect((material.material as THREE.MeshStandardMaterial).roughness).toBe(0.22);
+    const restored = deserializeScene(serializeScene({ ...createEmptyScene(), objects: [document] }));
+    expect(restored.objects[0].materialPreset).toBe('stainless-steel');
+    group.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      mesh.geometry?.dispose();
+      if (Array.isArray(mesh.material)) {mesh.material.forEach((item) => item.dispose());}
+      else {mesh.material?.dispose();}
+    });
+  });
 });

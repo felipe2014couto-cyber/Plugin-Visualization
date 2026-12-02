@@ -4,7 +4,7 @@
 
 ## Fluxo
 
-1. `SceneSerializer` valida importação/exportação contra schema versão 2, migra cenas da versão 1 sem descartar objetos/bindings, limita a 500 objetos e 5 MB.
+1. `SceneSerializer` valida importação/exportação contra schema versão 2, migra cenas da versão 1 sem descartar objetos/bindings, valida referências de portas/conexões, limita a 500 objetos e 5 MB. `connections` é opcional para preservar documentos v2 anteriores.
 2. `SceneEngine` cria um renderer para o elemento host, câmera, luzes, helpers, controles e objetos.
 3. `EquipmentFactory` monta geometrias independentes por equipamento.
 4. `MockDataProvider` fornece amostras locais; `GrafanaDataAdapter` reutiliza `getPiPointsCurrentValues` e `getPiTrendsHistoryForRange` de `src/pi/piDataSource.ts`, resolvendo o datasource/permissões no Grafana existente. `DataNormalizer` conserva tipo, qualidade desconhecida e ausência.
@@ -15,13 +15,15 @@ Não há `eval`, iframe ou carregamento de código customizado. Importação de 
 
 ## Persistência
 
-Exportar/importar JSON funciona sem backend. **Salvar local** mantém a cena no `localStorage` do navegador, separada por perfil/navegador. Persistência no backend de displays, migração de formatos antigos e compartilhamento de cenas 3D ficam para fase posterior.
+Exportar/importar JSON funciona sem backend e inclui as ligações visuais. **Salvar local** mantém a cena no `localStorage` do navegador, separada por perfil/navegador. Persistência no backend de displays, migração de formatos antigos e compartilhamento de cenas 3D ficam para fase posterior.
 
 ## Dados
 
 `DataSample` mantém valor original, tipo, unidade, timestamp, timestamp de consulta, qualidade, estado, origem e diagnóstico. Online e Histórico reutilizam a infraestrutura PI existente em modo somente leitura. O projeto não possui endpoint de amostra de datasource Grafana genérico separado; a pesquisa PI existente usa o datasource PI configurado.
+
+Ligações são metadados da cena e linhas visuais entre portas projetadas. Não alimentam o `DataSubscriptionManager` nem simulam continuidade hidráulica/mecânica; apenas bindings explícitos alteram atributos de um equipamento.
 # Biblioteca industrial (Fase 3)
 
-`equipment/EquipmentRegistry.ts` centraliza os 30 tipos, categorias, limites configuráveis, propriedades vinculáveis, animações e portas. O inspetor e a pesquisa da biblioteca são gerados a partir deste registro. `EquipmentFactory.ts` cria geometrias procedurais em famílias reutilizadas, e o `SceneEngine` atualiza os atributos vinculados sem consultas de dados no frame gráfico. Materiais e geometrias permanecem próprios de cada equipamento para permitir descarte isolado.
+`equipment/EquipmentRegistry.ts` centraliza os 30 tipos, categorias, limites configuráveis, propriedades vinculáveis, animações e portas. O inspetor e a pesquisa da biblioteca são gerados a partir deste registro. `MaterialLibrary.ts` fornece presets de acabamento independentes da cor base. `EquipmentFactory.ts` cria geometrias procedurais em famílias reutilizadas, e o `SceneEngine` atualiza os atributos vinculados sem consultas de dados no frame gráfico. Materiais e geometrias permanecem próprios de cada equipamento para permitir descarte isolado.
 
-As novas propriedades são campos declarativos de `SceneBindingProperty` e são checadas pelo BindingEngine e serializer. A versão do schema continua 2: `parameters` é opcional e preserva cenas antigas; os novos tipos passam a ser aceitos no schema atual. Nenhuma expressão executável ou referência a objetos internos do Three.js é aceita pelo documento.
+As propriedades de equipamento são campos declarativos de `SceneBindingProperty` e são checadas pelo BindingEngine e serializer. A versão do schema continua 2: `parameters`, `materialPreset` e `connections` são opcionais para preservar cenas anteriores; os novos tipos passam a ser aceitos no schema atual. Nenhuma expressão executável ou referência a objetos internos do Three.js é aceita pelo documento.

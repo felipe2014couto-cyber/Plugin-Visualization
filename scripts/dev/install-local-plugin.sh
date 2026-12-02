@@ -47,6 +47,13 @@ if [[ ! -s "$dist/module.js" || ! -s "$dist/plugin.json" || ! -s "$dist/pims-dis
   echo 'Build the app, public panel, and backend first with scripts/dev/build-plugin.sh.' >&2
   exit 1
 fi
+panel_source_manifest="$dist/pims-display-preview-panel/plugin.json"
+panel_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$panel_source_manifest")"
+panel_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("info", {}).get("version", ""))' "$panel_source_manifest")"
+if [[ -z "$panel_id" || "$panel_id" == "$plugin_id" || -z "$panel_version" ]]; then
+  echo 'The public panel manifest has a missing/conflicting ID or version.' >&2
+  exit 1
+fi
 backend="$dist/gpx_pims_vision_app_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m)"
 case "$(uname -s):$(uname -m)" in
   Linux:x86_64) backend="$dist/gpx_pims_vision_app_linux_amd64" ;;
@@ -62,6 +69,12 @@ fi
 python3 "$project_root/scripts/dev/validate-build.py" verify --root "$project_root"
 if [[ "$plugin_dir" != /* || "$plugin_dir" == *'/../'* || -L "$plugin_dir" || "$(basename "$plugin_dir")" != "$plugin_id" ]]; then
   echo 'GRAFANA_PLUGIN_DIR must be an absolute local directory and cannot be a symlink.' >&2
+  exit 1
+fi
+parent_dir="$(dirname "$plugin_dir")"
+panel_dir="${GRAFANA_PUBLIC_PANEL_DIR:-$parent_dir/$panel_id}"
+if [[ "$panel_dir" != /* || "$(basename "$panel_dir")" != "$panel_id" || -L "$panel_dir" || "$panel_dir" == "$plugin_dir" || "$panel_dir" == "$plugin_dir"/* ]]; then
+  echo 'GRAFANA_PUBLIC_PANEL_DIR must be an independent plugin directory, outside the app directory.' >&2
   exit 1
 fi
 if [[ -f "$plugin_dir/plugin.json" ]]; then
@@ -83,6 +96,20 @@ else
 fi
 if ! curl -fsS --max-time 5 "$grafana_url/api/health" >/dev/null; then
   echo "Local Grafana health check failed at $grafana_url." >&2
+  exit 1
+fi
+verify_public_panel() {
+  local expected_hash served_hash
+  [[ -f "$panel_dir/plugin.json" && -s "$panel_dir/module.js" && ! -L "$panel_dir" ]] || return 1
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("id")==sys.argv[2] and d.get("info",{}).get("version")==sys.argv[3] else 1)' "$panel_dir/plugin.json" "$panel_id" "$panel_version" || return 1
+  grafana_verify_manifest "$grafana_url" "$panel_id" "$panel_version" || return 1
+  expected_hash="$(sha256sum "$dist/pims-display-preview-panel/module.js" | awk '{print $1}')"
+  [[ "$(sha256sum "$panel_dir/module.js" | awk '{print $1}')" == "$expected_hash" ]] || return 1
+  served_hash="$(curl -fsS --max-time 10 "$grafana_url/public/plugins/$panel_id/module.js" | sha256sum | awk '{print $1}')"
+  [[ "$served_hash" == "$expected_hash" ]]
+}
+if ! verify_public_panel; then
+  echo "The independent public panel $panel_id at $panel_dir must match build version $panel_version before app installation." >&2
   exit 1
 fi
 if [[ "$restart_service" == 1 ]]; then
@@ -120,13 +147,14 @@ PY
   fi
 fi
 
-parent_dir="$(dirname "$plugin_dir")"
 backup_root="${GRAFANA_PLUGIN_BACKUP_DIR:-${parent_dir}-backups/$plugin_id}"
 if [[ "$backup_root" != /* || "$backup_root" == "$parent_dir"/* ]]; then
   echo 'GRAFANA_PLUGIN_BACKUP_DIR must be an absolute directory outside the Grafana plugin scan directory.' >&2
   exit 1
 fi
 mkdir -p "$parent_dir"
+grafana_assert_plugin_copy_locations "$parent_dir" "$panel_id" \
+  "$panel_dir/plugin.json" "$plugin_dir/$panel_id/plugin.json"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$backup_root"
 parent_real="$(realpath -e "$parent_dir")"
@@ -160,6 +188,7 @@ if [[ -d "$plugin_dir" ]]; then
 fi
 
 cp -R "$dist"/. "$stage"/
+grafana_remove_nested_public_panel "$stage" "$dist/pims-display-preview-panel/plugin.json" "$plugin_id"
 chown -R "$service_user:$service_group" "$stage"
 if [[ "$had_previous" == 1 ]]; then mv "$plugin_dir" "$backup_root/$stamp"; fi
 if ! mv "$stage" "$plugin_dir"; then
@@ -190,13 +219,6 @@ verify_installed_bundle() {
   expected_hash="$(sha256sum "$dist/module.js" | awk '{print $1}')"
   served_hash="$(curl -fsS --max-time 10 "$local_url" | sha256sum | awk '{print $1}')"
   [[ "$served_hash" == "$expected_hash" ]]
-}
-verify_public_panel() {
-  local expected_panel_id
-  expected_panel_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$dist/pims-display-preview-panel/plugin.json")"
-  [[ -n "$expected_panel_id" ]] || return 1
-  curl -fsS --max-time 10 "$grafana_url/public/plugins/$expected_panel_id/plugin.json" \
-    | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("id")==sys.argv[1] else 1)' "$expected_panel_id"
 }
 verify_backend_installed() {
   local name

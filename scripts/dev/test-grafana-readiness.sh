@@ -67,6 +67,37 @@ grafana_verify_hash "$expected_file" "$actual_file" || fail 'matching backend ha
 printf 'tampered\n' >"$actual_file"
 if grafana_verify_hash "$expected_file" "$actual_file"; then fail 'backend hash mismatch'; fi
 
+panel_source="$tmp/panel-source.json"
+printf '{"id":"pims-display-preview-panel"}\n' >"$panel_source"
+panel_stage="$tmp/app-stage"
+mkdir -p "$panel_stage/pims-display-preview-panel"
+cp "$panel_source" "$panel_stage/pims-display-preview-panel/plugin.json"
+grafana_remove_nested_public_panel "$panel_stage" "$panel_source" pims-vision-app >/dev/null \
+  || fail 'identified child plugin exclusion'
+[[ ! -e "$panel_stage/pims-display-preview-panel" ]] || fail 'nested child plugin remains'
+mkdir -p "$panel_stage/unexpected-child"
+printf '{"id":"unexpected-child"}\n' >"$panel_stage/unexpected-child/plugin.json"
+if grafana_remove_nested_public_panel "$panel_stage" "$panel_source" pims-vision-app >/dev/null 2>&1; then fail 'unknown nested plugin must be preserved and rejected'; fi
+[[ -f "$panel_stage/unexpected-child/plugin.json" ]] || fail 'unrecognized staged plugin was removed'
+rm -rf -- "$panel_stage/unexpected-child"
+
+plugin_scan="$tmp/plugin-scan"
+mkdir -p "$plugin_scan/pims-vision-app/pims-display-preview-panel" "$plugin_scan/pims-display-preview-panel"
+cp "$panel_source" "$plugin_scan/pims-vision-app/pims-display-preview-panel/plugin.json"
+cp "$panel_source" "$plugin_scan/pims-display-preview-panel/plugin.json"
+grafana_assert_plugin_copy_locations "$plugin_scan" pims-display-preview-panel \
+  "$plugin_scan/pims-display-preview-panel/plugin.json" \
+  "$plugin_scan/pims-vision-app/pims-display-preview-panel/plugin.json" \
+  || fail 'known independent and nested duplicate identification'
+mkdir -p "$plugin_scan/unexpected/panel-copy"
+cp "$panel_source" "$plugin_scan/unexpected/panel-copy/plugin.json"
+if grafana_assert_plugin_copy_locations "$plugin_scan" pims-display-preview-panel \
+  "$plugin_scan/pims-display-preview-panel/plugin.json" \
+  "$plugin_scan/pims-vision-app/pims-display-preview-panel/plugin.json" >/dev/null 2>&1; then
+  fail 'unknown plugin copy location should be rejected'
+fi
+[[ -f "$plugin_scan/pims-display-preview-panel/plugin.json" ]] || fail 'independent panel copy was not preserved'
+
 rollback_mode=ok
 rollback_ready=1
 mock_version=0.1.10

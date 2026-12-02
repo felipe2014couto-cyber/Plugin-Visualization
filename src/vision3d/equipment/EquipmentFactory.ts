@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { EquipmentType, SceneObjectDocument } from '../scene/SceneDocument';
 import { EQUIPMENT_REGISTRY } from './EquipmentRegistry';
+import { EQUIPMENT_MATERIALS } from './MaterialLibrary';
 
 function material(color: string, metalness = 0.72, roughness = 0.34): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, metalness, roughness });
@@ -319,6 +320,17 @@ export function updateEquipmentParameters(group: THREE.Group, document: SceneObj
     else {x *= diameter; z *= diameter;}
   }
   group.scale.set(document.scale.x * x, document.scale.y * y, document.scale.z * z);
+  const preset = EQUIPMENT_MATERIALS.find((item) => item.id === document.materialPreset) ?? EQUIPMENT_MATERIALS[0];
+  group.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || mesh.name.startsWith('connection-port:')) {return;}
+    (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((item) => {
+      if (item instanceof THREE.MeshStandardMaterial) {
+        item.metalness = preset.metalness;
+        item.roughness = preset.roughness;
+      }
+    });
+  });
 }
 
 export function createEquipmentMesh(document: SceneObjectDocument): THREE.Group {

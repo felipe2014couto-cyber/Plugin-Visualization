@@ -10,8 +10,14 @@ export type TransformMode = 'translate' | 'rotate' | 'scale';
 
 export interface EngineMetrics {
   fps: number;
+  frameTimeMs: number;
   objectCount: number;
   drawCalls: number;
+  triangles: number;
+  geometries: number;
+  materials: number;
+  heapBytes?: number;
+  firstRenderMs?: number;
 }
 
 export interface SceneEngineCallbacks {
@@ -48,6 +54,9 @@ export class SceneEngine {
   private lastFrame = 0;
   private fpsFrames = 0;
   private fpsStartedAt = 0;
+  private frameTimeTotal = 0;
+  private firstRenderMs?: number;
+  private readonly createdAt = performance.now();
   private running = false;
   private viewportVisible = true;
   private transformDragging = false;
@@ -149,6 +158,7 @@ export class SceneEngine {
   private frame = (time: number) => {
     if (!this.running || document.hidden || !this.viewportVisible) {return;}
     const delta = this.lastFrame === 0 ? 0 : Math.min((time - this.lastFrame) / 1000, 0.05);
+    if (this.lastFrame !== 0) {this.frameTimeTotal += time - this.lastFrame;}
     this.lastFrame = time;
     this.orbit.update();
     for (const { document: objectDocument, group } of this.objects.values()) {
@@ -182,11 +192,29 @@ export class SceneEngine {
       if (selected) {this.selectionOutline.update(selected);}
     }
     this.renderer.render(this.scene, this.camera);
+    if (this.firstRenderMs === undefined) {this.firstRenderMs = time - this.createdAt;}
     this.fpsFrames += 1;
     if (time - this.fpsStartedAt >= 1000) {
-      this.callbacks.onMetrics({ fps: Math.round(this.fpsFrames * 1000 / Math.max(1, time - this.fpsStartedAt)), objectCount: this.objects.size, drawCalls: this.renderer.info.render.calls });
+      const materials = new Set<THREE.Material>();
+      this.scene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.isMesh) {(Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => materials.add(material));}
+      });
+      const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+      this.callbacks.onMetrics({
+        fps: Math.round(this.fpsFrames * 1000 / Math.max(1, time - this.fpsStartedAt)),
+        frameTimeMs: this.frameTimeTotal / Math.max(1, this.fpsFrames - 1),
+        objectCount: this.objects.size,
+        drawCalls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        geometries: this.renderer.info.memory.geometries,
+        materials: materials.size,
+        ...(memory ? { heapBytes: memory.usedJSHeapSize } : {}),
+        ...(this.firstRenderMs !== undefined ? { firstRenderMs: this.firstRenderMs } : {}),
+      });
       this.fpsFrames = 0;
       this.fpsStartedAt = time;
+      this.frameTimeTotal = 0;
     }
     this.scheduleFrame();
   };
@@ -291,6 +319,20 @@ export class SceneEngine {
     const position = entry.group.getWorldPosition(new THREE.Vector3());
     position.y += 1.2 * Math.max(0.5, entry.group.scale.y);
     position.project(this.camera);
+    const x = (position.x + 1) * width / 2;
+    const y = (1 - position.y) * height / 2;
+    return { x, y, visible: position.z >= -1 && position.z <= 1 && x >= 0 && x <= width && y >= 0 && y <= height };
+  }
+
+  getPortOverlayPosition(objectId: string, portId: string): { x: number; y: number; visible: boolean } | undefined {
+    const entry = this.objects.get(objectId);
+    const marker = entry?.group.getObjectByName(`connection-port:${portId}`);
+    const width = this.host.clientWidth;
+    const height = this.host.clientHeight;
+    if (!entry || !marker || !entry.group.visible || width <= 0 || height <= 0) {return undefined;}
+    this.camera.updateMatrixWorld();
+    entry.group.updateMatrixWorld(true);
+    const position = marker.getWorldPosition(new THREE.Vector3()).project(this.camera);
     const x = (position.x + 1) * width / 2;
     const y = (1 - position.y) * height / 2;
     return { x, y, visible: position.z >= -1 && position.z <= 1 && x >= 0 && x <= width && y >= 0 && y <= height };

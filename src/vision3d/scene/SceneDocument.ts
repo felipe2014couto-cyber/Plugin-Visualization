@@ -1,4 +1,5 @@
 import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
+import type { EquipmentMaterialId } from '../equipment/MaterialLibrary';
 
 export const VISION3D_SCHEMA_VERSION = 2 as const;
 
@@ -54,10 +55,24 @@ export interface SceneObjectDocument {
   rotation: Vector3Value;
   scale: Vector3Value;
   color: string;
+  materialPreset?: EquipmentMaterialId;
   visible: boolean;
   bindings: SceneBinding[];
   /** Ilustrative, bounded equipment-specific values; never industrial control setpoints. */
   parameters?: Record<string, number | string | boolean>;
+}
+
+export interface SceneConnectionEndpoint {
+  objectId: string;
+  portId: string;
+}
+
+/** A visual/document link only; it does not propagate physical values or issue commands. */
+export interface SceneConnection {
+  id: string;
+  from: SceneConnectionEndpoint;
+  to: SceneConnectionEndpoint;
+  label?: string;
 }
 
 export interface SceneDocument {
@@ -77,6 +92,7 @@ export interface SceneDocument {
   pollingIntervalMs?: number;
   showLabels?: boolean;
   objects: SceneObjectDocument[];
+  connections?: SceneConnection[];
 }
 
 export function createSceneObject(type: EquipmentType, index: number): SceneObjectDocument {
@@ -115,6 +131,7 @@ export function createSceneObject(type: EquipmentType, index: number): SceneObje
     rotation: { x: 0, y: 0, z: 0 },
     scale: { x: 1, y: 1, z: 1 },
     color: color[type],
+    materialPreset: 'painted-steel',
     visible: true,
     bindings,
     parameters,
@@ -149,6 +166,7 @@ export function createDefaultScene(): SceneDocument {
     dataMode: 'simulation',
     pollingIntervalMs: 10_000,
     showLabels: true,
+    connections: [],
     objects,
   };
 }
@@ -159,6 +177,7 @@ export function createEmptyScene(): SceneDocument {
     ...template,
     id: `scene-${Date.now().toString(36)}`,
     name: 'Nova cena 3D',
+    connections: [],
     objects: [],
   };
 }

@@ -82,6 +82,57 @@ grafana_verify_hash() {
   [[ "$actual" == "$expected" ]]
 }
 
+grafana_remove_nested_public_panel() {
+  local stage_dir="$1" panel_source_manifest="$2" app_id="$3" expected_panel_id embedded_manifest embedded_panel_id embedded_dir
+  expected_panel_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$panel_source_manifest")" || return 1
+  if [[ -z "$expected_panel_id" || "$expected_panel_id" == "$app_id" ]]; then
+    echo 'Public panel manifest has a missing or conflicting plugin ID.' >&2
+    return 1
+  fi
+  embedded_dir="$stage_dir/$expected_panel_id"
+  embedded_manifest="$embedded_dir/plugin.json"
+  if [[ -e "$embedded_dir" ]]; then
+    if [[ ! -f "$embedded_manifest" ]]; then
+      echo "Refusing to remove unrecognized staged content at $embedded_dir." >&2
+      return 1
+    fi
+    embedded_panel_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$embedded_manifest")" || return 1
+    if [[ "$embedded_panel_id" != "$expected_panel_id" ]]; then
+      echo "Refusing to remove staged child plugin $embedded_panel_id; expected $expected_panel_id." >&2
+      return 1
+    fi
+    if ! rm -rf -- "$embedded_dir"; then
+      echo "Could not remove duplicate child plugin from disposable staging directory: $embedded_dir." >&2
+      return 1
+    fi
+    echo "Excluded nested $expected_panel_id copy from app package; the independent installation is preserved."
+  fi
+  if [[ -n "$(find "$stage_dir" -mindepth 2 -type f -name plugin.json -print -quit)" ]]; then
+    echo 'Unexpected nested plugin manifest remains in the staged app package.' >&2
+    return 1
+  fi
+}
+
+grafana_assert_plugin_copy_locations() {
+  local plugin_root="$1" plugin_id="$2" manifest installed_id allowed path
+  shift 2
+  while IFS= read -r -d '' manifest; do
+    installed_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$manifest")" || {
+      echo "Could not inspect plugin manifest $manifest." >&2
+      return 1
+    }
+    [[ "$installed_id" == "$plugin_id" ]] || continue
+    allowed=0
+    for path in "$@"; do
+      if [[ "$manifest" == "$path" ]]; then allowed=1; break; fi
+    done
+    if (( allowed == 0 )); then
+      echo "Unrecognized duplicate $plugin_id plugin manifest: $manifest" >&2
+      return 1
+    fi
+  done < <(find "$plugin_root" -type f -name plugin.json -print0)
+}
+
 grafana_backend_is_running() {
   local service="$1" plugin_dir="$2" backend_name="$3" cgroup pids pid command_line
   cgroup="$(systemctl show -p ControlGroup --value "$service" 2>/dev/null)" || return 1

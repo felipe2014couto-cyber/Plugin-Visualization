@@ -1,4 +1,4 @@
-import { createDefaultScene, createEmptyScene } from '../scene/SceneDocument';
+import { createDefaultScene, createEmptyScene, createSceneObject } from '../scene/SceneDocument';
 import { deserializeScene, serializeScene, validateSceneDocument } from '../scene/SceneSerializer';
 
 describe('vision3d scene documents', () => {
@@ -35,5 +35,29 @@ describe('vision3d scene documents', () => {
     expect(() => deserializeScene('{"schemaVersion":1,"javascript":"alert(1)"}')).toThrow('Schema');
     expect(() => deserializeScene('{')).toThrow('JSON válido');
     expect(() => deserializeScene(' '.repeat(5_000_001))).toThrow('5 MB');
+  });
+
+  it('persists compatible equipment connections and validates endpoint references', () => {
+    const scene = createEmptyScene();
+    const pump = createSceneObject('centrifugalPump', 1);
+    const pipe = createSceneObject('straightPipe', 1);
+    pump.id = 'pump-1'; pipe.id = 'pipe-1';
+    scene.objects = [pump, pipe];
+    scene.connections = [{ id: 'link-1', from: { objectId: pump.id, portId: 'outlet' }, to: { objectId: pipe.id, portId: 'inlet' } }];
+    const restored = deserializeScene(serializeScene(scene));
+    expect(restored.connections).toEqual(scene.connections);
+    expect(validateSceneDocument({ ...scene, connections: [{ ...scene.connections[0], from: { objectId: 'missing', portId: 'outlet' } }] })).toBe(false);
+    expect(validateSceneDocument({ ...scene, connections: [{ ...scene.connections[0], to: { objectId: 'pipe-1', portId: 'missing' } }] })).toBe(false);
+    expect(validateSceneDocument({ ...scene, connections: [...scene.connections, { ...scene.connections[0], id: 'link-2', from: scene.connections[0].to, to: scene.connections[0].from }] })).toBe(false);
+  });
+
+  it('rejects connections across incompatible port kinds and self connections', () => {
+    const scene = createEmptyScene();
+    const pump = createSceneObject('centrifugalPump', 1);
+    const conveyor = createSceneObject('beltConveyor', 1);
+    pump.id = 'pump-1'; conveyor.id = 'belt-1';
+    scene.objects = [pump, conveyor];
+    expect(validateSceneDocument({ ...scene, connections: [{ id: 'bad-kind', from: { objectId: pump.id, portId: 'inlet' }, to: { objectId: conveyor.id, portId: 'inlet' } }] })).toBe(false);
+    expect(validateSceneDocument({ ...scene, connections: [{ id: 'self', from: { objectId: pump.id, portId: 'inlet' }, to: { objectId: pump.id, portId: 'outlet' } }] })).toBe(false);
   });
 });
