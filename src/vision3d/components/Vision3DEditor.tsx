@@ -12,6 +12,7 @@ import { EQUIPMENT_CATEGORIES, EQUIPMENT_REGISTRY, filterEquipmentDefinitions, t
 import { createSceneExample, SCENE_EXAMPLES, type SceneExampleId } from '../scene/SceneExamples';
 import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
 import { EQUIPMENT_MATERIALS } from '../equipment/MaterialLibrary';
+import { calculatePortAlignment, type PortAlignmentResult } from '../equipment/PortAlignment';
 
 const STORAGE_KEY = 'pims-vision-3d-scene-v1';
 const definitionFor = (type: EquipmentType) => EQUIPMENT_REGISTRY.get(type)!;
@@ -91,6 +92,7 @@ export function Vision3DEditor({ theme }: Props) {
   const [equipmentCategory, setEquipmentCategory] = useState<EquipmentCategory | 'all'>('all');
   const [connectionFrom, setConnectionFrom] = useState('');
   const [connectionTo, setConnectionTo] = useState('');
+  const [alignmentPreview, setAlignmentPreview] = useState<{ from: [string, string]; to: [string, string]; result: PortAlignmentResult }>();
   const [editingConnectionId, setEditingConnectionId] = useState<string>();
   const [favorites, setFavorites] = useState<EquipmentType[]>(() => { try { return JSON.parse(localStorage.getItem('pims-vision-3d-favorites') ?? '[]') as EquipmentType[]; } catch { return []; } });
   const [showFavorites, setShowFavorites] = useState(false);
@@ -176,6 +178,18 @@ export function Vision3DEditor({ theme }: Props) {
             line.setAttribute('x1', String(from.x)); line.setAttribute('y1', String(from.y));
             line.setAttribute('x2', String(to.x)); line.setAttribute('y2', String(to.y));
           });
+          const previewLine = root.querySelector<SVGLineElement>('[data-vision3d-alignment-preview]');
+          if (previewLine && alignmentPreview) {
+            const from = engineRef.current?.getPortOverlayPosition(...alignmentPreview.from);
+            const to = engineRef.current?.getPortOverlayPosition(...alignmentPreview.to);
+            if (from?.visible && to?.visible) {
+              previewLine.style.display = 'block';
+              previewLine.setAttribute('x1', String(from.x)); previewLine.setAttribute('y1', String(from.y));
+              previewLine.setAttribute('x2', String(to.x)); previewLine.setAttribute('y2', String(to.y));
+            } else {
+              previewLine.style.display = 'none';
+            }
+          }
         }
         lastUpdate = time;
       }
@@ -183,7 +197,7 @@ export function Vision3DEditor({ theme }: Props) {
     };
     frameId = requestAnimationFrame(updateOverlayPositions);
     return () => cancelAnimationFrame(frameId);
-  }, [objectSignature, connectionSignature, scene.connections, scene.showLabels]);
+  }, [objectSignature, connectionSignature, scene.connections, scene.showLabels, alignmentPreview]);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -384,6 +398,32 @@ export function Vision3DEditor({ theme }: Props) {
     setEditingConnectionId(undefined); setConnectionFrom(''); setConnectionTo('');
     setMessage(compatibility.status === 'adapter-required' ? 'Conexão salva; os diâmetros exigem adaptador. Nenhum valor físico é propagado.' : 'Conexão salva. Nenhum valor físico é propagado.');
   };
+  const previewPortAlignment = () => {
+    let from: [string, string]; let to: [string, string];
+    try { from = JSON.parse(connectionFrom) as [string, string]; to = JSON.parse(connectionTo) as [string, string]; }
+    catch { setMessage('Selecione uma porta de origem e uma de destino.'); return; }
+    const source = scene.objects.find((object) => object.id === from[0]);
+    const destination = scene.objects.find((object) => object.id === to[0]);
+    const sourcePort = source && definitionFor(source.type).ports?.find((port) => port.id === from[1]);
+    const destinationPort = destination && definitionFor(destination.type).ports?.find((port) => port.id === to[1]);
+    if (!source || !destination || !sourcePort || !destinationPort) { setMessage('Uma das portas selecionadas não existe mais.'); return; }
+    const compatibility = evaluatePortCompatibility(sourcePort, destinationPort);
+    if (compatibility.status === 'incompatible') { setMessage(`Alinhamento incompatível: ${compatibility.reason}.`); return; }
+    try {
+      const result = calculatePortAlignment(source, sourcePort, destination, destinationPort);
+      setAlignmentPreview({ from, to, result });
+      const fmt = (value: number) => value.toFixed(3);
+      setMessage(`Prévia de ${destination.name} — posição XYZ ${fmt(result.position.x)}, ${fmt(result.position.y)}, ${fmt(result.position.z)}; rotação XYZ ${fmt(result.rotation.x)}, ${fmt(result.rotation.y)}, ${fmt(result.rotation.z)} rad. ${compatibility.status === 'adapter-required' ? 'Os diâmetros exigem adaptador.' : ''}`);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Não foi possível calcular o alinhamento.'); }
+  };
+  const confirmPortAlignment = () => {
+    if (!alignmentPreview) {
+      return;
+    }
+    patchSceneObject(alignmentPreview.to[0], alignmentPreview.result);
+    setAlignmentPreview(undefined);
+    setMessage('Alinhamento aplicado somente ao equipamento de destino. Revise e salve a conexão visual quando desejar.');
+  };
   const editConnection = (connection: SceneConnection) => {
     setEditingConnectionId(connection.id);
     setConnectionFrom(JSON.stringify([connection.from.objectId, connection.from.portId]));
@@ -472,6 +512,7 @@ export function Vision3DEditor({ theme }: Props) {
           <div ref={canvasRef} style={{ position: 'absolute', inset: 0 }} />
           <svg aria-label="Ligações entre portas" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible', pointerEvents: 'none' }}>
             {(scene.connections ?? []).map((connection) => <line key={connection.id} data-vision3d-connection={connection.id} x1="0" y1="0" x2="0" y2="0" style={{ display: 'none' }} stroke="#54c6dd" strokeWidth="2.5" strokeDasharray="7 4"><title>Ligação visual sem propagação de valores</title></line>)}
+            {alignmentPreview && <line data-vision3d-alignment-preview x1="0" y1="0" x2="0" y2="0" style={{ display: 'none' }} stroke="#f2c14e" strokeWidth="3" strokeDasharray="3 5"><title>Prévia do alinhamento; o equipamento ainda não foi movido</title></line>}
           </svg>
           <div aria-label="Etiquetas dos equipamentos" style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
             {scene.showLabels !== false && scene.objects.map((object) => <div key={object.id} data-vision3d-label={object.id} style={{ display: 'none', position: 'absolute', maxWidth: 190, transform: 'translate(-50%, -100%)', padding: '5px 7px', border: '1px solid rgba(125,164,190,.6)', borderRadius: 4, color: '#e6edf2', background: 'rgba(16,26,35,.88)', fontSize: 10, lineHeight: 1.35, whiteSpace: 'nowrap' }}><strong>{object.name}</strong>{object.bindings.slice(0, 3).map((binding) => { const sample = (dataMode === 'simulation' ? samples : onlineSamples)[binding.field]; return <div key={`${binding.property}-${binding.field}`} title={`Qualidade ${sample?.quality ?? 'desconhecida'} · Timestamp ${sample?.timestamp ?? 'indisponível'}`}>{binding.source?.pointName ?? binding.field}: {valueToDisplayText(sample, 1)} · Q {sample?.quality ?? 'unknown'}</div>; })}</div>)}
@@ -489,7 +530,7 @@ export function Vision3DEditor({ theme }: Props) {
             <h3 style={ui.title}>Conexões ({(scene.connections ?? []).length})</h3>
             <label style={ui.field}>Porta inicial<select aria-label="Porta inicial" style={ui.input} value={connectionFrom} onChange={(event) => setConnectionFrom(event.currentTarget.value)}><option value="">Selecione equipamento e porta</option>{connectionPortOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
             <label style={ui.field}>Porta final<select aria-label="Porta final" style={ui.input} value={connectionTo} onChange={(event) => setConnectionTo(event.currentTarget.value)}><option value="">Selecione equipamento e porta</option>{connectionPortOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-            <div style={{ display: 'flex', gap: 5, marginBottom: 8 }}><button type="button" style={ui.button} onClick={saveConnection}>{editingConnectionId ? 'Salvar edição' : 'Conectar portas'}</button>{editingConnectionId && <button type="button" style={ui.button} onClick={() => {setEditingConnectionId(undefined); setConnectionFrom(''); setConnectionTo('');}}>Cancelar</button>}</div>
+            <div style={{ display: 'flex', gap: 5, marginBottom: 8, flexWrap: 'wrap' }}><button type="button" style={ui.button} onClick={previewPortAlignment}>Pré-visualizar alinhamento</button>{alignmentPreview && <><button type="button" style={ui.button} onClick={confirmPortAlignment}>Confirmar alinhamento</button><button type="button" style={ui.button} onClick={() => { setAlignmentPreview(undefined); setMessage('Prévia cancelada; a cena não foi alterada.'); }}>Cancelar prévia</button></>}<button type="button" style={ui.button} onClick={saveConnection}>{editingConnectionId ? 'Salvar edição' : 'Conectar portas'}</button>{editingConnectionId && <button type="button" style={ui.button} onClick={() => {setEditingConnectionId(undefined); setConnectionFrom(''); setConnectionTo('');}}>Cancelar</button>}</div>
             <p style={{ margin: '5px 0 8px', color: dark ? '#91a5b2' : '#637682' }}>As ligações são visuais e ficam no JSON da cena. Não propagam vazão, pressão nem comandos.</p>
             {(scene.connections ?? []).map((connection) => {
               const from = scene.objects.find((object) => object.id === connection.from.objectId);

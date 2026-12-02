@@ -1,9 +1,9 @@
 # Roadmap
 
 1. **Fundação:** Three.js nativo, editor inicial, seis equipamentos, JSON, bindings e linha simulada.
-2. **Integração base (em desenvolvimento):** adaptador PI atual/histórico reutiliza serviços existentes, pesquisa, modos, normalização, bindings declarativos e polling central. Ainda requer homologação em Grafana/datasource de desenvolvimento autorizado.
-3. **Biblioteca industrial (funcionalidades locais entregues; homologação pendente):** registro modular com 30 tipos, geometrias, pesquisa/categorias/favoritos, miniaturas, inspetor de propriedades, presets de material, bindings configuráveis, animações locais e quatro exemplos. Portas e ligações podem ser criadas/editadas/removidas, são validadas e persistidas em JSON; não há propagação física automática. Faltam homologação autenticada no Grafana, datasource PI real, benchmark 25–500 e compatibilidade testada no Grafana 9.3.16.
-4. **Editor avançado:** snap/alinhamento automático, roteamento de conexões, grupos, undo/redo, clipboard, atalhos e seleção múltipla. Nenhuma dessas ferramentas é necessária para as ligações visuais básicas já disponíveis.
+2. **Integração base (em desenvolvimento):** adaptador PI atual/histórico reutiliza serviços existentes, pesquisa, modos, normalização, bindings declarativos e polling central. Diagnósticos de seleção e teste da fonte estão mais claros; a causa do ambiente local e as consultas reais continuam pendentes de validação autorizada (ver `PI_DIAGNOSTICO.md`).
+3. **Biblioteca industrial (funcionalidades locais entregues; homologação pendente):** registro modular com 30 tipos, geometrias, pesquisa/categorias/favoritos, miniaturas, inspetor de propriedades, presets de material, bindings configuráveis, animações locais e quatro exemplos. Portas e ligações são validadas e persistidas em JSON; o alinhamento básico de uma porta móvel agora tem prévia, confirmação e cancelamento e só transforma o equipamento de destino. Não há propagação física automática. Faltam homologação autenticada no Grafana, datasource PI real, benchmark 25–500 e compatibilidade testada no Grafana 9.3.16.
+4. **Editor avançado:** snap em grade, roteamento automático de conexões, grupos, undo/redo, clipboard, atalhos e seleção múltipla. O alinhamento básico de porta da Fase 3 não inclui essas ferramentas.
 5. **Programação 3D:** extensões com isolamento revisado e API controlada.
 6. **Modelos externos:** GLTF/GLB após revisão de validação, direitos e custo de carregamento.
 7. **Histórico:** replay temporal e investigação de eventos.
