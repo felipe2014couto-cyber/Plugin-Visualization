@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineMetrics, SceneEngine, TransformMode } from '../engine/SceneEngine';
+import type { GraphicsQualityProfile } from '../engine/GraphicsQuality';
 import { createDefaultScene, createEmptyScene, createSceneObject, type EquipmentType, type SceneBinding, type SceneBindingProperty, type SceneConnection, type SceneDocument, type SceneObjectDocument } from '../scene/SceneDocument';
 import { deserializeScene, serializeScene, validateSceneDocument } from '../scene/SceneSerializer';
 import { createMockSceneSamples } from '../data/MockDataProvider';
@@ -15,6 +16,13 @@ import { EQUIPMENT_MATERIALS } from '../equipment/MaterialLibrary';
 import { calculatePortAlignment, type PortAlignmentResult } from '../equipment/PortAlignment';
 
 const STORAGE_KEY = 'pims-vision-3d-scene-v1';
+const QUALITY_STORAGE_KEY = 'pims-vision-3d-quality-v1';
+const initialQuality = (): GraphicsQualityProfile => {
+  try {
+    const saved = globalThis.localStorage?.getItem(QUALITY_STORAGE_KEY);
+    return saved === 'economy' || saved === 'balanced' || saved === 'high' ? saved : 'automatic';
+  } catch {return 'automatic';}
+};
 const definitionFor = (type: EquipmentType) => EQUIPMENT_REGISTRY.get(type)!;
 
 function parseBindingRules(mapText: string, operator: 'none' | NonNullable<SceneBinding['compare']>['operator'], value: string, upper: string): Pick<SceneBinding, 'stateMap' | 'compare'> {
@@ -68,6 +76,8 @@ export function Vision3DEditor({ theme }: Props) {
   const engineRef = useRef<SceneEngine>();
   const importRef = useRef<HTMLInputElement>(null);
   const [scene, setScene] = useState<SceneDocument>(initialScene);
+  const [qualityProfile, setQualityProfile] = useState<GraphicsQualityProfile>(initialQuality);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [metrics, setMetrics] = useState<EngineMetrics>({ fps: 0, frameTimeMs: 0, objectCount: 0, drawCalls: 0, triangles: 0, geometries: 0, materials: 0 });
   const [simulation, setSimulation] = useState({ playing: true, speed: 1, temperature: 840, failed: false, level: 50, flowRate: 20, valveOpening: 40, pistonExtension: 0.45, fanSpeed: 0.8, pressure: 6, bridgePosition: 0, trolleyPosition: 0, hookHeight: 0.5, loadWeight: 0, signalState: 'green', badQuality: false, disconnected: false });
@@ -235,6 +245,7 @@ export function Vision3DEditor({ theme }: Props) {
           onCamera: (position, target) => setScene((current) => ({ ...current, camera: { ...current.camera, position, target } })),
         });
         engineRef.current = engine;
+        engine.setQualityProfile(initialQuality());
         engine.setTransformMode(mode);
         engine.setEditMode(editMode);
         engine.setSimulation(dataMode === 'simulation' ? simulation.speed : 0, dataMode === 'simulation' ? simulation.temperature : undefined, dataMode === 'historical' ? false : dataMode === 'online' || simulation.playing, dataMode === 'simulation' ? samples : onlineSamples);
@@ -250,6 +261,25 @@ export function Vision3DEditor({ theme }: Props) {
     // Scene is deliberately the initial document; later edits are applied through engine methods.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    engineRef.current?.setQualityProfile(qualityProfile);
+    try {globalThis.localStorage?.setItem(QUALITY_STORAGE_KEY, qualityProfile);} catch { /* Local preference is optional. */ }
+  }, [qualityProfile]);
+
+  const copyDiagnostics = useCallback(async () => {
+    const latestMetrics = engineRef.current?.getDiagnostics() ?? metrics;
+    const report = {
+      generatedAt: new Date().toISOString(),
+      metrics: { ...latestMetrics },
+      profile: qualityProfile,
+      note: 'Relatório sanitizado: sem cena, nomes de equipamentos, bindings, tags, endpoints ou credenciais.',
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      setMessage('Diagnóstico sanitizado copiado.');
+    } catch {setMessage('Cópia indisponível; selecione e copie o relatório exibido.');}
+  }, [metrics, qualityProfile]);
 
   useEffect(() => { engineRef.current?.setTransformMode(mode); }, [mode]);
   useEffect(() => { engineRef.current?.setEditMode(editMode); }, [editMode]);
@@ -482,6 +512,8 @@ export function Vision3DEditor({ theme }: Props) {
         {(['simulation', 'online', 'historical'] as const).map((nextMode) => <button key={nextMode} type="button" style={{ ...ui.button, borderColor: dataMode === nextMode ? '#67a8ca' : undefined }} aria-pressed={dataMode === nextMode} onClick={() => setDataMode(nextMode)}>{nextMode === 'simulation' ? 'Simulação' : nextMode === 'online' ? 'Online' : 'Histórico'}</button>)}
         {dataMode === 'online' && <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Atualização <select aria-label="Frequência de atualização" style={ui.input} value={scene.pollingIntervalMs ?? 10_000} onChange={(event) => setScene((current) => ({ ...current, pollingIntervalMs: Number(event.currentTarget.value) }))}><option value={5000}>5 s</option><option value={10000}>10 s</option><option value={30000}>30 s</option><option value={60000}>60 s</option></select></label>}
         {dataMode === 'historical' && <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Instante <input aria-label="Instante histórico" type="datetime-local" style={ui.input} value={historicalAt} onChange={(event) => { setHistoricalAt(event.currentTarget.value); setScene((current) => ({ ...current, historicalAt: Date.parse(event.currentTarget.value) })); }} /></label>}
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Gráficos<select aria-label="Perfil gráfico" style={{ ...ui.input, width: 130 }} value={qualityProfile} onChange={(event) => setQualityProfile(event.currentTarget.value as GraphicsQualityProfile)}><option value="automatic">Automático</option><option value="economy">Econômico</option><option value="balanced">Balanceado</option><option value="high">Alta qualidade</option></select></label>
+        <button type="button" style={ui.button} aria-expanded={showDiagnostics} onClick={() => setShowDiagnostics((current) => !current)}>Diagnóstico</button>
         {compact && editMode && <><button type="button" style={ui.button} aria-expanded={showLibraryPanel} onClick={() => setShowLibraryPanel((current) => !current)}>Biblioteca</button><button type="button" style={ui.button} aria-expanded={showInspectorPanel} onClick={() => setShowInspectorPanel((current) => !current)}>Inspeção</button></>}
         <button type="button" style={ui.button} onClick={() => { const empty = createEmptyScene(); setScene(empty); setSelectedId(undefined); engineRef.current?.setScene(empty); }}>Nova cena</button>
         <button type="button" style={ui.button} onClick={() => importRef.current?.click()}>Importar JSON</button>
@@ -498,6 +530,7 @@ export function Vision3DEditor({ theme }: Props) {
         <button type="button" style={ui.button} onClick={toggleFullscreen}>Tela cheia</button>
         <input ref={importRef} type="file" accept="application/json,.json" onChange={importScene} hidden aria-label="Importar cena JSON" />
       </div>
+      {showDiagnostics && <section aria-label="Diagnóstico da Visão 3D" style={{ padding: 10, borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#101a22' : '#fff' }}><div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}><strong>Renderer:</strong> {metrics.renderer ?? 'detectando'} <span>Perfil: {qualityProfile}</span><span>Objetos visíveis: {metrics.visibleObjectCount ?? 0}/{metrics.objectCount}</span><span>FPS {metrics.fps}</span><span>Frame {metrics.frameTimeMs.toFixed(1)} ms</span><span>Draw calls {metrics.drawCalls}</span><span>Triângulos {metrics.triangles}</span><span>Geometrias {metrics.geometries}</span><span>Materiais {metrics.materials}</span>{metrics.heapBytes !== undefined && <span>Heap {(metrics.heapBytes / 1048576).toFixed(1)} MiB</span>}{metrics.firstRenderMs !== undefined && <span>Primeiro frame {metrics.firstRenderMs.toFixed(0)} ms</span>}<button type="button" style={ui.button} onClick={() => void copyDiagnostics()}>Copiar relatório sanitizado</button></div><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 140, overflow: 'auto', marginBottom: 0 }}>{JSON.stringify({ metrics, profile: qualityProfile }, null, 2)}</pre></section>}
       <div style={ui.body}>
         <aside style={{ ...ui.panel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, left: 0, zIndex: 3, width: compact ? 'min(220px, 75vw)' : 188, display: editMode && (!compact || showLibraryPanel) ? 'block' : 'none' }} aria-label="Biblioteca e hierarquia">
           <h2 style={ui.title}>Equipamentos</h2>

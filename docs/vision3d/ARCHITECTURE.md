@@ -6,10 +6,19 @@
 
 1. `SceneSerializer` valida importação/exportação contra schema versão 2, migra cenas da versão 1 sem descartar objetos/bindings, valida referências de portas/conexões, limita a 500 objetos e 5 MB. `connections` é opcional para preservar documentos v2 anteriores.
 2. `SceneEngine` cria um renderer para o elemento host, câmera, luzes, helpers, controles e objetos.
-3. `EquipmentFactory` monta geometrias independentes por equipamento.
+3. `EquipmentFactory` monta equipamentos editáveis individualmente. Geometrias primitivas idênticas e materiais base são compartilhados em cache com contagem de referências. Presets geram variantes imutáveis compartilhadas; materiais que recebem cor/estado/animação mutável são clonados por equipamento antes da alteração. `ResourceManager` libera uma referência por malha e destrói o recurso quando o último dono sai.
 4. `MockDataProvider` fornece amostras locais; `GrafanaDataAdapter` reutiliza `getPiPointsCurrentValues` e `getPiTrendsHistoryForRange` de `src/pi/piDataSource.ts`, resolvendo o datasource/permissões no Grafana existente. `DataNormalizer` conserva tipo, qualidade desconhecida e ausência.
 5. `DataSubscriptionManager` coordena o polling configurável, evita sobreposição, cancela publicações obsoletas e limpa o timer ao trocar modo/desmontar. O datasource PI agrupa/deduplica as requisições conforme `src/pi/dataQueryPolicy.ts`.
-6. `BindingEngine` limita destinos por tipo de equipamento, valida qualidade/idade, transformações numéricas e mapeamento explícito de strings. Overlays HTML persistentes projetam posições a 10 Hz e escondem tags fora do frustum/viewport. O loop gráfico não consulta fontes; atualiza objetos existentes e publica FPS/draw calls uma vez por segundo.
+6. `BindingEngine` limita destinos por tipo de equipamento, valida qualidade/idade, transformações numéricas e mapeamento explícito de strings. Overlays HTML persistentes projetam posições a 10 Hz e escondem tags fora do frustum/viewport. O loop gráfico não consulta fontes; atualiza objetos existentes e publica FPS/draw calls uma vez por segundo. Índices locais por nome eliminam as buscas repetidas dos componentes animados; cores e matrizes de animação reutilizam valores temporários.
+7. `SceneEngine` descarta animação quando a aba/documento ou viewport está oculto, respeita o limite FPS do perfil, e expõe métricas sanitizadas. O perfil é preferência de navegador e não é serializado junto à cena. Desmontagem reporta separadamente descarte Three.js, renderer, perda do contexto WebGL e remoção do canvas.
+
+## Compartilhamento e componentes repetidos
+
+Instancing já é usado dentro de equipamentos nos rolos do transportador, aletas de resfriamento, reflexos da chapa e parafusos repetidos. A fábrica preserva a malha/raiz de cada equipamento como unidade de seleção, binding, transformação e exclusão. Não há instancing global de motores/equipamentos independentes, porque isso exigiria uma camada de picking e transformação por instância não implementada. Não há LOD geral: as definições ainda não oferecem malhas alternativas com dimensões funcionais equivalentes; esconder detalhes por distância ainda precisa de validação visual e de seleção.
+
+## Perfis gráficos
+
+`automatic` começa em resolução reduzida e ajusta o pixel ratio em resposta ao FPS medido; `economy`, `balanced` e `high` usam pixel ratio/limites de FPS e sombras definidos em `GRAPHICS_QUALITY_PROFILES`. Antialiasing permanece habilitado na criação do renderer e não é alternado em tempo de execução. A preferência fica no localStorage, independente do documento exportado e dos dados consultados.
 
 Não há `eval`, iframe ou carregamento de código customizado. Importação de cena trata texto como dados e rejeita propriedades fora do contrato.
 

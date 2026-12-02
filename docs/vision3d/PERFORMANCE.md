@@ -29,3 +29,15 @@ O painel do usuário mostrou anteriormente uma cena de demonstração com 11 equ
 O diretório local contém 91 SVGs e o catálogo declara os símbolos correspondentes; não foi detectada duplicidade byte a byte. Alguns SVGs individuais têm cerca de 2,3 MB. São recursos referenciados e não foram removidos. A Visão 3D é carregada dinamicamente; não há evidência de antecipação do carregamento nos displays 2D. O pacote instalado inclui esses ativos, devendo-se medir compressão e transferência no servidor antes de recomendar mudanças.
 
 O limite do serializer permanece em 500 objetos.
+
+## Harness atualizado e comparação desta revisão
+
+O harness agora exige pelo menos três rodadas por tamanho, embaralha a ordem com seed fixa, aguarda intervalo configurável, amostra os intervalos reais entre chamadas de render e escreve `report.json`, `report.csv`, `report.md` e captura. Cada rodada registra renderer, métricas Three.js, memória do processo Node/Chromium e snapshots do host (RAM disponível, swap, PSI, load average e processos concorrentes). Os tempos de liberação Three.js, `WebGLRenderer.dispose`, perda de contexto, remoção do canvas, dispose total do engine, GC e espera/limpeza do harness são campos distintos.
+
+Nesta revisão, o bundle do benchmark compilou, porém o Chromium não iniciou: o executável headless termina com `libatk-1.0.so.0: cannot open shared object file`. A dependência de sistema não foi instalada. Portanto, **não há números pós-otimização nem comparação equivalente antes/depois** nesta execução. A tabela acima é somente o baseline histórico de uma rodada, com amostragem/metodologia diferentes e sob pressão; ela não pode ser subtraída nem comparada diretamente com uma futura execução tripla. Também não há evidência desta rodada para declarar capacidade, redução percentual ou homologação de GPU física.
+
+Quando o host possuir as bibliotecas Chromium, rode o mesmo commit-base e a revisão otimizada com versões iguais do Node/Playwright, mesmo seed, mesmos flags, viewport, perfil, aquecimento, amostra e intervalo; salve em diretórios separados. Execute três ou mais rodadas. O próprio harness marca pressão elevada (swap >= 50%, PSI CPU >= 20% ou PSI memory full >= 1%) e tais medições devem ser tratadas como exploratórias.
+
+## Suíte automatizada desta revisão
+
+Em 2026-12-02, `npm run test:ci -- --no-coverage --json --outputFile=/tmp/vision3d-phase3-jest.json` terminou em Node 20.20.2 com a configuração padrão de quatro workers: 117/125 suítes, 1.319/1.364 testes aprovados e 45 falhas. As falhas ocorreram em `PiPointSearch`, `DisplayEditor`, `piVisionConverter`, `MiniSheetsSipDialog`, `ValueElementView`, `valueRuntime`, `MiniSheetsPanel` e `App`; apareceram timeouts de testes extensos, verificações de cor/conversão já fora do motor 3D e avisos de `act()`/teardown. Nenhum arquivo dessas suítes foi alterado nesta otimização. O histórico anterior documentava 40 falhas em 1.360 testes. Como as execuções são de revisões/condições diferentes, a variação não prova regressão nem equivalência; os testes focados do motor/cache/perfis passaram, sem regressão localizada nessas funcionalidades.

@@ -5,25 +5,27 @@ import { createEmptyScene, createSceneObject, type EquipmentType } from '../../s
 declare global {
   interface Window {
     pimsVision3DBenchmark?: {
-      run: (count: number, warmupMs: number, sampleMs: number) => Promise<Record<string, unknown>>;
-      runOpenCloseCycles: (count: number, warmupMs: number, cycles: number) => Promise<Array<Record<string, unknown>>>;
-      screenshotScene: (count: number) => void;
+      run: (count: number, warmupMs: number, sampleMs: number, seed: number) => Promise<Record<string, unknown>>;
+      runOpenCloseCycles: (count: number, warmupMs: number, cycles: number, seed: number) => Promise<Array<Record<string, unknown>>>;
+      screenshotScene: (count: number, seed: number) => void;
     };
   }
 }
 
-const frameTimes: number[] = [];
-const nativeRequestAnimationFrame = window.requestAnimationFrame.bind(window);
-let recordFrames = false;
-let previousFrame: number | undefined;
-window.requestAnimationFrame = (callback: FrameRequestCallback): number => nativeRequestAnimationFrame((time) => {
-  if (recordFrames && previousFrame !== undefined) {frameTimes.push(time - previousFrame);}
-  previousFrame = time;
-  callback(time);
-});
+function createRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
-function sceneFor(count: number) {
+function sceneFor(count: number, seed: number) {
   const scene = createEmptyScene();
+  const random = createRandom(seed ^ count);
   const columns = Math.ceil(Math.sqrt(count));
   const spacing = 4.2;
   scene.id = `benchmark-${count}`;
@@ -38,10 +40,11 @@ function sceneFor(count: number) {
     object.id = `synthetic-${count}-${index + 1}`;
     object.name = `${type}-${index + 1}`;
     object.position = {
-      x: (index % columns - (columns - 1) / 2) * spacing,
+      x: (index % columns - (columns - 1) / 2) * spacing + (random() - 0.5) * 0.12,
       y: 0,
-      z: (Math.floor(index / columns) - (columns - 1) / 2) * spacing,
+      z: (Math.floor(index / columns) - (columns - 1) / 2) * spacing + (random() - 0.5) * 0.12,
     };
+    object.rotation.y = (random() - 0.5) * 0.04;
     return object;
   });
   const extent = columns * spacing * 0.8;
@@ -56,13 +59,13 @@ function percentile(values: number[], fraction: number): number | null {
   return sorted[Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1)];
 }
 
-async function runOpenCloseCycles(count: number, warmupMs: number, cycles: number): Promise<Array<Record<string, unknown>>> {
+async function runOpenCloseCycles(count: number, warmupMs: number, cycles: number, seed: number): Promise<Array<Record<string, unknown>>> {
   const container = document.getElementById('viewport');
   if (!container) {throw new Error('Benchmark viewport is missing.');}
   const results: Array<Record<string, unknown>> = [];
   for (let cycle = 1; cycle <= cycles; cycle += 1) {
     container.replaceChildren();
-    let engine: SceneEngine | undefined = SceneEngine.create(container, sceneFor(count), {
+    let engine: SceneEngine | undefined = SceneEngine.create(container, sceneFor(count, seed), {
       onSelect: () => undefined, onTransform: () => undefined, onCamera: () => undefined, onMetrics: () => undefined,
     });
     engine.setSimulation(0.6, 840, true, {});
@@ -70,24 +73,29 @@ async function runOpenCloseCycles(count: number, warmupMs: number, cycles: numbe
     const heapBeforeBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? null;
     const disposeStarted = performance.now();
     engine.dispose();
+    const disposeTimings = engine.getDisposeTimings();
     engine = undefined;
     const teardownMs = performance.now() - disposeStarted;
+    const gcStarted = performance.now();
     (window as Window & { gc?: () => void }).gc?.();
+    const gcMs = performance.now() - gcStarted;
+    const waitStarted = performance.now();
     await new Promise((resolve) => window.setTimeout(resolve, 50));
+    const harnessWaitMs = performance.now() - waitStarted;
     const heapAfterBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? null;
-    results.push({ cycle, count, openCloseCycle: true, heapBeforeBytes, heapAfterBytes, teardownMs });
+    results.push({ cycle, count, seed, openCloseCycle: true, heapBeforeBytes, heapAfterBytes, teardownMs, gcMs, harnessWaitMs, ...disposeTimings });
   }
   return results;
 }
 
-async function run(count: number, warmupMs: number, sampleMs: number): Promise<Record<string, unknown>> {
+async function run(count: number, warmupMs: number, sampleMs: number, seed: number): Promise<Record<string, unknown>> {
   const container = document.getElementById('viewport');
   if (!container) {throw new Error('Benchmark viewport is missing.');}
   container.replaceChildren();
   const metrics: EngineMetrics[] = [];
   const metricsTimes: number[] = [];
   const buildStarted = performance.now();
-  let engine: SceneEngine | undefined = SceneEngine.create(container, sceneFor(count), {
+  let engine: SceneEngine | undefined = SceneEngine.create(container, sceneFor(count, seed), {
     onSelect: () => undefined,
     onTransform: () => undefined,
     onCamera: () => undefined,
@@ -102,12 +110,19 @@ async function run(count: number, warmupMs: number, sampleMs: number): Promise<R
     : gl.getParameter(gl.RENDERER) as string;
 
   await new Promise((resolve) => window.setTimeout(resolve, warmupMs));
+  const frameTimes: number[] = [];
+  let previousRender: number | undefined;
+  const originalRender = engine.renderer.render.bind(engine.renderer);
+  engine.renderer.render = ((...args: Parameters<typeof engine.renderer.render>) => {
+    const current = performance.now();
+    if (previousRender !== undefined) {frameTimes.push(current - previousRender);}
+    previousRender = current;
+    originalRender(...args);
+  }) as typeof engine.renderer.render;
   frameTimes.length = 0;
-  previousFrame = undefined;
-  recordFrames = true;
   const sampleStart = performance.now();
   await new Promise((resolve) => window.setTimeout(resolve, sampleMs));
-  recordFrames = false;
+  engine.renderer.render = originalRender;
   const elapsed = performance.now() - sampleStart;
   const frameTimesMs = [...frameTimes];
   const totalFrames = frameTimesMs.length;
@@ -117,14 +132,20 @@ async function run(count: number, warmupMs: number, sampleMs: number): Promise<R
   const heapBeforeDispose = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? null;
   const disposeStarted = performance.now();
   engine.dispose();
+  const disposeTimings = engine.getDisposeTimings();
   engine = undefined;
   const teardownMs = performance.now() - disposeStarted;
+  const gcStarted = performance.now();
   (window as Window & { gc?: () => void }).gc?.();
+  const gcMs = performance.now() - gcStarted;
+  const waitStarted = performance.now();
   await new Promise((resolve) => window.setTimeout(resolve, 50));
+  const harnessWaitMs = performance.now() - waitStarted;
   const heapAfterDispose = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? null;
 
   return {
     count,
+    seed,
     buildMs,
     renderer,
     durationMs: elapsed,
@@ -143,17 +164,20 @@ async function run(count: number, warmupMs: number, sampleMs: number): Promise<R
     heapAfterDisposeBytes: heapAfterDispose,
     firstFrameMs: latest?.firstRenderMs ?? null,
     teardownMs,
+    gcMs,
+    harnessWaitMs,
+    ...disposeTimings,
   };
 }
 
 window.pimsVision3DBenchmark = {
   run,
   runOpenCloseCycles,
-  screenshotScene: (count) => {
+  screenshotScene: (count, seed) => {
     const container = document.getElementById('viewport');
     if (!container) {throw new Error('Benchmark viewport is missing.');}
     container.replaceChildren();
-    const scene = sceneFor(count);
+    const scene = sceneFor(count, seed);
     const engine = SceneEngine.create(container, scene, { onSelect: () => undefined, onTransform: () => undefined, onCamera: () => undefined, onMetrics: () => undefined });
     engine.setSimulation(0.6, 840, true, {});
   },
