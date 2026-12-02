@@ -6,13 +6,13 @@ O harness `scripts/dev/benchmark-vision3d.cjs` empacota os arquivos de produçã
 
 Execução registrada em 2026-12-02: Node 20.20.2, Playwright Chromium 141.0.7390.37, viewport 1440×900, 1 rodada por tamanho, 1.500 ms de aquecimento e 5.000 ms de amostragem. O bundle do harness carregou em 485 ms. FPS médio = 1000/frame time médio; FPS mínimo = inverso do maior intervalo de frame observado; throughput = frames observados por segundo de amostragem. Heap é `performance.memory` antes/depois do descarte. CPU e RSS incluem o processo Node e descendentes Chromium; CPU foi normalizada pelo número de CPUs lógicas.
 
-| Objetos | FPS médio | FPS mínimo | Throughput FPS | Frame médio (ms) | p50 (ms) | p95 (ms) | p99 (ms) | Draw calls | Triângulos | Geometrias | Materiais | Heap antes (MiB) | Heap após (MiB) | CPU máquina (%) | RSS pico (MiB) | Primeiro frame (ms) | Desmontagem (ms) |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 25 | 0,52 | 0,26 | 0,40 | 1941,55 | 16,60 | 3866,50 | 3866,50 | 214 | 32.092 | 214 | 276 | 12,56 | 8,64 | 43,00 | 833,07 | 434,27 | 27.822,90 |
-| 50 | 2,35 | 0,52 | 1,99 | 424,99 | 66,60 | 1933,30 | 1933,30 | 408 | 68.270 | 408 | 500 | 25,05 | 13,38 | 34,81 | 752,43 | 734,75 | 27.228,60 |
-| 100 | 3,48 | 0,31 | 3,19 | 287,49 | 33,40 | 3266,50 | 3266,50 | 819 | 132.734 | 819 | 989 | 41,27 | 22,28 | 36,88 | 773,75 | 901,71 | 48.842,00 |
-| 250 | 2,63 | 1,54 | 2,54 | 380,76 | 350,00 | 650,00 | 650,00 | 2.097 | 336.476 | 2.097 | 2.479 | 82,78 | 41,60 | 33,18 | 886,73 | 1.401,38 | 82.791,90 |
-| 500 | 1,61 | 1,15 | 1,43 | 622,89 | 516,70 | 866,60 | 866,60 | 4.214 | 684.652 | 4.214 | 4.970 | 144,62 | 83,71 | 33,18 | 1.046,93 | 3.556,46 | 95.785,60 |
+| Objetos | FPS médio | FPS mínimo | Throughput FPS | Frame médio (ms) | p50 (ms) | p95 (ms) | p99 (ms) | Draw calls | Triângulos | Geometrias | Materiais | Heap antes (MiB) | Heap após (MiB) | CPU máquina (%) | RSS pico (MiB) | Build da cena (ms) | Primeiro frame (ms) | Desmontagem (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 0,52 | 0,26 | 0,40 | 1941,55 | 16,60 | 3866,50 | 3866,50 | 214 | 32.092 | 214 | 276 | 12,56 | 8,64 | 43,00 | 833,07 | 508,00 | 434,27 | 27.822,90 |
+| 50 | 2,35 | 0,52 | 1,99 | 424,99 | 66,60 | 1933,30 | 1933,30 | 408 | 68.270 | 408 | 500 | 25,05 | 13,38 | 34,81 | 752,43 | 713,00 | 734,75 | 27.228,60 |
+| 100 | 3,48 | 0,31 | 3,19 | 287,49 | 33,40 | 3266,50 | 3266,50 | 819 | 132.734 | 819 | 989 | 41,27 | 22,28 | 36,88 | 773,75 | 911,50 | 901,71 | 48.842,00 |
+| 250 | 2,63 | 1,54 | 2,54 | 380,76 | 350,00 | 650,00 | 650,00 | 2.097 | 336.476 | 2.097 | 2.479 | 82,78 | 41,60 | 33,18 | 886,73 | 1.389,10 | 1.401,38 | 82.791,90 |
+| 500 | 1,61 | 1,15 | 1,43 | 622,89 | 516,70 | 866,60 | 866,60 | 4.214 | 684.652 | 4.214 | 4.970 | 144,62 | 83,71 | 33,18 | 1.046,93 | 3.578,90 | 3.556,46 | 95.785,60 |
 
 Renderer observado: `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`. Console/page errors: zero. Três ciclos adicionais abriram e fecharam uma cena de 25 equipamentos; o heap após GC foi menor que antes do descarte em cada ciclo (24,20→16,72 MB; 18,50→12,62 MB; 17,43→14,84 MB). Isto não prova ausência de vazamento: foram somente três ciclos e o processo teve pressão de swap.
 
