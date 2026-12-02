@@ -1,23 +1,30 @@
 import * as THREE from 'three';
+import { releaseSharedGeometry, releaseSharedMaterial } from '../equipment/SharedResourceCache';
 
 export function disposeSceneResources(root: THREE.Object3D): void {
-  const geometries = new Set<THREE.BufferGeometry>();
-  const materials = new Set<THREE.Material>();
+  const geometryReferences = new Map<THREE.BufferGeometry, number>();
+  const materialReferences = new Map<THREE.Material, number>();
   const textures = new Set<THREE.Texture>();
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
-    if (mesh.geometry) {geometries.add(mesh.geometry);}
+    if (mesh.geometry) {geometryReferences.set(mesh.geometry, (geometryReferences.get(mesh.geometry) ?? 0) + 1);}
     const meshMaterials = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
     meshMaterials.forEach((material) => {
-      // A component (for example a conveyor belt) can attach one material to
-      // several meshes. Collect first so a shared resource is released once.
-      materials.add(material);
+      materialReferences.set(material, (materialReferences.get(material) ?? 0) + 1);
     });
   });
-  materials.forEach((material) => Object.values(material).forEach((value) => {
+  materialReferences.forEach((_, material) => Object.values(material).forEach((value) => {
     if (value instanceof THREE.Texture) {textures.add(value);}
   }));
   textures.forEach((texture) => texture.dispose());
-  materials.forEach((material) => material.dispose());
-  geometries.forEach((geometry) => geometry.dispose());
+  materialReferences.forEach((references, material) => {
+    let shared = false;
+    for (let index = 0; index < references; index += 1) {shared = releaseSharedMaterial(material) || shared;}
+    if (!shared) {material.dispose();}
+  });
+  geometryReferences.forEach((references, geometry) => {
+    let shared = false;
+    for (let index = 0; index < references; index += 1) {shared = releaseSharedGeometry(geometry) || shared;}
+    if (!shared) {geometry.dispose();}
+  });
 }

@@ -3,6 +3,7 @@ import { createEquipmentMesh, updateEquipmentAnimation } from '../equipment/Equi
 import { createEmptyScene, createSceneObject } from '../scene/SceneDocument';
 import { EQUIPMENT_DEFINITIONS, EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import { deserializeScene, serializeScene } from '../scene/SceneSerializer';
+import { disposeSceneResources } from '../engine/ResourceManager';
 
 describe('vision3d procedural equipment', () => {
   it.each(['motor', 'coil', 'roller', 'conveyor', 'furnace', 'sheet'] as const)('builds an independent %s with meaningful named geometry', (type) => {
@@ -13,12 +14,7 @@ describe('vision3d procedural equipment', () => {
     expect(group.userData.objectId).toBe(document.id);
     expect(group.children.length).toBeGreaterThan(0);
     expect(names.some((name) => name.includes(type === 'conveyor' ? 'conveyor' : type === 'coil' ? 'coil' : type))).toBe(true);
-    group.traverse((object) => {
-      const mesh = object as THREE.Mesh;
-      mesh.geometry?.dispose();
-      if (Array.isArray(mesh.material)) {mesh.material.forEach((material) => material.dispose());}
-      else {mesh.material?.dispose();}
-    });
+    disposeSceneResources(group);
   });
 
   it('registers 30 distinct equipment types and permits them in schema 2 scenes', () => {
@@ -40,12 +36,7 @@ describe('vision3d procedural equipment', () => {
     if (EQUIPMENT_REGISTRY.get(type)?.ports?.length) {
       expect(meshes.filter((mesh) => mesh.name.startsWith('connection-port:')).length).toBeGreaterThan(0);
     }
-    group.traverse((object) => {
-      const mesh = object as THREE.Mesh;
-      mesh.geometry?.dispose();
-      if (Array.isArray(mesh.material)) {mesh.material.forEach((material) => material.dispose());}
-      else {mesh.material?.dispose();}
-    });
+    disposeSceneResources(group);
   });
 
   it('animates liquid level, valve opening, hydraulic stroke and crane position', () => {
@@ -71,23 +62,21 @@ describe('vision3d procedural equipment', () => {
     updateEquipmentAnimation(crane, 'bridgeCrane', 0.016, 1);
     expect(crane.getObjectByName('crane-trolley')?.position.x).toBe(2);
     expect(crane.getObjectByName('crane-trolley')?.position.z).toBe(-1);
+    [tank, valve, cylinder, crane].forEach(disposeSceneResources);
   });
 
-  it('does not share disposable materials between two equipment instances', () => {
+  it('shares static resources safely until both equipment instances are removed', () => {
     const first = createEquipmentMesh(createSceneObject('centrifugalPump', 1));
     const second = createEquipmentMesh(createSceneObject('centrifugalPump', 2));
     const firstMesh = first.children.find((child) => (child as THREE.Mesh).isMesh) as THREE.Mesh;
     const secondMesh = second.children.find((child) => (child as THREE.Mesh).isMesh) as THREE.Mesh;
-    expect(firstMesh.material).not.toBe(secondMesh.material);
-    const dispose = jest.spyOn(secondMesh.material as THREE.Material, 'dispose');
-    first.traverse((object) => {
-      const mesh = object as THREE.Mesh;
-      mesh.geometry?.dispose();
-      if (Array.isArray(mesh.material)) {mesh.material.forEach((item) => item.dispose());}
-      else {mesh.material?.dispose();}
-    });
+    const dispose = jest.spyOn(firstMesh.geometry, 'dispose');
+    expect(firstMesh.material).toBe(secondMesh.material);
+    expect(firstMesh.geometry).toBe(secondMesh.geometry);
+    disposeSceneResources(first);
     expect(dispose).not.toHaveBeenCalled();
-    dispose.mockRestore();
+    disposeSceneResources(second);
+    expect(dispose).toHaveBeenCalledTimes(1);
   });
 
   it('applies the selected material finish and keeps it in the scene document', () => {
@@ -99,11 +88,6 @@ describe('vision3d procedural equipment', () => {
     expect((material.material as THREE.MeshStandardMaterial).roughness).toBe(0.22);
     const restored = deserializeScene(serializeScene({ ...createEmptyScene(), objects: [document] }));
     expect(restored.objects[0].materialPreset).toBe('stainless-steel');
-    group.traverse((object) => {
-      const mesh = object as THREE.Mesh;
-      mesh.geometry?.dispose();
-      if (Array.isArray(mesh.material)) {mesh.material.forEach((item) => item.dispose());}
-      else {mesh.material?.dispose();}
-    });
+    disposeSceneResources(group);
   });
 });

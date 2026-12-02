@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { createEquipmentMesh, updateEquipmentAlarm, updateEquipmentAnimation, updateEquipmentParameters } from '../equipment/EquipmentFactory';
+import { createEquipmentMesh, isolateEquipmentMaterials, updateEquipmentAlarm, updateEquipmentAnimation, updateEquipmentParameters } from '../equipment/EquipmentFactory';
 import type { DataSample, SceneDocument, SceneObjectDocument } from '../scene/SceneDocument';
 import { resolveBindingSample } from '../bindings/BindingEngine';
 import { disposeSceneResources } from './ResourceManager';
+import { GRAPHICS_QUALITY_PROFILES, type GraphicsQualityProfile } from './GraphicsQuality';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 
@@ -18,6 +19,9 @@ export interface EngineMetrics {
   materials: number;
   heapBytes?: number;
   firstRenderMs?: number;
+  visibleObjectCount?: number;
+  renderer?: string;
+  qualityProfile?: GraphicsQualityProfile;
 }
 
 export interface SceneEngineCallbacks {
@@ -25,6 +29,14 @@ export interface SceneEngineCallbacks {
   onTransform: (id: string, position: SceneObjectDocument['position'], rotation: SceneObjectDocument['rotation'], scale: SceneObjectDocument['scale']) => void;
   onMetrics: (metrics: EngineMetrics) => void;
   onCamera: (position: SceneDocument['camera']['position'], target: SceneDocument['camera']['target']) => void;
+}
+
+export interface SceneDisposeTimings {
+  totalMs: number;
+  resourceDisposeMs: number;
+  rendererDisposeMs: number;
+  contextLossMs: number;
+  canvasRemoveMs: number;
 }
 
 interface EngineObject {
@@ -66,6 +78,11 @@ export class SceneEngine {
   private simulationPlaying = true;
   private editMode = true;
   private samples: Record<string, DataSample> = {};
+  private disposeTimings?: SceneDisposeTimings;
+  private qualityProfile: GraphicsQualityProfile = 'automatic';
+  private minimumFrameIntervalMs = 0;
+  private automaticPixelRatio = 1;
+  private rendererName = 'WebGL';
   private onVisibility = () => {
     if (document.hidden || !this.viewportVisible) {
       cancelAnimationFrame(this.frameId);
@@ -94,6 +111,7 @@ export class SceneEngine {
     }
     this.camera.position.set(sceneDocument.camera.position.x, sceneDocument.camera.position.y, sceneDocument.camera.position.z);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'low-power' });
+    this.rendererName = this.readRendererName();
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(width, height);
     this.renderer.setClearColor('#101a23');
@@ -157,6 +175,10 @@ export class SceneEngine {
 
   private frame = (time: number) => {
     if (!this.running || document.hidden || !this.viewportVisible) {return;}
+    if (this.lastFrame !== 0 && this.minimumFrameIntervalMs > 0 && time - this.lastFrame < this.minimumFrameIntervalMs) {
+      this.scheduleFrame();
+      return;
+    }
     const delta = this.lastFrame === 0 ? 0 : Math.min((time - this.lastFrame) / 1000, 0.05);
     if (this.lastFrame !== 0) {this.frameTimeTotal += time - this.lastFrame;}
     this.lastFrame = time;
@@ -201,20 +223,33 @@ export class SceneEngine {
         if (mesh.isMesh) {(Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => materials.add(material));}
       });
       const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+      const measuredFps = Math.round(this.fpsFrames * 1000 / Math.max(1, time - this.fpsStartedAt));
       this.callbacks.onMetrics({
-        fps: Math.round(this.fpsFrames * 1000 / Math.max(1, time - this.fpsStartedAt)),
+        fps: measuredFps,
         frameTimeMs: this.frameTimeTotal / Math.max(1, this.fpsFrames - 1),
         objectCount: this.objects.size,
         drawCalls: this.renderer.info.render.calls,
         triangles: this.renderer.info.render.triangles,
         geometries: this.renderer.info.memory.geometries,
         materials: materials.size,
+        visibleObjectCount: Array.from(this.objects.values()).filter(({ group }) => group.visible).length,
+        renderer: this.getRendererName(),
+        qualityProfile: this.qualityProfile,
         ...(memory ? { heapBytes: memory.usedJSHeapSize } : {}),
         ...(this.firstRenderMs !== undefined ? { firstRenderMs: this.firstRenderMs } : {}),
       });
       this.fpsFrames = 0;
       this.fpsStartedAt = time;
       this.frameTimeTotal = 0;
+      if (this.qualityProfile === 'automatic') {
+        const previousRatio = this.automaticPixelRatio;
+        if (measuredFps < 24) {this.automaticPixelRatio = Math.max(0.65, previousRatio - 0.15);}
+        else if (measuredFps > 54) {this.automaticPixelRatio = Math.min(Math.min(window.devicePixelRatio || 1, 1.5), previousRatio + 0.1);}
+        if (this.automaticPixelRatio !== previousRatio) {
+          this.renderer.setPixelRatio(this.automaticPixelRatio);
+          this.renderer.setSize(Math.max(1, this.host.clientWidth), Math.max(1, this.host.clientHeight), false);
+        }
+      }
     }
     this.scheduleFrame();
   };
@@ -242,6 +277,7 @@ export class SceneEngine {
     group.traverse((object) => { object.userData.objectId = document.id; });
     group.traverse((object) => { if (object.name.startsWith('connection-port:')) {object.visible = this.editMode;} });
     this.objects.set(document.id, { document, group });
+    this.bindingValues.set(document.id, new Map());
     this.scene.add(group);
   }
 
@@ -345,6 +381,48 @@ export class SceneEngine {
     this.samples = samples;
   }
 
+  setQualityProfile(profile: GraphicsQualityProfile): void {
+    const selected = profile in GRAPHICS_QUALITY_PROFILES ? profile : 'automatic';
+    const settings = GRAPHICS_QUALITY_PROFILES[selected];
+    this.qualityProfile = selected;
+    this.automaticPixelRatio = selected === 'automatic' ? Math.min(1, window.devicePixelRatio || 1) : settings.pixelRatio;
+    this.minimumFrameIntervalMs = 1000 / settings.maxFps;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.automaticPixelRatio));
+    this.renderer.setSize(Math.max(1, this.host.clientWidth), Math.max(1, this.host.clientHeight), false);
+    this.setShadows(settings.shadows);
+    this.lastFrame = 0;
+  }
+
+  getDiagnostics(): Pick<EngineMetrics, 'renderer' | 'qualityProfile' | 'objectCount' | 'visibleObjectCount' | 'drawCalls' | 'triangles' | 'geometries' | 'materials' | 'heapBytes' | 'firstRenderMs' | 'fps' | 'frameTimeMs'> {
+    const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+    const materials = new Set<THREE.Material>();
+    this.scene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) {(Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((item) => materials.add(item));}
+    });
+    return {
+      renderer: this.getRendererName(), qualityProfile: this.qualityProfile,
+      objectCount: this.objects.size,
+      visibleObjectCount: Array.from(this.objects.values()).filter(({ group }) => group.visible).length,
+      drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries, materials: materials.size,
+      ...(memory ? { heapBytes: memory.usedJSHeapSize } : {}),
+      ...(this.firstRenderMs !== undefined ? { firstRenderMs: this.firstRenderMs } : {}),
+      fps: Math.round(this.fpsFrames * 1000 / Math.max(1, performance.now() - this.fpsStartedAt)),
+      frameTimeMs: this.frameTimeTotal / Math.max(1, this.fpsFrames - 1),
+    };
+  }
+
+  private getRendererName(): string {
+    return this.rendererName;
+  }
+
+  private readRendererName(): string {
+    const gl = this.renderer.getContext();
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info') as { UNMASKED_RENDERER_WEBGL: number } | null;
+    return String(gl.getParameter(debugInfo?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER));
+  }
+
   private applyBoundProperty(group: THREE.Group, property: SceneObjectDocument['bindings'][number]['property'], value: number | boolean | string): void {
     const dynamicKeys = ['liquidLevel','materialLevel','flowRate','flowDirection','flowSpeed','flowVisible','valveOpening','pistonExtension','fanSpeed','pressure','current','vibration','loadWeight','bridgePosition','trolleyPosition','hookHeight','signalState','materialTemperature'];
     if (dynamicKeys.includes(property)) {group.userData[property] = value;}
@@ -360,6 +438,7 @@ export class SceneEngine {
     if (property === 'operatingState') {group.userData.operatingState = value;}
     if (property === 'label' && typeof value === 'string') {group.userData.operatingLabel = value.slice(0, 120);}
     if (property === 'color' && typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) {
+      isolateEquipmentMaterials(group);
       group.traverse((object) => {
         const mesh = object as THREE.Mesh;
         if (mesh.isMesh) {
@@ -369,6 +448,7 @@ export class SceneEngine {
       });
     }
     if (property === 'opacity' && typeof value === 'number') {
+      isolateEquipmentMaterials(group);
       const opacity = Math.max(0, Math.min(1, value));
       group.traverse((object) => {
         const mesh = object as THREE.Mesh;
@@ -376,6 +456,7 @@ export class SceneEngine {
       });
     }
     if (property === 'material.emissiveIntensity' && typeof value === 'number') {
+      isolateEquipmentMaterials(group);
       const intensity = Math.max(0, Math.min(10, value));
       group.traverse((object) => {
         const mesh = object as THREE.Mesh;
@@ -383,6 +464,7 @@ export class SceneEngine {
       });
     }
     if (property === 'signalState') {
+      isolateEquipmentMaterials(group);
       const active = typeof value === 'string' ? value.toLowerCase() : String(value);
       group.traverse((object) => {
         if (!object.name.startsWith('signal-lamp-')) {return;}
@@ -443,6 +525,7 @@ export class SceneEngine {
 
   dispose(): void {
     if (!this.running) {return;}
+    const disposeStarted = performance.now();
     this.running = false;
     cancelAnimationFrame(this.frameId);
     document.removeEventListener('visibilitychange', this.onVisibility);
@@ -453,10 +536,28 @@ export class SceneEngine {
     this.transform.dispose();
     this.orbit.dispose();
     this.objects.clear();
+    const resourceDisposeStarted = performance.now();
     disposeSceneResources(this.scene);
+    const resourceDisposeMs = performance.now() - resourceDisposeStarted;
+    const rendererDisposeStarted = performance.now();
     this.renderer.dispose();
+    const rendererDisposeMs = performance.now() - rendererDisposeStarted;
+    const contextLossStarted = performance.now();
     this.renderer.forceContextLoss();
+    const contextLossMs = performance.now() - contextLossStarted;
+    const canvasRemoveStarted = performance.now();
     this.renderer.domElement.remove();
+    this.disposeTimings = {
+      totalMs: performance.now() - disposeStarted,
+      resourceDisposeMs,
+      rendererDisposeMs,
+      contextLossMs,
+      canvasRemoveMs: performance.now() - canvasRemoveStarted,
+    };
+  }
+
+  getDisposeTimings(): SceneDisposeTimings | undefined {
+    return this.disposeTimings;
   }
 
   private selectFromPointer(event: PointerEvent): void {
