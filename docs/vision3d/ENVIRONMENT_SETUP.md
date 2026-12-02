@@ -49,7 +49,7 @@ O build padrão compila app frontend, painel público e backend para a plataform
 
 Defina `GRAFANA_URL` para um endereço loopback local se a porta não for 3000. O endpoint `/api/health` verifica apenas a saúde do serviço. A instalação nativa padrão costuma usar `/var/lib/grafana/plugins`; confirme o usuário do serviço e o caminho efetivo antes da primeira instalação. Não use este fluxo contra uma URL remota.
 
-Na auditoria de 2 de dezembro de 2026, `grafana-server` estava ativo como `grafana`, com o binário backend do app em execução. Os manifestos públicos do app (`0.1.10`) e do painel (`0.1.11`) e os bundles JavaScript responderam HTTP 200. O diretório de plugins pertence a `grafana:grafana` e não pode ser lido pela conta de desenvolvimento; a API administrativa exige autenticação e `sudo` não está autorizado nesta sessão. Assim, a versão servida e o backend ativo foram confirmados, mas a assinatura e o conteúdo em disco não puderam ser inspecionados diretamente. As rotas dos plugins retornam ao login; isso não valida a interface autenticada.
+Na auditoria de 2 de dezembro de 2026, `grafana-server` estava ativo como `grafana`, com o backend do app em execução. Os manifestos públicos do app (`0.1.10`) e do painel (`0.1.11`) responderam HTTP 200. A tentativa de instalação às 11:10:15 (-03) recebeu conexão recusada imediatamente; o MainPID atual iniciou às 11:10:16 (-03), evidência da corrida entre restart e health check. O journal não estava acessível à conta de desenvolvimento, então o tempo total de inicialização não foi preservado. O backup da tentativa foi mantido em `/var/lib/grafana/plugins-backups/pims-vision-app/20261202T141015Z-12044-failed` (conteúdo restrito a root/Grafana). A allowlist efetiva contém somente `pims-vision-app` e está no drop-in `/etc/systemd/system/grafana-server.service.d/90-pims-vision-app.conf`. A interface autenticada não foi validada nesta sessão.
 
 Depois do build, rode a instalação local somente se `GRAFANA_DEV_INSTANCE=1` identifica explicitamente a instância de desenvolvimento:
 
@@ -58,14 +58,16 @@ sudo env GRAFANA_DEV_INSTANCE=1 GRAFANA_URL=http://127.0.0.1:3000 \
   scripts/dev/install-local-plugin.sh
 ```
 
-O script informa a versão existente e move a instalação anterior para uma pasta de backup fora do diretório examinado pelo Grafana antes de ativar a nova versão. Na primeira instalação, ele reinicia o serviço local para descoberta do plugin. Para alterações no manifesto ou backend em uma instalação já existente, reinicie explicitamente:
+O script informa a versão existente e prepara o staging fora da pasta examinada pelo Grafana. Antes de ativar a nova versão, move a instalação anterior para backup. Após reiniciar, aguarda até 120 segundos, com tentativas a cada 2 segundos, até `/api/health` indicar `database: ok` e o serviço permanecer ativo. Esses valores podem ser configurados com `GRAFANA_READY_TIMEOUT_SECONDS` (máximo 86400) e `GRAFANA_READY_INTERVAL_SECONDS` (máximo 60). Depois verifica manifests, bundle, painel público, hash do backend instalado e processo do backend. Em falha, preserva a instalação defeituosa e logs, restaura o backup, reinicia e valida a recuperação.
+
+Na primeira instalação, ele reinicia o serviço local para descoberta do plugin. Para alterações no manifesto ou backend em uma instalação já existente, reinicie explicitamente:
 
 ```bash
 sudo env GRAFANA_DEV_INSTANCE=1 GRAFANA_URL=http://127.0.0.1:3000 \
   scripts/dev/install-local-plugin.sh --restart
 ```
 
-O build local não inclui `MANIFEST.txt` assinado. Nesta instância, não há modo de desenvolvimento nem allowlist de plugins sem assinatura configurados; o Grafana exige plugins assinados por padrão ([documentação de assinaturas](https://grafana.com/docs/grafana/latest/administration/plugin-management/plugin-sign/)). Antes de instalar este build local, permita somente o ID `pims-vision-app` por meio de um drop-in da instância de desenvolvimento. O comando salva uma cópia de um drop-in anterior com o mesmo nome:
+O build local não inclui `MANIFEST.txt` assinado. O Grafana exige plugins assinados por padrão ([documentação de assinaturas](https://grafana.com/docs/grafana/latest/administration/plugin-management/plugin-sign/)); o drop-in local já permite somente o ID `pims-vision-app`. O procedimento para recriá-lo ou restaurá-lo está abaixo e salva uma cópia de um drop-in anterior com o mesmo nome:
 
 ```bash
 sudo install -d -m 0755 /etc/systemd/system/grafana-server.service.d

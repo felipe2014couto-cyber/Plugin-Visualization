@@ -15,6 +15,8 @@ for script in "${scripts[@]}"; do
   bash -n "$script"
 done
 
+bash scripts/dev/test-grafana-readiness.sh
+
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck "${scripts[@]}"
 else

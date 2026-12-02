@@ -2,13 +2,18 @@
 set -euo pipefail
 
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$project_root/scripts/dev/grafana-readiness.sh"
 plugin_id="pims-vision-app"
 grafana_url="${GRAFANA_URL:-http://127.0.0.1:3000}"
 plugin_dir="${GRAFANA_PLUGIN_DIR:-/var/lib/grafana/plugins/$plugin_id}"
 service="${GRAFANA_SERVICE:-grafana-server}"
 service_user="${GRAFANA_SERVICE_USER:-grafana}"
 service_group="${GRAFANA_SERVICE_GROUP:-$(id -gn "$service_user" 2>/dev/null || echo "$service_user")}"
+ready_timeout="${GRAFANA_READY_TIMEOUT_SECONDS:-120}"
+ready_interval="${GRAFANA_READY_INTERVAL_SECONDS:-2}"
 restart_service=0
+previous_version="unknown"
+previous_backend_hash=""
 
 if [[ "${1:-}" == "--restart" && $# -eq 1 ]]; then
   restart_service=1
@@ -21,6 +26,7 @@ if [[ "${GRAFANA_DEV_INSTANCE:-}" != "1" ]]; then
   echo 'Refusing to install: set GRAFANA_DEV_INSTANCE=1 only for the local development Grafana.' >&2
   exit 2
 fi
+GRAFANA_READY_TIMEOUT_SECONDS="$ready_timeout" GRAFANA_READY_INTERVAL_SECONDS="$ready_interval" grafana_validate_readiness_config
 
 python3 - "$grafana_url" <<'PY'
 import ipaddress
@@ -66,6 +72,11 @@ if [[ -f "$plugin_dir/plugin.json" ]]; then
     exit 1
   fi
   echo "Installed plugin version: $installed_version"
+  previous_version="$installed_version"
+  previous_backend="$plugin_dir/$(basename "$backend")"
+  if [[ -f "$previous_backend" ]]; then
+    previous_backend_hash="$(sha256sum "$previous_backend" | awk '{print $1}')"
+  fi
 else
   restart_service=1
   echo 'No installed plugin manifest found; the local Grafana service will be restarted for initial discovery.'
@@ -96,7 +107,13 @@ print(url.port or (443 if url.scheme == "https" else 80))
 PY
 )"
   main_pid="$(systemctl show -p MainPID --value "$service")"
-  listeners="$(ss -ltnpH "sport = :$grafana_port" 2>/dev/null || true)"
+  if listeners="$(ss -ltnpH "sport = :$grafana_port" 2>&1)"; then
+    :
+  else
+    ss_rc=$?
+    echo "Could not inspect local Grafana listener (ss exit $ss_rc): $listeners" >&2
+    exit 1
+  fi
   if [[ "$main_pid" == 0 || "$listeners" != *"pid=$main_pid,"* ]]; then
     echo "The local Grafana URL port $grafana_port is not owned by systemd service $service." >&2
     exit 1
@@ -111,7 +128,24 @@ if [[ "$backup_root" != /* || "$backup_root" == "$parent_dir"/* ]]; then
 fi
 mkdir -p "$parent_dir"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-stage="$(mktemp -d "$parent_dir/.${plugin_id}.stage.XXXXXX")"
+mkdir -p "$backup_root"
+parent_real="$(realpath -e "$parent_dir")"
+backup_real="$(realpath -e "$backup_root")"
+if [[ "$backup_real" == "$parent_real"/* || "$backup_real" == "$parent_real" ]]; then
+  echo 'GRAFANA_PLUGIN_BACKUP_DIR resolves inside the Grafana plugin scan directory.' >&2
+  exit 1
+fi
+stage="$(mktemp -d "$backup_root/.${plugin_id}.stage.XXXXXX")"
+cleanup() {
+  if [[ -d "$stage" ]]; then
+    rm -rf -- "$stage" || { cleanup_rc=$?; echo "Could not remove staging directory $stage (exit $cleanup_rc)." >&2; return "$cleanup_rc"; }
+  fi
+}
+trap cleanup EXIT
+if [[ "$stage" == "$parent_dir"/* ]]; then
+  echo "Staging directory $stage is inside Grafana's plugin scan directory." >&2
+  exit 1
+fi
 had_previous=0
 if [[ -e "$plugin_dir/plugin.json" ]]; then
   installed_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$plugin_dir/plugin.json")"
@@ -120,9 +154,6 @@ if [[ -e "$plugin_dir/plugin.json" ]]; then
     exit 1
   fi
 fi
-cleanup() { rm -rf -- "$stage"; }
-trap cleanup EXIT
-mkdir -p "$backup_root"
 if [[ -d "$plugin_dir" ]]; then
   echo "Previous plugin will be moved to backup $backup_root/$stamp"
   had_previous=1
@@ -138,24 +169,20 @@ if ! mv "$stage" "$plugin_dir"; then
 fi
 
 if [[ "$restart_service" == 1 ]]; then
-  if ! systemctl restart "$service"; then
-    if [[ -d "$backup_root/$stamp" ]]; then
-      mv "$plugin_dir" "$backup_root/${stamp}-failed"
-      mv "$backup_root/$stamp" "$plugin_dir"
-      chown -R "$service_user:$service_group" "$plugin_dir"
-      systemctl restart "$service" || true
-    else
-      mv "$plugin_dir" "$backup_root/${stamp}-failed"
-    fi
-    echo "Grafana restart failed; previous files were restored when available." >&2
-    exit 1
+  if systemctl restart "$service"; then
+    echo "Grafana restart command completed for $service."
+  else
+    restart_rc=$?
+    echo "Grafana restart command failed (exit $restart_rc)." >&2
+    install_failed=1
   fi
+else
+  install_failed=0
 fi
 
 expected_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["info"]["version"])' "$dist/plugin.json")"
 verify_installed_manifest() {
-  curl -fsS --max-time 10 "$grafana_url/public/plugins/$plugin_id/plugin.json" \
-    | python3 -c 'import json,sys; manifest=json.load(sys.stdin); sys.exit(0 if manifest.get("id")==sys.argv[1] and manifest.get("info", {}).get("version")==sys.argv[2] else 1)' "$plugin_id" "$expected_version"
+  grafana_verify_manifest "$grafana_url" "$plugin_id" "$expected_version"
 }
 verify_installed_bundle() {
   local local_url expected_hash served_hash
@@ -164,22 +191,71 @@ verify_installed_bundle() {
   served_hash="$(curl -fsS --max-time 10 "$local_url" | sha256sum | awk '{print $1}')"
   [[ "$served_hash" == "$expected_hash" ]]
 }
+verify_public_panel() {
+  local expected_panel_id
+  expected_panel_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$dist/pims-display-preview-panel/plugin.json")"
+  [[ -n "$expected_panel_id" ]] || return 1
+  curl -fsS --max-time 10 "$grafana_url/public/plugins/$expected_panel_id/plugin.json" \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("id")==sys.argv[1] else 1)' "$expected_panel_id"
+}
+verify_backend_installed() {
+  local name
+  name="$(basename "$backend")"
+  [[ -x "$plugin_dir/$name" ]] && grafana_verify_hash "$backend" "$plugin_dir/$name"
+}
+verify_backend_running() {
+  local name
+  name="$(basename "$backend")"
+  grafana_backend_is_running "$service" "$plugin_dir" "$name"
+}
 
-if curl -fsS --max-time 10 "$grafana_url/api/health" >/dev/null \
+if [[ "$restart_service" == 1 && "${install_failed:-0}" == 0 ]]; then
+  if grafana_wait_ready "$grafana_url" "$service" "$ready_timeout" "$ready_interval"; then
+    :
+  else
+    install_failed=1
+  fi
+fi
+
+if [[ "${install_failed:-0}" == 0 ]] \
+  && grafana_health_is_ready "$grafana_url" \
   && verify_installed_manifest \
   && verify_installed_bundle \
-  && [[ -x "$plugin_dir/$(basename "$backend")" ]]; then
-  echo "Plugin files installed at $plugin_dir. Grafana health and plugin manifest are reachable."
+  && verify_public_panel \
+  && verify_backend_installed \
+  && { [[ "$restart_service" != 1 ]] || verify_backend_running; }; then
+  echo "Plugin files installed at $plugin_dir; health, app/panel manifests, bundle and backend hashes passed."
 else
+  failure_log="$backup_root/${stamp}-failure.log"
+  {
+    echo "Installation failed at $(date -Is)."
+    echo "service=$service; url=$grafana_url; restart=${restart_service}; readiness_timeout=${ready_timeout}s"
+    systemctl status "$service" --no-pager -n 30 2>&1 || status_rc=$?
+    echo "systemctl status exit: ${status_rc:-0}"
+    journalctl -u "$service" --since '-5 minutes' --no-pager 2>&1 || journal_rc=$?
+    echo "journalctl exit: ${journal_rc:-0}"
+  } >"$failure_log"
+  chmod 0640 "$failure_log" || echo "Could not restrict permissions on $failure_log." >&2
+  chown "$service_user:$service_group" "$failure_log" || echo "Could not assign log ownership on $failure_log." >&2
   if [[ -d "$backup_root/$stamp" ]]; then
-    mv "$plugin_dir" "$backup_root/${stamp}-failed"
-    mv "$backup_root/$stamp" "$plugin_dir"
-    chown -R "$service_user:$service_group" "$plugin_dir"
-    if [[ "$restart_service" == 1 ]]; then systemctl restart "$service" || true; fi
-    echo 'Post-install verification failed; previous files were restored when available.' >&2
+    if [[ "$restart_service" == 1 ]]; then
+      if grafana_rollback_install "$plugin_dir" "$backup_root" "$stamp" "$service" "$grafana_url" \
+        "$ready_timeout" "$ready_interval" "$service_user" "$service_group" \
+        "$(basename "$backend")" "$previous_version" "$previous_backend_hash"; then
+        echo "Diagnostic log: $failure_log"
+      else
+        echo "ROLLBACK FAILED. Diagnostic log: $failure_log" >&2
+      fi
+    elif grafana_rollback_install "$plugin_dir" "$backup_root" "$stamp" "$service" "$grafana_url" \
+      "$ready_timeout" "$ready_interval" "$service_user" "$service_group" \
+      "$(basename "$backend")" "$previous_version" "$previous_backend_hash"; then
+      echo "Diagnostic log: $failure_log"
+    else
+      echo "ROLLBACK FAILED. Diagnostic log: $failure_log" >&2
+    fi
   else
     mv "$plugin_dir" "$backup_root/${stamp}-failed"
-    echo 'Post-install verification failed. No previous plugin existed to restore.' >&2
+    echo "Failed installation preserved at $backup_root/${stamp}-failed. No previous plugin existed to restore; diagnostic log: $failure_log" >&2
   fi
   exit 1
 fi
