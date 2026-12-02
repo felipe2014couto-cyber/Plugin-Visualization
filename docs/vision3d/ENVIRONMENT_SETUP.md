@@ -65,7 +65,7 @@ sudo env GRAFANA_DEV_INSTANCE=1 GRAFANA_URL=http://127.0.0.1:3000 \
   scripts/dev/install-local-plugin.sh --restart
 ```
 
-Se os logs indicarem bloqueio por assinatura, crie um drop-in apenas para este plugin na instância local. O comando salva uma cópia de um drop-in anterior com o mesmo nome:
+O build local não inclui `MANIFEST.txt` assinado. Nesta instância, não há modo de desenvolvimento nem allowlist de plugins sem assinatura configurados; o Grafana exige plugins assinados por padrão ([documentação de assinaturas](https://grafana.com/docs/grafana/latest/administration/plugin-management/plugin-sign/)). Antes de instalar este build local, permita somente o ID `pims-vision-app` por meio de um drop-in da instância de desenvolvimento. O comando salva uma cópia de um drop-in anterior com o mesmo nome:
 
 ```bash
 sudo install -d -m 0755 /etc/systemd/system/grafana-server.service.d
