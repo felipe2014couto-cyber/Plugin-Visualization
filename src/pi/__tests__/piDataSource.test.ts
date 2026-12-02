@@ -360,14 +360,23 @@ describe('PI data source integration', () => {
     await expect(checkPiConnection(dataSourceSrv)).resolves.toEqual({
       status: 'error',
       dataSource: { uid: 'pi-default', name: 'PI Principal', type: PI_DATASOURCE_TYPE },
+      diagnostic: 'O teste da fonte PI falhou: unavailable',
     });
   });
 
   it('informa não configurado sem tentar consultar ou pesquisar tags', async () => {
     const dataSourceSrv = makeDataSourceSrv({});
 
-    await expect(checkPiConnection(dataSourceSrv)).resolves.toEqual({ status: 'not-configured' });
+    await expect(checkPiConnection(dataSourceSrv)).resolves.toEqual({ status: 'not-configured', diagnostic: 'Nenhuma fonte PI está disponível na organização atual do Grafana.' });
     expect(dataSourceSrv.get).not.toHaveBeenCalled();
+  });
+
+  it('distingue fontes PI ambíguas e recusas de autenticação sem expor URLs ou segredos', async () => {
+    const ambiguous = makeDataSourceSrv({ dataSources: [makeDataSource({ uid: 'pi-a' }), makeDataSource({ uid: 'pi-b' })] });
+    await expect(checkPiConnection(ambiguous)).resolves.toMatchObject({ status: 'error', diagnostic: expect.stringContaining('várias fontes PI') });
+    const denied = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], testDatasource: async () => Promise.reject(Object.assign(new Error('bad token secret https://pi.internal/path'), { status: 401 })) });
+    await expect(checkPiConnection(denied)).resolves.toMatchObject({ status: 'error', diagnostic: expect.stringContaining('autenticação ou permissão (HTTP 401)') });
+    await expect(checkPiConnection(denied)).resolves.not.toMatchObject({ diagnostic: expect.stringContaining('secret') });
   });
 
   it('pesquisa PI Points pelo contrato metricFindQuery e preserva a identidade', async () => {
@@ -1298,8 +1307,9 @@ describe('PI data source integration', () => {
 
     const first = getPiTrendsPlotDataForRange([binding], range, dataSourceSrv, { maxDataPoints: 99_999 });
     const second = getPiTrendsPlotDataForRange([binding], range, dataSourceSrv, { maxDataPoints: 99_999 });
-    await Promise.resolve();
-    await Promise.resolve();
+    // Resolve the datasource lookup and query limiter before asserting the
+    // shared request has started.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(getResource).toHaveBeenCalledTimes(1);
     expect(getResource.mock.calls[0][0]).toContain('intervals=1333');
     release?.({ Items: [{ WebId: 'webid-a', Items: [] }] });
