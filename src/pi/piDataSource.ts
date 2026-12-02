@@ -1,4 +1,4 @@
-import { piBindingResultKey } from './piPointBinding';
+import { isAfBinding, piBindingResultKey, type PiPointBinding, type PiPointDatabaseLimits } from './piPointBinding';
 import {
   dateTime,
   type DataFrame,
@@ -11,7 +11,6 @@ import {
 } from '@grafana/data';
 import { getDataSourceSrv, type DataSourceSrv } from '@grafana/runtime';
 import { firstValueFrom, type Observable } from 'rxjs';
-import { isAfBinding, type PiPointBinding, type PiPointDatabaseLimits } from './piPointBinding';
 import {
   DATA_QUERY_CURRENT_MAX_CONCURRENT_BATCHES,
   DATA_QUERY_CURRENT_MAX_TARGETS,
@@ -48,6 +47,7 @@ export interface PiCalculationDataServerContext {
 export interface PiConnectionState {
   status: PiConnectionStatus;
   dataSource?: PiDataSourceIdentity;
+  diagnostic?: string;
 }
 
 export interface PiPointSearchResult {
@@ -513,17 +513,24 @@ export async function probePiCapabilities(
 export async function checkPiConnection(
   dataSourceSrv: Pick<DataSourceSrv, 'getList' | 'get'> = getDataSourceSrv(),
 ): Promise<PiConnectionState> {
+  const available = dataSourceSrv.getList({ type: PI_DATASOURCE_TYPE });
   const dataSource = resolvePiDataSource(dataSourceSrv);
   if (!dataSource) {
-    return { status: 'not-configured' };
+    return available.length > 1
+      ? { status: 'error', diagnostic: 'Há várias fontes PI e nenhuma está marcada como padrão. Defina uma como padrão na organização atual.' }
+      : { status: 'not-configured', diagnostic: 'Nenhuma fonte PI está disponível na organização atual do Grafana.' };
   }
 
   try {
     const instance = await getResolvedPiDataSource(dataSourceSrv, dataSource);
     await instance.testDatasource();
     return { status: 'connected', dataSource };
-  } catch {
-    return { status: 'error', dataSource };
+  } catch (error) {
+    const status = getPiQueryStatus(error);
+    const diagnostic = status === 401 || status === 403
+      ? 'O teste da fonte PI foi recusado por autenticação ou permissão (HTTP ' + status + '). Verifique as credenciais e o acesso do datasource no Grafana.'
+      : `O teste da fonte PI falhou: ${capabilityMessage(error).slice(0, 240)}`;
+    return { status: 'error', dataSource, diagnostic };
   }
 }
 

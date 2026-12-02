@@ -2827,9 +2827,9 @@ function getConnectionLabel(connection: PiConnectionState): string {
     case 'connected':
       return `PI System: Conectado (${connection.dataSource?.name ?? ''})`;
     case 'error':
-      return 'PI System: Data Source indisponível';
+      return `PI System: ${connection.diagnostic ?? 'Data Source indisponível'}`;
     case 'not-configured':
-      return 'PI System: Data Source não configurada';
+      return `PI System: ${connection.diagnostic ?? 'Data Source não configurada'}`;
   }
 }
 
