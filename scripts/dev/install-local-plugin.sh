@@ -37,14 +37,23 @@ if url.scheme not in ("http", "https") or not local:
 PY
 
 dist="$project_root/dist"
-if [[ ! -s "$dist/module.js" || ! -s "$dist/plugin.json" ]]; then
-  echo 'Build the plugin first (npm run build and the Go backend build).' >&2
+if [[ ! -s "$dist/module.js" || ! -s "$dist/plugin.json" || ! -s "$dist/pims-display-preview-panel/module.js" ]]; then
+  echo 'Build the app, public panel, and backend first with scripts/dev/build-plugin.sh.' >&2
   exit 1
 fi
-if [[ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$dist/plugin.json")" != "$plugin_id" ]]; then
-  echo "Build output plugin ID is not $plugin_id." >&2
+backend="$dist/gpx_pims_vision_app_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m)"
+case "$(uname -s):$(uname -m)" in
+  Linux:x86_64) backend="$dist/gpx_pims_vision_app_linux_amd64" ;;
+  Linux:aarch64|Linux:arm64) backend="$dist/gpx_pims_vision_app_linux_arm64" ;;
+  Darwin:x86_64) backend="$dist/gpx_pims_vision_app_darwin_amd64" ;;
+  Darwin:arm64) backend="$dist/gpx_pims_vision_app_darwin_arm64" ;;
+  *) echo 'No locally supported Grafana backend artifact for this OS/architecture.' >&2; exit 1 ;;
+esac
+if [[ ! -s "$backend" || ! -x "$backend" ]]; then
+  echo "Current-platform backend is missing or not executable: $backend" >&2
   exit 1
 fi
+python3 "$project_root/scripts/dev/validate-build.py" verify --root "$project_root"
 if [[ "$plugin_dir" != /* || "$plugin_dir" == *'/../'* || -L "$plugin_dir" || "$(basename "$plugin_dir")" != "$plugin_id" ]]; then
   echo 'GRAFANA_PLUGIN_DIR must be an absolute local directory and cannot be a symlink.' >&2
   exit 1
@@ -97,11 +106,11 @@ fi
 parent_dir="$(dirname "$plugin_dir")"
 backup_root="${GRAFANA_PLUGIN_BACKUP_DIR:-${parent_dir}-backups/$plugin_id}"
 if [[ "$backup_root" != /* || "$backup_root" == "$parent_dir"/* ]]; then
-  echo 'GRAFANA_PLUGIN_BACKUP_DIR must be an absolute directory outside Grafana's plugin scan directory.' >&2
+  echo 'GRAFANA_PLUGIN_BACKUP_DIR must be an absolute directory outside the Grafana plugin scan directory.' >&2
   exit 1
 fi
 mkdir -p "$parent_dir"
-stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 stage="$(mktemp -d "$parent_dir/.${plugin_id}.stage.XXXXXX")"
 had_previous=0
 if [[ -e "$plugin_dir/plugin.json" ]]; then
@@ -143,8 +152,23 @@ if [[ "$restart_service" == 1 ]]; then
   fi
 fi
 
+expected_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["info"]["version"])' "$dist/plugin.json")"
+verify_installed_manifest() {
+  curl -fsS --max-time 10 "$grafana_url/public/plugins/$plugin_id/plugin.json" \
+    | python3 -c 'import json,sys; manifest=json.load(sys.stdin); sys.exit(0 if manifest.get("id")==sys.argv[1] and manifest.get("info", {}).get("version")==sys.argv[2] else 1)' "$plugin_id" "$expected_version"
+}
+verify_installed_bundle() {
+  local local_url expected_hash served_hash
+  local_url="$grafana_url/public/plugins/$plugin_id/module.js"
+  expected_hash="$(sha256sum "$dist/module.js" | awk '{print $1}')"
+  served_hash="$(curl -fsS --max-time 10 "$local_url" | sha256sum | awk '{print $1}')"
+  [[ "$served_hash" == "$expected_hash" ]]
+}
+
 if curl -fsS --max-time 10 "$grafana_url/api/health" >/dev/null \
-  && curl -fsS --max-time 10 "$grafana_url/public/plugins/$plugin_id/plugin.json" >/dev/null; then
+  && verify_installed_manifest \
+  && verify_installed_bundle \
+  && [[ -x "$plugin_dir/$(basename "$backend")" ]]; then
   echo "Plugin files installed at $plugin_dir. Grafana health and plugin manifest are reachable."
 else
   if [[ -d "$backup_root/$stamp" ]]; then
