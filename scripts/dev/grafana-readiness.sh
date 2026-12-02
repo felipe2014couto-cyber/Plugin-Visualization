@@ -82,6 +82,78 @@ grafana_verify_hash() {
   [[ "$actual" == "$expected" ]]
 }
 
+grafana_directory_hash() {
+  local directory="$1"
+  [[ -d "$directory" && ! -L "$directory" ]] || return 1
+  if find "$directory" -type l -print -quit | grep -q .; then
+    echo "Symbolic links are not allowed in a plugin installation: $directory" >&2
+    return 1
+  fi
+  python3 - "$directory" <<'PY'
+import hashlib
+import os
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+digest = hashlib.sha256()
+for path in sorted((p for p in root.rglob('*') if p.is_file()), key=lambda p: os.fsencode(str(p.relative_to(root)))):
+    relative = os.fsencode(str(path.relative_to(root)))
+    digest.update(relative + b'\0')
+    digest.update(hashlib.sha256(path.read_bytes()).digest())
+    digest.update(b'\0')
+print(digest.hexdigest())
+PY
+}
+
+grafana_service_unsigned_plugin_allowlist() {
+  local service="$1" pid proc_env unit_env
+  pid="$(systemctl show -p MainPID --value "$service" 2>/dev/null)" || return 1
+  proc_env="${GRAFANA_PROC_ROOT:-/proc}/$pid/environ"
+  if [[ "$pid" =~ ^[1-9][0-9]*$ && -r "$proc_env" ]]; then
+    python3 - "$proc_env" <<'PY'
+import sys
+from pathlib import Path
+
+key = b'GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS='
+for item in Path(sys.argv[1]).read_bytes().split(b'\0'):
+    if item.startswith(key):
+        print(item[len(key):].decode('utf-8', 'replace'))
+        break
+PY
+    return
+  fi
+  unit_env="$(systemctl show -p Environment --value "$service" 2>/dev/null)" || return 1
+  python3 - "$unit_env" <<'PY'
+import shlex
+import sys
+
+key = 'GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS='
+for item in shlex.split(sys.argv[1]):
+    if item.startswith(key):
+        print(item[len(key):])
+        break
+PY
+}
+
+grafana_require_visualization_allowlist() {
+  local service="$1" value
+  value="$(grafana_service_unsigned_plugin_allowlist "$service")" || {
+    echo "Could not inspect the effective unsigned-plugin allowlist for $service." >&2
+    return 1
+  }
+  python3 - "$value" <<'PY'
+import sys
+
+actual = {part.strip() for part in sys.argv[1].split(',') if part.strip()}
+expected = {'pims-vision-app', 'pims-display-preview-panel'}
+if actual != expected:
+    print('GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS must contain exactly: pims-vision-app,pims-display-preview-panel', file=sys.stderr)
+    print('The running service currently reports: ' + (','.join(sorted(actual)) if actual else '<unset>'), file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
 grafana_remove_nested_public_panel() {
   local stage_dir="$1" panel_source_manifest="$2" app_id="$3" expected_panel_id embedded_manifest embedded_panel_id embedded_dir
   expected_panel_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$panel_source_manifest")" || return 1

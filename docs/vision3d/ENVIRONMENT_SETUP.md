@@ -49,13 +49,13 @@ O build padrão compila app frontend, painel público e backend para a plataform
 
 Defina `GRAFANA_URL` para um endereço loopback local se a porta não for 3000. O endpoint `/api/health` verifica apenas a saúde do serviço. A instalação nativa padrão costuma usar `/var/lib/grafana/plugins`; confirme o usuário do serviço e o caminho efetivo antes da primeira instalação. Não use este fluxo contra uma URL remota.
 
-Na auditoria de 2 de dezembro de 2026, `grafana-server` estava ativo como `grafana` na versão 12.4.16, com `database: ok`. A instalação mais recente informada pela usuária aguardou 22 s e validou os manifests e hashes do app/painel/backend. Nesta sessão, o bundle servido do app e do painel também correspondeu ao build local. O endpoint administrativo exige autenticação (`/api/plugins` e `/api/datasources` retornam 401); o conteúdo em disco e a interface autenticada não puderam ser examinados.
+Na auditoria de 2 de dezembro de 2026, `grafana-server` estava ativo como `grafana` na versão 12.4.16, com `database: ok`. O endpoint administrativo exige autenticação (`/api/plugins` e `/api/datasources` retornam 401), e a sessão não tinha acesso de leitura ao conteúdo de `/var/lib/grafana/plugins`. Os manifests servidos informaram app 0.1.10 e painel 0.1.11; o SHA-256 do bundle servido do painel divergiu do bundle local 0.1.11, então a instalação coordenada deve substituir esse artefato mesmo com a versão igual.
 
 O log informado mostra `Skipping loading of child plugin as it's a duplicate`, ID `pims-display-preview-panel`. O empacotamento anterior copiava `dist/pims-display-preview-panel` para dentro do app instalado, enquanto o repositório também constrói o plugin público independente nessa pasta. A nova instalação remove apenas a cópia filha no staging descartável, conserva a instalação independente e o Plugin ID, e valida manifesto/versão/hash no diretório independente e na rota pública. Antes de atualizar, o instalador reconhece a cópia independente e a filha antiga; cópias em outros locais causam interrupção para inventário/backup. O app antigo completo, inclusive a filha, permanece no backup para rollback.
 
 O inventário de diretórios e referências a dashboards existentes continua pendente porque `/var/lib/grafana/plugins` requer sudo; os dashboards também não são enumeráveis pela API sem sessão autenticada. O endpoint público prova que o painel foi servido, não revela todos os diretórios nem quais dashboards o referenciam.
 
-Há uma divergência a resolver na allowlist: o texto da homologação informa que os logs efetivos permitem `pims-vision-app` e `pims-display-preview-panel`, mas `systemctl show grafana-server -p Environment` nesta auditoria retornou apenas `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=pims-vision-app`. Não alterei o drop-in. Confira o valor efetivo e `allow_loading_unsigned_plugins` do `grafana.ini` antes de homologar o painel; mantenha a lista limitada a esses dois IDs no ambiente local.
+Há uma divergência na allowlist: o processo/serviço inspecionado declara somente `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=pims-vision-app`. O instalador confere o valor efetivo e exige exatamente `pims-vision-app,pims-display-preview-panel` antes de modificar os diretórios; ele interrompe a instalação sem mexer nos arquivos se essa condição não for atendida. A sessão não tinha permissão para editar o drop-in nem para ler `grafana.ini`.
 
 Depois do build, rode a instalação local somente se `GRAFANA_DEV_INSTANCE=1` identifica explicitamente a instância de desenvolvimento:
 
@@ -64,7 +64,7 @@ sudo env GRAFANA_DEV_INSTANCE=1 GRAFANA_URL=http://127.0.0.1:3000 \
   scripts/dev/install-local-plugin.sh
 ```
 
-O script informa a versão existente e prepara o staging fora da pasta examinada pelo Grafana. Ele remove do pacote do app a cópia filha identificada do painel público, preserva a cópia independente e aborta se encontrar outro local inesperado com o mesmo ID. Antes de ativar a nova versão, move a instalação anterior para backup. Após reiniciar, aguarda até 120 segundos, com tentativas a cada 2 segundos, até `/api/health` indicar `database: ok` e o serviço permanecer ativo. Esses valores podem ser configurados com `GRAFANA_READY_TIMEOUT_SECONDS` (máximo 86400) e `GRAFANA_READY_INTERVAL_SECONDS` (máximo 60). Depois verifica manifests/versões, hashes dos bundles servido e instalado do painel, bundle do app, hash do backend instalado e processo do backend associado ao serviço. Em falha, preserva a instalação defeituosa e logs, restaura o backup, reinicia e valida a recuperação.
+O script prepara app e painel público em staging independente fora da pasta examinada pelo Grafana. Ele remove do staging do app a cópia filha identificada do painel público e mantém a instalação independente. Plugins que já correspondem integralmente ao build são preservados sem substituição. Um lock evita instalações simultâneas; os dois diretórios são respaldados e ativados como uma transação, com uma única parada/partida do serviço. Após iniciar, aguarda até 120 segundos, com tentativas a cada 2 segundos, até `/api/health` indicar `database: ok` e o serviço permanecer ativo. Esses valores podem ser configurados com `GRAFANA_READY_TIMEOUT_SECONDS` (máximo 86400) e `GRAFANA_READY_INTERVAL_SECONDS` (máximo 60). Depois verifica os manifestos, hashes locais e servidos dos dois bundles, hash do backend e processo associado ao serviço, além de rejeitar cópias duplicadas. Em falha, guarda os artefatos defeituosos e logs, restaura ambos os plugins e valida a recuperação.
 
 Na primeira instalação, ele reinicia o serviço local para descoberta do plugin. Para alterações no manifesto ou backend em uma instalação já existente, reinicie explicitamente:
 
@@ -73,7 +73,7 @@ sudo env GRAFANA_DEV_INSTANCE=1 GRAFANA_URL=http://127.0.0.1:3000 \
   scripts/dev/install-local-plugin.sh --restart
 ```
 
-O build local não inclui `MANIFEST.txt` assinado. O Grafana exige plugins assinados por padrão ([documentação de assinaturas](https://grafana.com/docs/grafana/latest/administration/plugin-management/plugin-sign/)); o drop-in local já permite somente o ID `pims-vision-app`. O procedimento para recriá-lo ou restaurá-lo está abaixo e salva uma cópia de um drop-in anterior com o mesmo nome:
+O build local não inclui `MANIFEST.txt` assinado. O Grafana exige plugins assinados por padrão ([documentação de assinaturas](https://grafana.com/docs/grafana/latest/administration/plugin-management/plugin-sign/)); o drop-in dedicado deve permitir somente os dois IDs necessários. Como esta sessão não pode editar a configuração de sistema, aplique uma vez o ajuste abaixo em uma conta autorizada. Ele salva o drop-in anterior com o mesmo nome antes de alterar apenas a allowlist:
 
 ```bash
 sudo install -d -m 0755 /etc/systemd/system/grafana-server.service.d
@@ -83,13 +83,13 @@ if sudo test -f "$dropin"; then
 fi
 sudo tee "$dropin" >/dev/null <<'EOF'
 [Service]
-Environment="GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=pims-vision-app"
+Environment="GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=pims-vision-app,pims-display-preview-panel"
 EOF
 sudo systemctl daemon-reload
 sudo systemctl restart grafana-server
 ```
 
-O instalador reinicia o serviço novamente para ativar os arquivos recém-instalados. Não use curingas nem desative a validação para todos os plugins; remova o drop-in quando uma versão assinada estiver disponível.
+Depois do ajuste e reinício do serviço, rode o instalador coordenado uma vez. Não use curingas nem desative a validação para todos os plugins; remova o drop-in quando versões assinadas estiverem disponíveis.
 
 Alterações somente no frontend podem ser compiladas com `npm run dev` e verificadas recarregando a página; evite watchers duplicados. O serviço pode ser acompanhado com:
 
@@ -107,9 +107,9 @@ O app reutiliza o datasource PI selecionado/configurado no Grafana. Configure da
 ## Diagnóstico e migração
 
 - `scripts/dev/check-environment.sh`: versões e saúde local do Grafana.
-- `scripts/dev/check-shell-scripts.sh`: `bash -n` em todos os scripts shell de desenvolvimento e ShellCheck quando disponível.
+- `scripts/dev/check-shell-scripts.sh`: `bash -n`, testes de readiness, testes simulados de instalação coordenada e ShellCheck quando disponível.
 - `scripts/dev/build-plugin.sh [--full]`: typecheck, sintaxe de scripts, builds frontend/painel e build/teste Go local ou multiplataforma.
-- `scripts/dev/install-local-plugin.sh`: verifica o carimbo/hash do build, backend e manifestos antes de fazer backup e atualizar apenas o plugin local.
+- `scripts/dev/install-local-plugin.sh`: verifica o carimbo/hash do build e a allowlist antes de fazer backup e atualizar app e painel público como uma transação recuperável.
 - `systemctl status grafana-server` e `journalctl -u grafana-server -f`: serviço e logs.
 - Preserve `.env` e `backend-python/.env` localmente; use os arquivos `.env.example` como referência e nunca os versione.
 - Displays 3D são armazenados pelo navegador. Exporte as cenas JSON antes de trocar de perfil ou máquina; não copie perfis de navegador com credenciais.
