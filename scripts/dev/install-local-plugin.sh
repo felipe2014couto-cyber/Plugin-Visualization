@@ -18,6 +18,10 @@ app_updated=0
 panel_updated=0
 app_had_previous=0
 panel_had_previous=0
+app_previous_moved=0
+panel_previous_moved=0
+app_new_activated=0
+panel_new_activated=0
 app_previous_version=absent
 panel_previous_version=absent
 app_previous_manifest_hash=""
@@ -356,23 +360,25 @@ rollback_coordinated() {
   log "Installation failed: $reason. Starting coordinated rollback."
   mkdir -p "$failed_root"
   if [[ "$service_stopped" == 0 ]]; then
-    systemctl stop "$service" || rollback_ok=0
-    if [[ "$rollback_ok" == 1 ]]; then service_stopped=1; fi
+    if ! systemctl stop "$service"; then
+      write_metadata rollback-failed
+      echo "COORDINATED ROLLBACK FAILED: could not stop $service; live plugin directories were left untouched. Retain transaction $transaction." >&2
+      return 1
+    fi
+    service_stopped=1
   fi
-  if [[ "$app_updated" == 1 && -e "$app_dir" ]]; then
+  if [[ "$app_new_activated" == 1 && -e "$app_dir" ]]; then
     if [[ -e "$failed_root/app" ]] || ! mv "$app_dir" "$failed_root/app"; then rollback_ok=0; fi
   fi
-  if [[ "$panel_updated" == 1 && -e "$panel_dir" ]]; then
+  if [[ "$panel_new_activated" == 1 && -e "$panel_dir" ]]; then
     if [[ -e "$failed_root/public-panel" ]] || ! mv "$panel_dir" "$failed_root/public-panel"; then rollback_ok=0; fi
   fi
-  if [[ "$app_updated" == 1 && "$app_had_previous" == 1 ]]; then
-    mkdir -p "$app_dir"
-    rmdir "$app_dir" 2>/dev/null || true
+  if [[ "$app_previous_moved" == 1 ]]; then
+    [[ ! -e "$app_dir" ]] || { echo "Cannot restore previous app over existing path $app_dir." >&2; rollback_ok=0; }
     if ! mv "$transaction/app" "$app_dir" || ! chown -R "$service_user:$service_group" "$app_dir"; then rollback_ok=0; fi
   fi
-  if [[ "$panel_updated" == 1 && "$panel_had_previous" == 1 ]]; then
-    mkdir -p "$panel_dir"
-    rmdir "$panel_dir" 2>/dev/null || true
+  if [[ "$panel_previous_moved" == 1 ]]; then
+    [[ ! -e "$panel_dir" ]] || { echo "Cannot restore previous public panel over existing path $panel_dir." >&2; rollback_ok=0; }
     if ! mv "$transaction/public-panel" "$panel_dir" || ! chown -R "$service_user:$service_group" "$panel_dir"; then rollback_ok=0; fi
   fi
   if [[ "$service_stopped" == 1 ]]; then
@@ -440,18 +446,22 @@ fi
 
 if [[ "$app_updated" == 1 && "$app_had_previous" == 1 ]]; then
   if ! mv "$app_dir" "$transaction/app"; then activate_failure 'Could not back up the previous app'; fi
+  app_previous_moved=1
 fi
 if [[ "$panel_updated" == 1 && "$panel_had_previous" == 1 ]]; then
   if ! mv "$panel_dir" "$transaction/public-panel"; then activate_failure 'Could not back up the previous public panel'; fi
+  panel_previous_moved=1
 fi
 # Install the panel before the app so a failure at either move exercises the
 # same paired rollback path and Grafana stays stopped until both are present.
 if [[ "$panel_updated" == 1 ]]; then
   if ! mv "$stage/public-panel" "$panel_dir"; then activate_failure 'Could not activate the staged public panel'; fi
+  panel_new_activated=1
   chown -R "$service_user:$service_group" "$panel_dir" || activate_failure 'Could not set public panel ownership'
 fi
 if [[ "$app_updated" == 1 ]]; then
   if ! mv "$stage/app" "$app_dir"; then activate_failure 'Could not activate the staged app'; fi
+  app_new_activated=1
   chown -R "$service_user:$service_group" "$app_dir" || activate_failure 'Could not set app ownership'
 fi
 

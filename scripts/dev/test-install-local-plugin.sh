@@ -131,6 +131,13 @@ cat >"$mock_bin/mv" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
 destination="${@: -1}"
+source_path="${@: -2:1}"
+if [[ "${MOCK_FAIL_MV:-}" == app-backup && "$source_path" == "$GRAFANA_PLUGIN_DIR" && "$destination" == */app ]]; then
+  exit 1
+fi
+if [[ "${MOCK_FAIL_MV:-}" == panel-backup && "$source_path" == "$GRAFANA_PUBLIC_PANEL_DIR" && "$destination" == */public-panel ]]; then
+  exit 1
+fi
 for component in panel app; do
   if [[ "${MOCK_FAIL_MV:-}" == "$component" && "$destination" == "${GRAFANA_PUBLIC_PANEL_DIR:-}/"* ]]; then :; fi
   target="$GRAFANA_PLUGIN_DIR"
@@ -322,6 +329,21 @@ if run_installer >/dev/null 2>&1; then fail 'app replacement failure ignored'; f
 unset MOCK_FAIL_MV
 assert_old_pair_restored
 pass 'app replacement failure rolls both plugins back'
+
+# 10b. Failure while moving either old plugin to backup preserves every live old directory.
+setup_case fail-app-backup
+prepare_old_pair; export MOCK_FAIL_MV=app-backup
+if run_installer >/dev/null 2>&1; then fail 'app backup failure ignored'; fi
+unset MOCK_FAIL_MV
+assert_old_pair_restored
+pass 'app backup failure preserves both previous plugins'
+
+setup_case fail-panel-backup
+prepare_old_pair; export MOCK_FAIL_MV=panel-backup
+if run_installer >/dev/null 2>&1; then fail 'panel backup failure ignored'; fi
+unset MOCK_FAIL_MV
+assert_old_pair_restored
+pass 'panel backup failure restores app and preserves panel'
 
 # 11. Failed service start restores both previous plugins and starts Grafana again.
 setup_case fail-restart
