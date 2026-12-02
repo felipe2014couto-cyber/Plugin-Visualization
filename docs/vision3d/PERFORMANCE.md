@@ -1,17 +1,31 @@
 # Desempenho e medições
 
-O motor atual usa um loop de renderização Three.js e atualizações incrementais. InstancedMesh é usado onde há repetição visual local (como rolos, aletas e parafusos); não existe cache global de geometrias compartilhadas porque `ResourceManager` descarta os recursos na remoção de cada equipamento.
+## Benchmark isolado do motor
 
-O rodapé do editor mostra FPS médio da janela, frame time médio, objetos, draw calls, triângulos e contagens de geometrias/materiais. Em navegadores que expõem `performance.memory`, também mostra heap JavaScript; esse valor não é memória total do processo/GPU. O motor mede o tempo até o primeiro frame. CPU e tempo de desmontagem ainda precisam de medição externa controlada.
+O harness `scripts/dev/benchmark-vision3d.cjs` empacota os arquivos de produção `SceneEngine` e `EquipmentFactory` e monta cenas simuladas com 25, 50, 100, 250 e 500 equipamentos. Nenhum datasource é consultado. O Chromium headless usa WebGL por software (SwiftShader), logo estes dados **não** representam a UI do Grafana, uma GPU física ou desempenho em produção.
 
-## Benchmark reproduzível pendente
+Execução registrada em 2026-12-02: Node 20.20.2, Playwright Chromium 141.0.7390.37, viewport 1440×900, 1 rodada por tamanho, 1.500 ms de aquecimento e 5.000 ms de amostragem. O bundle do harness carregou em 485 ms. FPS médio = 1000/frame time médio; FPS mínimo = inverso do maior intervalo de frame observado; throughput = frames observados por segundo de amostragem. Heap é `performance.memory` antes/depois do descarte. CPU e RSS incluem o processo Node e descendentes Chromium; CPU foi normalizada pelo número de CPUs lógicas.
 
-Construir cenas com 25, 50, 100, 250 e 500 objetos usando o mesmo equipamento repetido, exportar os JSONs e testar no mesmo navegador, resolução, versão do Grafana e dispositivo. Registrar GPU física, virtual ou renderização por software, tempo de abertura e descarte, FPS/frame time, draw calls, triângulos, geometrias/materiais, memória e CPU do processo observáveis. Repetir pelo menos três vezes e publicar mediana, ambiente e arquivo de cena.
+| Objetos | FPS médio | FPS mínimo | Throughput FPS | Frame médio (ms) | p50 (ms) | p95 (ms) | p99 (ms) | Draw calls | Triângulos | Geometrias | Materiais | Heap antes (MiB) | Heap após (MiB) | CPU máquina (%) | RSS pico (MiB) | Primeiro frame (ms) | Desmontagem (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 0,52 | 0,26 | 0,40 | 1941,55 | 16,60 | 3866,50 | 3866,50 | 214 | 32.092 | 214 | 276 | 12,56 | 8,64 | 43,00 | 833,07 | 434,27 | 27.822,90 |
+| 50 | 2,35 | 0,52 | 1,99 | 424,99 | 66,60 | 1933,30 | 1933,30 | 408 | 68.270 | 408 | 500 | 25,05 | 13,38 | 34,81 | 752,43 | 734,75 | 27.228,60 |
+| 100 | 3,48 | 0,31 | 3,19 | 287,49 | 33,40 | 3266,50 | 3266,50 | 819 | 132.734 | 819 | 989 | 41,27 | 22,28 | 36,88 | 773,75 | 901,71 | 48.842,00 |
+| 250 | 2,63 | 1,54 | 2,54 | 380,76 | 350,00 | 650,00 | 650,00 | 2.097 | 336.476 | 2.097 | 2.479 | 82,78 | 41,60 | 33,18 | 886,73 | 1.401,38 | 82.791,90 |
+| 500 | 1,61 | 1,15 | 1,43 | 622,89 | 516,70 | 866,60 | 866,60 | 4.214 | 684.652 | 4.214 | 4.970 | 144,62 | 83,71 | 33,18 | 1.046,93 | 3.556,46 | 95.785,60 |
 
-Não há resultados válidos de 25–500 objetos: não foi possível abrir a sessão autenticada do navegador nem identificar o renderer WebGL ou medir o processo. A captura fornecida pela usuária mostra uma cena demonstrativa com 11 equipamentos, 60 FPS e 58 draw calls; isso é somente uma observação pontual da tela, não um benchmark reproduzível. Frame time, percentis, triângulos, geometrias/materiais, heap, CPU, memória, carregamento e desmontagem não foram informados nessa captura. A GPU VMware SVGA não permite inferir aceleração gráfica efetiva sem consultar o renderer do navegador.
+Renderer observado: `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`. Console/page errors: zero. Três ciclos adicionais abriram e fecharam uma cena de 25 equipamentos; o heap após GC foi menor que antes do descarte em cada ciclo (24,20→16,72 MB; 18,50→12,62 MB; 17,43→14,84 MB). Isto não prova ausência de vazamento: foram somente três ciclos e o processo teve pressão de swap.
 
-Para homologar, usar a mesma versão Grafana/navegador, resolução e cena base, aguardar estabilização, coletar ao menos três rodadas por tamanho (25, 50, 100, 250 e 500), registrar mediana e percentis e repetir ciclos de abertura/fechamento. Registrar renderer via `WEBGL_debug_renderer_info` quando exposto, versão do navegador, heap quando suportado e CPU/memória do processo pelo monitor do sistema. Não misturar o valor isolado da captura com essas medições. Os dados seguem pendentes; não há resultados inventados. O limite de 500 objetos do serializer permanece.
+### Qualidade e limite dos dados
+
+Esta foi uma única rodada. Durante a execução a máquina apresentou pressão de CPU (load average próximo a 4 em 8 CPUs lógicas) e swap ocupado (~3,6 GiB de 4 GiB). Os percentis extremos e FPS não monotônicos indicam pausas do host; os tempos de desmontagem também são altos e variáveis. Não usar estes números para aprovar capacidade, comparar hardware ou definir SLOs. Repetir três ou mais rodadas em host ocioso, coletar mediana e repetir no Grafana autenticado antes da homologação final.
+
+Uma otimização foi aplicada em `ResourceManager`: geometrias, materiais e texturas compartilhados na cena são descartados uma única vez, evitando chamadas duplicadas ao `dispose()`. Teste unitário comprova o descarte único para três malhas que compartilham recursos. A medição de parede não mostrou redução consistente, portanto nenhum ganho de desempenho é alegado. Os milhares de draw calls em 250/500 objetos seguem como investigação; instancing global exigiria preservar seleção, transformações e animações individuais e não foi aplicado sem validação.
+
+O painel do usuário mostrou anteriormente uma cena de demonstração com 11 equipamentos, 60 FPS e 58 draw calls. É uma observação pontual de uma sessão diferente, não parte deste benchmark, sem percentis, ambiente de renderer ou coleta de processo.
 
 ## Auditoria do pacote
 
-O diretório local contém 91 SVGs e o catálogo local declara os símbolos correspondentes; não foi detectada duplicidade byte a byte entre arquivos. Alguns SVGs individuais têm cerca de 2,3 MB. Eles são recursos do catálogo usado pela biblioteca de símbolos dos displays, portanto não foram removidos. O bundle principal reportado pelo último build foi cerca de 1,01 MiB e o painel público 404 KiB. A Visão 3D carrega o `SceneEngine` por importação dinâmica; não há evidência aqui de que ele seja carregado antecipadamente pelos displays 2D. A cópia de 116 MiB no pacote instalado inclui esses SVGs e deve ser medida com compressão/servidor real antes de recomendar alteração. Nenhum recurso foi removido sem prova de que não é usado.
+O diretório local contém 91 SVGs e o catálogo declara os símbolos correspondentes; não foi detectada duplicidade byte a byte. Alguns SVGs individuais têm cerca de 2,3 MB. São recursos referenciados e não foram removidos. A Visão 3D é carregada dinamicamente; não há evidência de antecipação do carregamento nos displays 2D. O pacote instalado inclui esses ativos, devendo-se medir compressão e transferência no servidor antes de recomendar mudanças.
+
+O limite do serializer permanece em 500 objetos.
