@@ -43,3 +43,11 @@ As propriedades de equipamento são campos declarativos de `SceneBindingProperty
 # Construção e navegação (schema v4)
 
 As rotas são entidades persistidas separadas de objetos/equipamentos e conexões. `SceneEngine` mantém malhas de rota e prévia temporária; alterações são aplicadas por rota e descarte próprio. Planos, ambiente e vistas nomeadas são portáveis no documento. Preferência de perfil gráfico permanece local; perfis podem desativar sombras sem modificar a propriedade da cena. Escopo e limitações estão em `PIPING.md`, `CAMERAS.md`, `WORKPLANES.md` e `VIEW_MODE.md`.
+
+## Navegação global e ciclo de vida do editor
+
+A navegação dos módulos do Visualization é renderizada em `App.tsx` como um rail próprio, irmão do painel tradicional de assets. O painel de assets pode ficar oculto na Visão 3D, mas o rail global continua montado e navegável. Os workspaces previamente carregados permanecem montados durante trocas de módulo, preservando seus estados React.
+
+`Vision3DEditor` recebe `active`. Ao ficar inativo, interrompe sua assinatura de dados, timer de simulação, atualizações de overlays e render loop Three.js. A cena e o contexto WebGL permanecem vivos. Ao reativar, o motor recalcula o tamanho do viewport. O editor de código 3D é carregado sob demanda na primeira abertura e depois fica oculto sem desmontar seu rascunho. O botão Programming global apenas navega; criar documento continua sendo ação explícita no próprio módulo.
+
+O rail usa o identificador `Módulos Aperam Visualization` e os `data-testid` existentes para os módulos. Em modo apresentação/kiosk, o rail é ocultado deliberadamente.

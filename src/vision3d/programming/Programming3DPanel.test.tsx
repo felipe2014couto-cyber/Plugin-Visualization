@@ -20,6 +20,16 @@ describe('Programming3DPanel', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it('preserva o rascunho enquanto o painel fica oculto', () => {
+    const view = render(<Programming3DPanel theme="dark" isVisible onClose={() => undefined} />);
+    const editor = screen.getByRole('textbox', { name: 'Código JAVASCRIPT' });
+    fireEvent.change(editor, { target: { value: 'rascunho preservado' } });
+    view.rerender(<Programming3DPanel theme="dark" isVisible={false} onClose={() => undefined} />);
+    expect(screen.getByTestId('programming-3d-panel')).not.toBeVisible();
+    view.rerender(<Programming3DPanel theme="dark" isVisible onClose={() => undefined} />);
+    expect(screen.getByRole('textbox', { name: 'Código JAVASCRIPT' })).toHaveValue('rascunho preservado');
+  });
+
   it('avisa quando a aba ultrapassa o limite de tamanho sem executar o conteúdo', () => {
     render(<Programming3DPanel theme="light" onClose={() => undefined} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Código JAVASCRIPT' }), { target: { value: 'x'.repeat(64_001) } });

@@ -27,7 +27,7 @@ const buttonStyle = (theme: 'dark' | 'light', active = false): React.CSSProperti
   cursor: 'pointer',
 });
 
-export function Programming3DPanel({ theme, onClose }: { theme: 'dark' | 'light'; onClose: () => void }) {
+export function Programming3DPanel({ theme, isVisible = true, onClose }: { theme: 'dark' | 'light'; isVisible?: boolean; onClose: () => void }) {
   const [draft, setDraft] = useState<Draft>(starter);
   const [tab, setTab] = useState<CodeTab>('javascript');
   const [status, setStatus] = useState('Execução bloqueada: sandbox ainda sem homologação Chromium.');
@@ -41,7 +41,7 @@ export function Programming3DPanel({ theme, onClose }: { theme: 'dark' | 'light'
     setStatus(oversized ? `O conteúdo ${oversized.toUpperCase()} excede ${LIMITS[oversized]} caracteres.` : 'Limites de tamanho válidos. A análise de sintaxe e a execução dependem do sandbox homologado.');
   };
 
-  return <section aria-label="Programação 3D" data-testid="programming-3d-panel" style={{ position: 'absolute', inset: 8, zIndex: 8, display: 'flex', flexDirection: 'column', minHeight: 0, padding: 12, color: theme === 'dark' ? '#e8f1f7' : '#1b2b35', background: theme === 'dark' ? '#111b24' : '#fff', border: '1px solid #607989', borderRadius: 6, boxShadow: '0 8px 32px #0008' }}>
+  return <section aria-label="Programação 3D" data-testid="programming-3d-panel" style={{ position: 'absolute', inset: 8, zIndex: 8, display: isVisible ? 'flex' : 'none', flexDirection: 'column', minHeight: 0, padding: 12, color: theme === 'dark' ? '#e8f1f7' : '#1b2b35', background: theme === 'dark' ? '#111b24' : '#fff', border: '1px solid #607989', borderRadius: 6, boxShadow: '0 8px 32px #0008' }}>
     <header style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
       <strong style={{ marginRight: 'auto' }}>Programação 3D</strong>
       <button type="button" style={{ ...buttonStyle(theme), opacity: 0.55 }} disabled title="Execução arbitrária desativada até validar o isolamento no Chromium">Executar</button>

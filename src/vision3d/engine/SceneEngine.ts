@@ -106,6 +106,7 @@ export class SceneEngine {
   private firstRenderMs?: number;
   private readonly createdAt = performance.now();
   private running = false;
+  private active = true;
   private viewportVisible = true;
   private transformDragging = false;
   private lastCameraUpdate = 0;
@@ -120,7 +121,7 @@ export class SceneEngine {
   private automaticPixelRatio = 1;
   private rendererName = 'WebGL';
   private onVisibility = () => {
-    if (document.hidden || !this.viewportVisible) {
+    if (document.hidden || !this.viewportVisible || !this.active) {
       cancelAnimationFrame(this.frameId);
     } else if (this.running) {
       this.lastFrame = 0;
@@ -227,7 +228,7 @@ export class SceneEngine {
   }
 
   private frame = (time: number) => {
-    if (!this.running || document.hidden || !this.viewportVisible) {return;}
+    if (!this.running || !this.active || document.hidden || !this.viewportVisible) {return;}
     if (this.lastFrame !== 0 && this.minimumFrameIntervalMs > 0 && time - this.lastFrame < this.minimumFrameIntervalMs) {
       this.scheduleFrame();
       return;
@@ -634,8 +635,16 @@ export class SceneEngine {
     this.editMode = enabled;
     if (!enabled) {this.cancelPlacement(); this.setAreaSelectionEnabled(false);}
     this.objects.forEach(({ group }) => group.traverse((object) => { if (object.name.startsWith('connection-port:')) {object.visible = enabled;} }));
-    if (!enabled) {this.transform.detach(); this.selectMany([], undefined);}
+    if (!enabled) {this.transform.detach();}
     else {this.selectMany(this.selectedIds, this.selectedId);}
+  }
+
+  setActive(active: boolean): void {
+    if (this.active === active) {return;}
+    this.active = active;
+    cancelAnimationFrame(this.frameId);
+    this.lastFrame = 0;
+    if (active) {this.resize();}
   }
 
   setProjection(projection: 'perspective' | 'orthographic'): void {
@@ -1226,13 +1235,14 @@ export class SceneEngine {
     }
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(Math.max(1, width), Math.max(1, height), false);
-    if (this.running && !document.hidden) {
+    if (this.running && this.active && !document.hidden) {
       this.lastFrame = 0;
       this.scheduleFrame();
     }
   }
 
   private scheduleFrame(): void {
+    if (!this.running || !this.active || document.hidden || !this.viewportVisible) {return;}
     cancelAnimationFrame(this.frameId);
     this.frameId = requestAnimationFrame(this.frame);
   }

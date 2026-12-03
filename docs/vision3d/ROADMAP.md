@@ -11,3 +11,9 @@
 9. **Homologação:** segurança, estabilidade, compatibilidade, performance e aprovação industrial. Inclui validar formatos digitais/qualidade do datasource real, pesquisa e tendências em versões Grafana de suporte, e sobreposição de etiquetas 3D.
 
 Pendências: validação autorizada de bindings PI reais, medição em host ocioso/GPU física e homologação visual integrada no Grafana autenticado. O cenário demonstrativo não é dimensionalmente fiel a uma instalação real. A execução segura de programação 3D permanece bloqueada até homologação do sandbox.
+
+## Redesign de navegação e interface (implementação parcial)
+
+Implementado: rail global separado e disponível na Visão 3D; workspaces visitados permanecem montados; renderer, overlays, simulação e polling pausam enquanto o módulo está inativo; modo Programming global não cria documento novo; rascunho 3D fica montado após primeira abertura; abas Biblioteca/Cena/Camadas; seletor de modos; etiquetas menos intrusivas por preferência; barra de status resumida e diagnóstico expandível.
+
+Ainda pendente para concluir o redesign solicitado: menus agrupados em lugar da faixa de comandos atual, ferramentas 3D contextuais e flutuantes completas, divisores arrastáveis com persistência de largura, biblioteca em grade e inspetor contextual mais enxuto, revisão visual responsiva em Chromium e homologação integrada no Grafana. Este estado parcial não representa conclusão desses itens.

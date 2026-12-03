@@ -615,15 +615,15 @@ export function App() {
   // hides/shows its sidebar, while switching modules opens the new sidebar.
   const handleModuleToggle = useCallback((module: ActiveModule) => {
     if (activeModule === module) {
-      setIsAssetsPanelOpen((open) => !open);
+      if (module === 'visualization') {setIsAssetsPanelOpen((open) => !open);}
       return;
     }
     setActiveModule(module);
     setIsAssetsPanelOpen(true);
   }, [activeModule]);
   const handleProgrammingModuleToggle = useCallback(() => {
-    startNewProgramming();
-  }, [startNewProgramming]);
+    handleModuleToggle('programming');
+  }, [handleModuleToggle]);
   // sqlTableIdRef is no longer needed
   const progressiveTrendLoaderRef = useRef<ProgressiveTrendLoader>();
   const trendSeriesCacheRef = useRef(new Map<string, { range: PiTrendTimeRange; series: PiTrendSeries }>());
@@ -1404,12 +1404,7 @@ export function App() {
         </div>
       )}
       <div className={presentationMode ? styles.workspacePresentation : styles.workspace}>
-        <aside
-          className={isAssetsPanelOpen ? styles.assetsPanel : styles.assetsPanelCollapsed}
-          style={{ display: (activeModule === 'vision3d' || presentationMode || (kioskMode && editorMode === 'view')) ? 'none' : undefined }}
-          data-testid="pims-vision-assets-panel"
-          aria-label="Data, Library e Calculation"
-        >
+        <aside className={styles.globalModuleRail} aria-label="Módulos Aperam Visualization" style={{ display: presentationMode || (kioskMode && editorMode === 'view') ? 'none' : undefined }}>
           <div className={styles.assetsRail} aria-label="Navegação de ativos">
             <button
               type="button"
@@ -1470,8 +1465,14 @@ export function App() {
               onClick={() => setPiChatOpen((prev) => !prev)}
             ><PiChatIcon /></button>
           </div>
-          {isAssetsPanelOpen && (
-            <div className={styles.assetsBody}>
+        </aside>
+        <aside
+          className={isAssetsPanelOpen ? styles.assetsPanel : styles.assetsPanelCollapsed}
+          style={{ display: (activeModule === 'vision3d' || presentationMode || (kioskMode && editorMode === 'view')) ? 'none' : undefined }}
+          data-testid="pims-vision-assets-panel"
+          aria-label="Painel do módulo ativo"
+        >
+            <div className={styles.assetsBody} data-testid="pims-vision-assets-body" style={{ display: isAssetsPanelOpen ? 'flex' : 'none' }}>
               <div style={{ display: activeModule === 'visualization' ? 'flex' : 'none', flex: 1, minHeight: 0, flexDirection: 'column', height: '100%' }}>
                   <div className={styles.assetsHeader} role="tablist" aria-label="Módulos do painel">
                     <button
@@ -1598,11 +1599,10 @@ export function App() {
                 /></Suspense>}
               </div>
             </div>
-          )}
         </aside>
         <main className={styles.editorArea} data-testid="pims-vision-editor-area">
           <div style={{ display: activeModule === 'vision3d' ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }} data-testid="pims-vision-3d-workspace">
-            {loadedModulesRef.current.has('vision3d') && <Suspense fallback={<p>Carregando Visão 3D...</p>}><Vision3DEditor theme={visualizationTheme} /></Suspense>}
+            {loadedModulesRef.current.has('vision3d') && <Suspense fallback={<p>Carregando Visão 3D...</p>}><Vision3DEditor active={activeModule === 'vision3d'} theme={visualizationTheme} /></Suspense>}
           </div>
           <div style={{ display: activeModule === 'visualization' || activeModule === 'sql-query' ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}>
             <div className={styles.sqlDashboardWorkspace}>
@@ -2229,49 +2229,58 @@ const getStyles = (theme: GrafanaTheme2) => ({
   workspace: css`
     display: flex;
     flex: 1;
+    min-width: 0;
     min-height: 0;
-    gap: 14px;
-    padding: 10px 10px 0;
+    gap: 8px;
+    padding: 8px 8px 0;
     box-sizing: border-box;
   `,
   assetsPanel: css`
     display: flex;
-    flex: 0 0 24.5%;
-    min-width: 320px;
+    flex: 0 0 min(280px, 26vw);
+    min-width: 220px;
+    max-width: 320px;
     overflow: hidden;
-    gap: 10px;
     border: 0;
     background: var(--app-bg);
   `,
   assetsPanelCollapsed: css`
     display: flex;
-    flex: 0 0 74px;
-    min-width: 74px;
+    flex: 0 0 0;
+    width: 0;
+    min-width: 0;
     overflow: hidden;
     border: 0;
     background: var(--app-bg);
+  `,
+  globalModuleRail: css`
+    display: flex;
+    flex: 0 0 58px;
+    min-width: 58px;
+    min-height: 0;
+    overflow: hidden;
   `,
   assetsRail: css`
     display: flex;
     flex-direction: column;
     align-items: center;
-    flex: 0 0 74px;
-    gap: 10px;
-    padding-top: 10px;
+    flex: 1;
+    gap: 8px;
+    padding: 8px 4px;
     color: var(--text-secondary);
     background: var(--surface-secondary);
     border: 1px solid var(--border-color);
-    border-radius: 14px;
+    border-radius: 10px;
     overflow: hidden;
   `,
   assetsRailItem: css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    height: 48px;
+    width: 42px;
+    height: 42px;
     border: 1px solid var(--border-color);
-    border-radius: 13px;
+    border-radius: 10px;
     background: var(--button-bg);
     color: var(--text-secondary);
   `,
@@ -2279,10 +2288,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    height: 48px;
+    width: 42px;
+    height: 42px;
     border: 1px solid var(--border-color);
-    border-radius: 13px;
+    border-radius: 10px;
     background: var(--button-bg);
     color: var(--text-secondary);
     cursor: pointer;
@@ -2297,12 +2306,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    height: 48px;
+    width: 42px;
+    height: 42px;
     color: var(--accent);
     background: var(--selection-bg);
     border: 1px solid var(--accent);
-    border-radius: 13px;
+    border-radius: 10px;
     box-shadow: 0 0 0 3px var(--focus-ring);
     cursor: pointer;
   `,
@@ -2310,12 +2319,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    height: 48px;
+    width: 42px;
+    height: 42px;
     color: var(--text-secondary);
     background: var(--button-bg);
     border: 1px solid var(--border-color);
-    border-radius: 13px;
+    border-radius: 10px;
     cursor: pointer;
 
     &:hover {

@@ -12,3 +12,7 @@ O editor de programação 2D e sua prévia não são reutilizados como runtime 3
 - Validação de sintaxe, formatação, histórico, exemplos industriais, API executável, salvamento e prévia ainda não implementados.
 - Sem alterações de schema: o código não é persistido nem executado.
 - Fases 5B e 5C não iniciadas.
+
+## Preservação do rascunho
+
+O editor de código 3D é carregado sob demanda na primeira abertura e continua montado quando fechado; reabrir a aba conserva o rascunho em memória. O rascunho ainda não é persistido após recarregar a página. A execução arbitrária permanece desativada até homologação do isolamento no Chromium.

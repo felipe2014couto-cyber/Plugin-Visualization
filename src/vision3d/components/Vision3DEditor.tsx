@@ -79,6 +79,7 @@ function EquipmentThumbnail({ type, color }: { type: EquipmentType; color: strin
 
 interface Props {
   theme: 'dark' | 'light';
+  active?: boolean;
 }
 
 const initialScene = (): SceneDocument => {
@@ -90,7 +91,7 @@ const initialScene = (): SceneDocument => {
   }
 };
 
-export function Vision3DEditor({ theme }: Props) {
+export function Vision3DEditor({ theme, active = true }: Props) {
   const dark = theme !== 'light';
   const canvasRef = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -103,7 +104,9 @@ export function Vision3DEditor({ theme }: Props) {
   if (!historyRef.current) {historyRef.current = new SceneHistory(normalizeSceneStructure(scene));}
   const [qualityProfile, setQualityProfile] = useState<GraphicsQualityProfile>(initialQuality);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [labelMode, setLabelMode] = useState<'hidden' | 'selected' | 'compact' | 'operational' | 'complete'>(() => scene.showLabels === false ? 'hidden' : 'selected');
   const [showProgramming, setShowProgramming] = useState(false);
+  const [hasOpenedProgramming, setHasOpenedProgramming] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [copyBindingsOnDuplicate, setCopyBindingsOnDuplicate] = useState(false);
@@ -154,6 +157,7 @@ export function Vision3DEditor({ theme }: Props) {
   const [leftPanelWidth, setLeftPanelWidth] = useState(230);
   const [rightPanelWidth, setRightPanelWidth] = useState(300);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [leftPanelTab, setLeftPanelTab] = useState<'library' | 'scene' | 'layers'>('library');
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [areaSelection, setAreaSelection] = useState(false);
   const [areaSelectionMode, setAreaSelectionMode] = useState<'center' | 'intersect' | 'contain'>('center');
@@ -221,6 +225,7 @@ export function Vision3DEditor({ theme }: Props) {
 
   useEffect(() => {
     subscriptionRef.current.stop();
+    if (!active) {return undefined;}
     setDataError('');
     if (dataMode === 'simulation') {
       setOnlineSamples({});
@@ -237,9 +242,10 @@ export function Vision3DEditor({ theme }: Props) {
       (next) => { setDataError(''); setOnlineSamples((current) => ({ ...current, ...next })); },
       (error) => { setDataError(error.message || 'Falha ao consultar o Data Source.'); setOnlineSamples({}); },
       dataMode === 'historical' ? { at: Number.isFinite(historical) ? historical : Date.now() } : undefined);
-  }, [bindingSignature, dataMode, historicalAt, scene.pollingIntervalMs]);
+  }, [active, bindingSignature, dataMode, historicalAt, scene.pollingIntervalMs]);
 
   useEffect(() => {
+    if (!active) {return undefined;}
     let frameId = 0;
     let lastUpdate = 0;
     const updateOverlayPositions = (time: number) => {
@@ -248,7 +254,8 @@ export function Vision3DEditor({ theme }: Props) {
         const viewport = canvasRef.current;
         if (root && viewport) {
           const placed: Array<{ left: number; top: number; right: number; bottom: number }> = [];
-          if (scene.showLabels !== false) {root.querySelectorAll<HTMLElement>('[data-vision3d-label]').forEach((label) => {
+          if (labelMode !== 'hidden') {root.querySelectorAll<HTMLElement>('[data-vision3d-label]').forEach((label) => {
+            if (labelMode === 'selected' && label.dataset.vision3dLabel !== selectedId) {label.style.display = 'none'; return;}
             const id = label.dataset.vision3dLabel;
             const projected = id ? engineRef.current?.getOverlayPosition(id) : undefined;
             if (!projected?.visible) {label.style.display = 'none'; return;}
@@ -301,7 +308,7 @@ export function Vision3DEditor({ theme }: Props) {
     };
     frameId = requestAnimationFrame(updateOverlayPositions);
     return () => cancelAnimationFrame(frameId);
-  }, [objectSignature, connectionSignature, scene.connections, scene.showLabels, alignmentPreview]);
+  }, [active, objectSignature, connectionSignature, scene.connections, labelMode, selectedId, alignmentPreview]);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -465,7 +472,7 @@ export function Vision3DEditor({ theme }: Props) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!editMode) {return;}
+      if (!active || !editMode) {return;}
       const target = event.target as HTMLElement | null;
       if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) {return;}
       const command = event.ctrlKey || event.metaKey;
@@ -491,7 +498,7 @@ export function Vision3DEditor({ theme }: Props) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [areaSelection, batchPreviewBefore, copySelection, deleteObjects, duplicateSelection, editMode, groupSelection, pasteSelection, pipeToolActive, placementCoordinates, redo, selectedIds, setSelection, ungroupSelection, undo]);
+  }, [areaSelection, batchPreviewBefore, copySelection, deleteObjects, duplicateSelection, active, editMode, groupSelection, pasteSelection, pipeToolActive, placementCoordinates, redo, selectedIds, setSelection, ungroupSelection, undo]);
 
 
   useEffect(() => {
@@ -536,6 +543,7 @@ export function Vision3DEditor({ theme }: Props) {
           },
         });
         engineRef.current = engine;
+        engine.setActive(active);
         engine.setQualityProfile(initialQuality());
         engine.setTransformMode(mode);
         engine.setEditMode(editMode);
@@ -552,6 +560,8 @@ export function Vision3DEditor({ theme }: Props) {
     // Scene is deliberately the initial document; later edits are applied through engine methods.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {engineRef.current?.setActive(active);}, [active]);
 
   useEffect(() => {
     engineRef.current?.setQualityProfile(qualityProfile);
@@ -954,16 +964,16 @@ export function Vision3DEditor({ theme }: Props) {
   const filteredEquipment = filterEquipmentDefinitions(equipmentSearch, equipmentCategory, showFavorites ? favorites : undefined);
 
   useEffect(() => {
-    if (!simulation.playing) {return undefined;}
+    if (!active || !simulation.playing) {return undefined;}
     const timer = window.setInterval(() => {
       setSimulation((current) => current.failed ? current : { ...current, temperature: 840 + Math.sin(Date.now() / 4500) * 18 });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [simulation.playing, simulation.failed]);
+  }, [active, simulation.playing, simulation.failed]);
 
   const ui = {
     shell: { position: 'relative' as const, display: 'flex', flexDirection: 'column' as const, width: '100%', height: '100%', minHeight: 0, color: dark ? '#dce5ec' : '#1d2b36', background: dark ? '#111a22' : '#f2f5f7', fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12 },
-    toolbar: { display: 'flex', alignItems: 'center', gap: 7, minHeight: 48, padding: '0 12px', borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#192630' : '#ffffff', flexWrap: 'wrap' as const },
+    toolbar: { display: 'flex', alignItems: 'center', gap: 7, minHeight: 48, padding: '5px 10px', borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#192630' : '#ffffff', flexWrap: 'wrap' as const, maxHeight: 104, overflowY: 'auto' as const },
     button: { border: `1px solid ${dark ? '#3b5363' : '#bdcbd4'}`, borderRadius: 5, padding: '6px 9px', background: dark ? '#223543' : '#fff', color: 'inherit', cursor: 'pointer' },
     body: { position: 'relative' as const, display: 'grid', gridTemplateColumns: compact ? 'minmax(0, 1fr)' : editMode ? `${leftCollapsed ? 0 : leftPanelWidth}px minmax(0, 1fr) ${rightCollapsed ? 0 : rightPanelWidth}px` : '0 minmax(0, 1fr) 0', flex: 1, minHeight: 0 },
     panel: { minWidth: 0, overflow: 'auto' as const, padding: 12, borderRight: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#17232c' : '#fff' },
@@ -990,8 +1000,7 @@ export function Vision3DEditor({ theme }: Props) {
         <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Cenário demonstrativo<select aria-label="Cenário demonstrativo" style={{ ...ui.input, width: 180 }} value={selectedExampleId} onChange={(event) => {const next = createSceneExample(event.currentTarget.value as SceneExampleId); replaceScene(next);}}>{SCENE_EXAMPLES.map((example) => <option key={example.id} value={example.id}>{example.label}</option>)}</select></label>
         <input aria-label="Nome da cena" style={{ ...ui.input, width: 190 }} maxLength={120} value={scene.name} onChange={(event) => setScene((current) => ({ ...current, name: event.currentTarget.value }))} />
         </>}
-        <button type="button" style={{ ...ui.button, color: editMode ? '#cde6f5' : '#a4e2bc' }} aria-pressed={!editMode} onClick={() => setEditMode((current) => !current)}>{editMode ? 'Modo edição' : 'Modo visualização'}</button>
-        <button type="button" style={ui.button} aria-expanded={showProgramming} onClick={() => setShowProgramming((current) => !current)}>Programação</button>
+        <div role="group" aria-label="Modo do editor 3D" style={{ display: 'flex', gap: 3, padding: 3, borderRadius: 7, background: dark ? '#101a22' : '#edf1f3' }}><button type="button" style={ui.button} aria-pressed={editMode && !showProgramming} onClick={() => {setEditMode(true); setShowProgramming(false);}}>Editor visual</button><button type="button" style={ui.button} aria-pressed={showProgramming} onClick={() => {setEditMode(true); setHasOpenedProgramming(true); setShowProgramming(true);}}>Programação 3D</button><button type="button" style={ui.button} aria-pressed={!editMode} onClick={() => {setShowProgramming(false); setEditMode(false);}}>Visualização</button></div>
         {(['simulation', 'online', 'historical'] as const).map((nextMode) => <button key={nextMode} type="button" style={{ ...ui.button, borderColor: dataMode === nextMode ? '#67a8ca' : undefined }} aria-pressed={dataMode === nextMode} onClick={() => setDataMode(nextMode)}>{nextMode === 'simulation' ? 'Simulação' : nextMode === 'online' ? 'Online' : 'Histórico'}</button>)}
         {dataMode === 'online' && <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Atualização <select aria-label="Frequência de atualização" style={ui.input} value={scene.pollingIntervalMs ?? 10_000} onChange={(event) => setScene((current) => ({ ...current, pollingIntervalMs: Number(event.currentTarget.value) }))}><option value={5000}>5 s</option><option value={10000}>10 s</option><option value={30000}>30 s</option><option value={60000}>60 s</option></select></label>}
         {dataMode === 'historical' && <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Instante <input aria-label="Instante histórico" type="datetime-local" style={ui.input} value={historicalAt} onChange={(event) => { setHistoricalAt(event.currentTarget.value); setScene((current) => ({ ...current, historicalAt: Date.parse(event.currentTarget.value) })); }} /></label>}
@@ -1061,9 +1070,10 @@ export function Vision3DEditor({ theme }: Props) {
         <button type="button" style={ui.button} aria-pressed={scene.showGrid} onClick={() => toggleSceneHelper('showGrid')}>Grade {scene.showGrid ? 'on' : 'off'}</button>
         <button type="button" style={ui.button} aria-pressed={scene.showAxes} onClick={() => toggleSceneHelper('showAxes')}>Eixos {scene.showAxes ? 'on' : 'off'}</button>
         <button type="button" style={ui.button} aria-pressed={scene.shadowsEnabled} onClick={() => { const shadowsEnabled = !scene.shadowsEnabled; setScene((current) => ({ ...current, shadowsEnabled })); engineRef.current?.setShadows(shadowsEnabled); }}>Sombras {scene.shadowsEnabled ? 'on' : 'off'}</button>
-        <button type="button" style={ui.button} aria-pressed={scene.showLabels !== false} onClick={() => setScene((current) => ({ ...current, showLabels: current.showLabels === false }))}>Etiquetas {scene.showLabels === false ? 'off' : 'on'}</button>
+        <button type="button" style={ui.button} aria-pressed={labelMode !== 'hidden'} onClick={() => setLabelMode((current) => current === 'hidden' ? 'selected' : 'hidden')}>Etiquetas {labelMode === 'hidden' ? 'off' : 'on'}</button>
         <button type="button" style={ui.button} onClick={toggleFullscreen}>Tela cheia</button>
         {editMode && <details><summary style={{ cursor: 'pointer' }}>Ambiente</summary><div style={{ position: 'absolute', zIndex: 5, display: 'grid', gap: 6, padding: 9, width: 250, background: dark ? '#17232c' : '#fff', border: `1px solid ${dark ? '#435562' : '#cbd4da'}` }}>
+          <label style={ui.field}>Etiquetas no canvas<select aria-label="Modo de etiquetas" style={ui.input} value={labelMode} onChange={(event) => setLabelMode(event.currentTarget.value as typeof labelMode)}><option value="hidden">Ocultas</option><option value="selected">Somente seleção</option><option value="compact">Compactas</option><option value="operational">Operacionais</option><option value="complete">Completas</option></select></label>
           <label style={ui.field}>Fundo<input aria-label="Cor do fundo" type="color" style={ui.input} value={(scene.environment ?? DEFAULT_SCENE_ENVIRONMENT).backgroundColor} onChange={(event) => updateEnvironment({ backgroundColor: event.currentTarget.value })} /></label>
           <label style={ui.rowButton}><input aria-label="Fundo transparente" type="checkbox" checked={(scene.environment ?? DEFAULT_SCENE_ENVIRONMENT).transparentBackground} onChange={(event) => updateEnvironment({ transparentBackground: event.currentTarget.checked })} /> Fundo transparente</label>
           <label style={ui.rowButton}><input aria-label="Plano de chão visível" type="checkbox" checked={(scene.environment ?? DEFAULT_SCENE_ENVIRONMENT).floorVisible} onChange={(event) => updateEnvironment({ floorVisible: event.currentTarget.checked })} /> Plano de chão</label>
@@ -1080,21 +1090,28 @@ export function Vision3DEditor({ theme }: Props) {
         </div></details>}
         <input ref={importRef} type="file" accept="application/json,.json" onChange={importScene} hidden aria-label="Importar cena JSON" />
       </div>
-      {showDiagnostics && <section aria-label="Diagnóstico da Visão 3D" style={{ padding: 10, borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#101a22' : '#fff' }}><div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}><strong>Renderer:</strong> {metrics.renderer ?? 'detectando'} <span>Perfil: {qualityProfile}</span><span>Objetos visíveis: {metrics.visibleObjectCount ?? 0}/{metrics.objectCount}</span><span>FPS {metrics.fps}</span><span>Frame {metrics.frameTimeMs.toFixed(1)} ms</span><span>Draw calls {metrics.drawCalls}</span><span>Triângulos {metrics.triangles}</span><span>Geometrias {metrics.geometries}</span><span>Materiais {metrics.materials}</span>{metrics.heapBytes !== undefined && <span>Heap {(metrics.heapBytes / 1048576).toFixed(1)} MiB</span>}{metrics.firstRenderMs !== undefined && <span>Primeiro frame {metrics.firstRenderMs.toFixed(0)} ms</span>}<button type="button" style={ui.button} onClick={() => void copyDiagnostics()}>Copiar relatório sanitizado</button></div><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 140, overflow: 'auto', marginBottom: 0 }}>{JSON.stringify({ metrics, profile: qualityProfile }, null, 2)}</pre></section>}
+      {showDiagnostics && <section aria-label="Diagnóstico da Visão 3D" style={{ padding: 10, borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#101a22' : '#fff' }}><div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}><strong>Renderer:</strong> {metrics.renderer ?? 'detectando'} <span>Perfil: {qualityProfile}</span><span>Objetos visíveis: {metrics.visibleObjectCount ?? 0}/{metrics.objectCount}</span><span>FPS {metrics.fps}</span><span>Frame {metrics.frameTimeMs.toFixed(1)} ms</span><span>Bindings {sceneBindings.length} · Válidos {validSampleCount} · Desconhecidos {unknownQualityCount} · Inválidos {invalidSampleCount} · Desatualizados {staleSampleCount}</span><span>Origem {dataMode === 'simulation' ? 'fictícia' : 'PI/Grafana'} · Atualização {lastSampleUpdate ? new Date(lastSampleUpdate).toLocaleTimeString() : '—'}</span><span>Draw calls {metrics.drawCalls}</span><span>Triângulos {metrics.triangles}</span><span>Geometrias {metrics.geometries}</span><span>Materiais {metrics.materials}</span>{metrics.heapBytes !== undefined && <span>Heap {(metrics.heapBytes / 1048576).toFixed(1)} MiB</span>}{metrics.firstRenderMs !== undefined && <span>Primeiro frame {metrics.firstRenderMs.toFixed(0)} ms</span>}<button type="button" style={ui.button} onClick={() => void copyDiagnostics()}>Copiar relatório sanitizado</button></div><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 140, overflow: 'auto', marginBottom: 0 }}>{JSON.stringify({ metrics, profile: qualityProfile }, null, 2)}</pre></section>}
       <div style={ui.body}>
         <aside style={{ ...ui.panel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, left: 0, zIndex: 3, width: compact ? 'min(220px, 75vw)' : leftPanelWidth, display: editMode && !leftCollapsed && (!compact || showLibraryPanel) ? 'block' : 'none' }} aria-label="Biblioteca e hierarquia">
           {!compact && <label style={ui.field}>Largura do painel · {leftPanelWidth}px<input aria-label="Largura do painel esquerdo" type="range" min="180" max="380" step="10" value={leftPanelWidth} onChange={(event) => setLeftPanelWidth(Number(event.currentTarget.value))} /></label>}
-          <h2 style={{ ...ui.title, display: 'flex', alignItems: 'center' }}><span style={{ flex: 1 }}>Equipamentos</span>{!compact && <button type="button" style={ui.button} aria-label="Recolher painel esquerdo" onClick={() => setLeftCollapsed(true)}>‹</button>}</h2>
+          <h2 style={{ ...ui.title, display: 'flex', alignItems: 'center' }}><span style={{ flex: 1 }}>{leftPanelTab === 'library' ? 'Biblioteca' : leftPanelTab === 'scene' ? 'Cena' : 'Camadas'}</span>{!compact && <button type="button" style={ui.button} aria-label="Recolher painel esquerdo" onClick={() => setLeftCollapsed(true)}>‹</button>}</h2>
+          <nav aria-label="Abas do painel esquerdo" style={{ display: 'flex', gap: 4, marginBottom: 10 }}>{([['library', 'Biblioteca'], ['scene', 'Cena'], ['layers', 'Camadas']] as const).map(([tab, label]) => <button key={tab} type="button" style={{ ...ui.button, flex: 1, borderColor: leftPanelTab === tab ? '#d82b91' : undefined }} aria-pressed={leftPanelTab === tab} onClick={() => setLeftPanelTab(tab)}>{label}</button>)}</nav>
+          <div style={{ display: leftPanelTab === 'library' ? 'block' : 'none' }}>
           <label style={ui.field}>Pesquisar equipamentos<input aria-label="Pesquisar equipamentos" value={equipmentSearch} onChange={(event) => setEquipmentSearch(event.currentTarget.value)} style={ui.input} placeholder="Nome ou descrição" /></label>
           <label style={ui.field}>Categoria<select aria-label="Categoria de equipamentos" style={ui.input} value={equipmentCategory} onChange={(event) => setEquipmentCategory(event.currentTarget.value as EquipmentCategory | 'all')}><option value="all">Todas</option>{EQUIPMENT_CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}</select></label>
           <button type="button" aria-pressed={showFavorites} style={ui.rowButton} onClick={() => setShowFavorites((current) => !current)}>★ Favoritos</button>
           {filteredEquipment.map((item) => <div key={item.type} style={{ marginBottom: 5, borderBottom: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}` }}><button type="button" draggable title={`${item.description} — arraste para posicionar ou clique para inserir`} onDragStart={(event) => beginEquipmentDrag(event, item.type)} onDragEnd={() => {if (placementCoordinates) {engineRef.current?.cancelPlacement(); setPlacementCoordinates(undefined);}}} style={ui.rowButton} onClick={() => addEquipment(item.type)}><EquipmentThumbnail type={item.type} color={item.color} /><span aria-hidden="true">＋</span><span><strong>{item.label}</strong><small style={{ display: 'block', opacity: 0.72 }}>{item.animations.join(' · ') || 'Estático'}{item.ports?.length ? ` · ${item.ports.length} portas` : ''}</small></span></button><button type="button" aria-label={`${favorites.includes(item.type) ? 'Remover dos' : 'Adicionar aos'} favoritos: ${item.label}`} style={{ ...ui.button, margin: '0 0 6px 8px', padding: '2px 6px' }} onClick={() => toggleFavorite(item.type)}>{favorites.includes(item.type) ? '★' : '☆'}</button></div>)}
-          <h2 style={{ ...ui.title, marginTop: 20 }}>Hierarquia</h2>
+          </div>
+          <div style={{ display: leftPanelTab === 'layers' ? 'block' : 'none' }}>
           <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}><strong style={{ flex: 1 }}>Camadas</strong><button type="button" style={ui.button} onClick={() => {const id = `layer-${Date.now().toString(36)}`; commitStructure({ ...sceneRef.current, layers: [...sceneRef.current.layers, { id, name: `Camada ${sceneRef.current.layers.length + 1}`, visible: true, locked: false }] });}}>＋</button></div>
           {scene.layers.map((layer) => <div key={layer.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><button type="button" style={{ ...ui.rowButton, flex: 1 }} title="Clique duplo para renomear" onDoubleClick={() => {const name = window.prompt('Nome da camada', layer.name); if (name?.trim()) {commitStructure({ ...sceneRef.current, layers: sceneRef.current.layers.map((item) => item.id === layer.id ? { ...item, name: name.trim().slice(0, 80) } : item) });}}} onClick={() => setSelection(scene.objects.filter((object) => object.layerId === layer.id).map((object) => object.id))}>▤ {layer.name}</button><button type="button" aria-label={`${layer.visible ? 'Ocultar' : 'Mostrar'} camada ${layer.name}`} style={ui.button} onClick={() => commitStructure(setLayerState(sceneRef.current, layer.id, { visible: !layer.visible }))}>{layer.visible ? '◉' : '○'}</button><button type="button" aria-label={`${layer.locked ? 'Desbloquear' : 'Bloquear'} camada ${layer.name}`} style={ui.button} onClick={() => commitStructure(setLayerState(sceneRef.current, layer.id, { locked: !layer.locked }))}>{layer.locked ? '🔒' : '🔓'}</button><button type="button" aria-label={`Mover seleção para ${layer.name}`} style={ui.button} onClick={() => commitStructure(moveObjectsToLayer(sceneRef.current, selectedIds, layer.id))}>⇥</button></div>)}
+          </div>
+          <div style={{ display: leftPanelTab === 'scene' ? 'block' : 'none' }}>
+          <h2 style={{ ...ui.title, marginTop: 12 }}>Hierarquia</h2>
           <label style={{ ...ui.rowButton, padding: 0 }}><input type="checkbox" checked={copyBindingsOnDuplicate} onChange={(event) => setCopyBindingsOnDuplicate(event.currentTarget.checked)} /> Copiar vínculos ao duplicar</label><div style={{ display: 'flex', gap: 5, alignItems: 'center', marginTop: 10 }}><strong style={{ flex: 1 }}>Grupos</strong><span>{scene.groups.length}</span></div>
           {scene.groups.map((group) => <div key={group.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><button type="button" aria-label={`${collapsedGroups.includes(group.id) ? 'Expandir' : 'Recolher'} grupo ${group.name}`} aria-expanded={!collapsedGroups.includes(group.id)} style={ui.button} onClick={() => setCollapsedGroups((current) => current.includes(group.id) ? current.filter((id) => id !== group.id) : [...current, group.id])}>{collapsedGroups.includes(group.id) ? '▸' : '▾'}</button><button type="button" style={{ ...ui.rowButton, flex: 1 }} title="Clique duplo para renomear" onDoubleClick={() => {const name = window.prompt('Nome do grupo', group.name); if (name?.trim()) {commitStructure({ ...sceneRef.current, groups: sceneRef.current.groups.map((item) => item.id === group.id ? { ...item, name: name.trim().slice(0, 80) } : item) });}}} onClick={() => setSelection(descendantObjectIds(scene, group.id))}>▸ {group.name}</button><button type="button" aria-label={`${group.visible ? 'Ocultar' : 'Mostrar'} grupo ${group.name}`} style={ui.button} onClick={() => commitStructure(setGroupState(sceneRef.current, group.id, { visible: !group.visible }))}>{group.visible ? '◉' : '○'}</button><button type="button" aria-label={`${group.locked ? 'Desbloquear' : 'Bloquear'} grupo ${group.name}`} style={ui.button} onClick={() => commitStructure(setGroupState(sceneRef.current, group.id, { locked: !group.locked }))}>{group.locked ? '🔒' : '🔓'}</button></div>)}
           {scene.objects.filter((object) => {let id = object.groupId; while (id) {if (collapsedGroups.includes(id)) {return false;} id = scene.groups.find((group) => group.id === id)?.parentId;} return true;}).map((object) => <div key={object.id} style={{ display: 'flex', gap: 3, alignItems: 'center' }}><button type="button" style={{ ...ui.rowButton, flex: 1, paddingLeft: object.groupId ? 20 : 8, background: selectedIds.includes(object.id) ? (dark ? '#294457' : '#e7f1f7') : 'transparent', borderColor: selectedIds.includes(object.id) ? (dark ? '#47718a' : '#a7c4d5') : 'transparent' }} aria-pressed={selectedIds.includes(object.id)} onClick={(event) => {const next = toggleObjectSelection(selectedIds, object.id, event.ctrlKey || event.metaKey || event.shiftKey); setSelection(next, object.id);}}>{object.visible ? '◈' : '○'} {object.name}</button><button type="button" aria-label={`${object.locked ? 'Desbloquear' : 'Bloquear'} ${object.name}`} style={ui.button} onClick={() => patchSceneObject(object.id, { locked: !object.locked })}>{object.locked ? '🔒' : '🔓'}</button></div>)}
+          </div>
         </aside>
         <section style={{ ...ui.canvas, outline: areaSelection ? '2px solid #66c7ef' : undefined, cursor: pipeToolActive || areaSelection ? 'crosshair' : undefined }} aria-label="Viewport 3D" onClick={(event) => {if (pipeToolActive && editMode) {event.stopPropagation(); appendPipePoint(event.clientX, event.clientY);}}} onDragOver={(event) => {if (editMode && !pipeToolActive && Array.from(event.dataTransfer.types).includes('application/x-pims-vision3d-equipment')) {event.preventDefault(); const position = engineRef.current?.updatePlacementAt(event.clientX, event.clientY, snapEnabled ? positionStep : undefined)?.position; if (position && performance.now() - placementCoordinatesUpdatedAt.current > 100) {placementCoordinatesUpdatedAt.current = performance.now(); setPlacementCoordinates(`X ${position.x.toFixed(2)} · Y ${position.y.toFixed(2)} · Z ${position.z.toFixed(2)} m`); setPlacementCollisionNames(collisionMode === 'off' ? [] : engineRef.current?.getPlacementOverlaps() ?? []);}}}} onDrop={dropEquipment}>
           <div ref={canvasRef} style={{ position: 'absolute', inset: 0 }} />
@@ -1103,7 +1120,7 @@ export function Vision3DEditor({ theme }: Props) {
             {alignmentPreview && <line data-vision3d-alignment-preview x1="0" y1="0" x2="0" y2="0" style={{ display: 'none' }} stroke="#f2c14e" strokeWidth="3" strokeDasharray="3 5"><title>Prévia do alinhamento; o equipamento ainda não foi movido</title></line>}
           </svg>
           <div aria-label="Etiquetas dos equipamentos" style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
-            {scene.showLabels !== false && scene.objects.map((object) => <div key={object.id} data-vision3d-label={object.id} style={{ display: 'none', position: 'absolute', maxWidth: 190, transform: 'translate(-50%, -100%)', padding: '5px 7px', border: '1px solid rgba(125,164,190,.6)', borderRadius: 4, color: '#e6edf2', background: 'rgba(16,26,35,.88)', fontSize: 10, lineHeight: 1.35, whiteSpace: 'nowrap' }}><strong>{object.name}</strong>{object.bindings.slice(0, 3).map((binding) => { const sample = (dataMode === 'simulation' ? samples : onlineSamples)[binding.field]; return <div key={`${binding.property}-${binding.field}`} title={`Qualidade ${sample?.quality ?? 'desconhecida'} · Timestamp ${sample?.timestamp ?? 'indisponível'}`}>{binding.source?.pointName ?? binding.field}: {valueToDisplayText(sample, 1)} · Q {sample?.quality ?? 'unknown'}</div>; })}</div>)}
+            {labelMode !== 'hidden' && scene.objects.map((object) => <div key={object.id} data-vision3d-label={object.id} style={{ display: 'none', position: 'absolute', maxWidth: 190, transform: 'translate(-50%, -100%)', padding: '5px 7px', border: '1px solid rgba(125,164,190,.6)', borderRadius: 4, color: '#e6edf2', background: 'rgba(16,26,35,.88)', fontSize: 10, lineHeight: 1.35, whiteSpace: 'nowrap' }}><strong>{object.name}</strong>{object.bindings.slice(0, labelMode === 'complete' ? 3 : labelMode === 'operational' ? 2 : 1).map((binding) => { const sample = (dataMode === 'simulation' ? samples : onlineSamples)[binding.field]; return <div key={`${binding.property}-${binding.field}`} title={`Qualidade ${sample?.quality ?? 'desconhecida'} · Timestamp ${sample?.timestamp ?? 'indisponível'}`}>{binding.source?.pointName ?? binding.field}: {valueToDisplayText(sample, 1)} · Q {sample?.quality ?? 'unknown'}</div>; })}</div>)}
           </div>
           {message && <div role="status" style={{ position: 'absolute', left: 12, bottom: 42, padding: '8px 10px', borderRadius: 5, color: '#fff', background: 'rgba(17,26,34,.9)' }}>{message}</div>}
           {placementCoordinates && <div role="status" style={{ position: 'absolute', left: 12, bottom: 12, padding: '8px 10px', color: portSnapMessage ? '#b9f3d1' : placementCollisionNames.length && collisionMode !== 'off' ? '#ffe0ad' : '#e8f5ff', background: placementCollisionNames.length && collisionMode === 'block' ? 'rgba(94,37,31,.95)' : 'rgba(21,67,91,.94)', pointerEvents: 'none' }}><div>Prévia fantasma · {placementCoordinates}{placementCollisionNames.length > 0 && collisionMode !== 'off' ? ` · Sobreposição AABB: ${placementCollisionNames.length}` : ''} · Escape cancela</div>{portSnapMessage && <div>{portSnapMessage}</div>}</div>}
@@ -1204,8 +1221,8 @@ export function Vision3DEditor({ theme }: Props) {
           <div style={{ display: 'flex', gap: 6 }}><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: true }))}>Simular falha</button><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: false }))}>Normalizar</button></div></>}
         </aside>
       </div>
-      <footer style={ui.status}><span>Objetos: {metrics.objectCount}</span><span style={{ marginLeft: 12 }}>Selecionados: {selectedIds.length}</span>{selected && <span style={{ marginLeft: 12 }}>XYZ: {selected.position.x.toFixed(2)}, {selected.position.y.toFixed(2)}, {selected.position.z.toFixed(2)}</span>}<span style={{ marginLeft: 12 }}>Bindings: {sceneBindings.length}</span><span style={{ marginLeft: 12 }}>Tags únicas: {new Set(sceneBindings.filter((binding) => binding.source).map((binding) => `${binding.source?.dataSourceUid}/${binding.source?.serverPath}/${binding.source?.pointName}`)).size}</span><span style={{ marginLeft: 12 }}>Válidos: {validSampleCount}</span><span style={{ marginLeft: 12 }}>Qualidade desconhecida: {unknownQualityCount}</span><span style={{ marginLeft: 12 }}>Inválidos: {invalidSampleCount}</span><span style={{ marginLeft: 12 }}>Desatualizados: {staleSampleCount}</span><span style={{ marginLeft: 12 }}>Origem: {dataMode === 'simulation' ? 'fictícia' : 'PI/Grafana'}</span><span style={{ marginLeft: 12 }}>Atualização: {lastSampleUpdate ? new Date(lastSampleUpdate).toLocaleTimeString() : '—'}</span><span style={{ marginLeft: 12 }}>FPS: {metrics.fps}</span><span style={{ marginLeft: 12 }}>Frame: {metrics.frameTimeMs.toFixed(1)} ms</span>{metrics.firstRenderMs !== undefined && <span style={{ marginLeft: 12 }}>1º frame: {metrics.firstRenderMs.toFixed(0)} ms</span>}<span style={{ marginLeft: 12 }}>Draw calls: {metrics.drawCalls}</span><span style={{ marginLeft: 12 }}>Triângulos: {metrics.triangles}</span><span style={{ marginLeft: 12 }}>Geometrias: {metrics.geometries}</span><span style={{ marginLeft: 12 }}>Materiais: {metrics.materials}</span>{metrics.heapBytes !== undefined && <span style={{ marginLeft: 12 }}>Heap JS: {(metrics.heapBytes / 1024 / 1024).toFixed(1)} MiB</span>}<span style={{ marginLeft: 12 }}>{dataError || message || 'Editor visual • Three.js/WebGL'}</span></footer>
-      {showProgramming && <React.Suspense fallback={<div role="status" style={{ position: 'absolute', inset: 8, zIndex: 8, padding: 16, background: dark ? '#111b24' : '#fff' }}>Carregando editor de programação…</div>}><Programming3DPanel theme={theme} onClose={() => setShowProgramming(false)} /></React.Suspense>}
+      <footer style={{ ...ui.status, display: 'flex', alignItems: 'center', gap: 12, overflow: 'hidden', whiteSpace: 'nowrap' }}><span>{editMode ? (showProgramming ? 'Programação 3D' : 'Editor visual') : 'Visualização operacional'}</span><span>{dataMode === 'simulation' ? 'Simulação fictícia' : dataMode === 'online' ? 'Online · somente leitura' : 'Histórico · somente leitura'}</span><span>{metrics.objectCount} objetos</span><span>{selectedIds.length} selecionados</span><span>FPS {metrics.fps}</span><span>{dataError || message || 'Three.js/WebGL'}</span><button type="button" style={{ ...ui.button, marginLeft: 'auto', padding: '3px 7px' }} aria-expanded={showDiagnostics} onClick={() => setShowDiagnostics((current) => !current)}>Diagnóstico</button></footer>
+      {hasOpenedProgramming && <React.Suspense fallback={<div role="status" style={{ position: 'absolute', inset: 8, zIndex: 8, padding: 16, background: dark ? '#111b24' : '#fff' }}>Carregando editor de programação…</div>}><Programming3DPanel theme={theme} isVisible={showProgramming} onClose={() => setShowProgramming(false)} /></React.Suspense>}
     </div>
   );
 }

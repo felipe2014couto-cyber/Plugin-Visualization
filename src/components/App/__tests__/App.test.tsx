@@ -46,7 +46,7 @@ jest.mock('../../../pi', () => ({
 }));
 
 jest.mock('../../../vision3d/components/Vision3DEditor', () => ({
-  Vision3DEditor: () => <div data-testid="vision3d-editor">MODO SIMULAÇÃO — DADOS FICTÍCIOS</div>,
+  Vision3DEditor: ({ active }: { active?: boolean }) => <div data-testid="vision3d-editor" data-active={String(active)}>MODO SIMULAÇÃO — DADOS FICTÍCIOS</div>,
 }));
 
 describe('App', () => {
@@ -84,6 +84,20 @@ describe('App', () => {
 
     expect(await screen.findByTestId('vision3d-editor')).toHaveTextContent('MODO SIMULAÇÃO — DADOS FICTÍCIOS');
     expect(screen.getByTestId('pims-vision-3d-workspace')).toBeVisible();
+    expect(screen.getByTestId('pims-vision-3d-tab')).toBeVisible();
+    expect(screen.getByTestId('vision3d-editor')).toHaveAttribute('data-active', 'true');
+    fireEvent.click(screen.getByTestId('pims-vision-sheets-tab'));
+    expect(screen.getByTestId('pims-vision-sheets-tab')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('vision3d-editor')).toHaveAttribute('data-active', 'false');
+    fireEvent.click(screen.getByTestId('pims-vision-sql-query-tab'));
+    expect(screen.getByTestId('pims-vision-sql-query-tab')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('pims-vision-programming-tab'));
+    expect(screen.getByTestId('pims-vision-programming-tab')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('pims-vision-pichat-tab'));
+    expect(screen.getByTestId('pims-vision-pichat-tab')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('pims-vision-3d-tab'));
+    expect(screen.getByTestId('vision3d-editor')).toHaveAttribute('data-active', 'true');
+    expect(screen.getByTestId('pims-vision-assets-panel')).toHaveStyle({ display: 'none' });
   });
 
   it('usa PlotData para séries numéricas e Recorded para estados no carregamento final do popup', async () => {
@@ -297,14 +311,15 @@ describe('App', () => {
 
     fireEvent.click(toggle);
 
-    expect(assetsPanel).not.toHaveTextContent('PI System');
+    expect(screen.getByTestId('pims-vision-assets-body')).toHaveStyle({ display: 'none' });
     expect(toggle).toHaveAttribute('aria-label', 'Mostrar barra de ferramentas');
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.queryByTestId('display-editor-toolbar')).toBeNull();
+    expect(screen.queryByTestId('display-editor-toolbar')).not.toBeInTheDocument();
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
 
     fireEvent.click(toggle);
 
+    expect(screen.getByTestId('pims-vision-assets-body')).toHaveStyle({ display: 'flex' });
     expect(assetsPanel).toHaveTextContent('PI System');
     expect(toggle).toHaveAttribute('aria-label', 'Ocultar barra de ferramentas');
     expect(screen.getByTestId('display-editor-toolbar')).toBeInTheDocument();
@@ -631,7 +646,7 @@ describe('App', () => {
     expect(document.querySelector('[data-element-id="existing-programming"]')).toBeInTheDocument();
   });
 
-  it('abre um rascunho novo ao reentrar pelo menu depois de editar um Programming existente', async () => {
+  it('preserva o Programming existente ao navegar novamente pelo menu global', async () => {
     globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=programming-create-after-edit');
     const initial = createDisplayDocument({ name: 'Criar Programming independente' });
     const existing = createProgramming({
@@ -662,13 +677,13 @@ describe('App', () => {
 
     fireEvent.click(screen.getByTestId('pims-vision-programming-tab'));
 
-    expect(await screen.findByRole('switch', { name: 'Usar dados do SIP' })).not.toBeChecked();
-    expect(screen.queryByTestId('programming-sip-sql-editor')).not.toBeInTheDocument();
-    expect(screen.getByRole('switch', { name: 'Fundo transparente' })).not.toBeChecked();
-    expect(screen.getByText('Query (0)')).toBeInTheDocument();
+    expect(await screen.findByRole('switch', { name: 'Usar dados do SIP' })).toBeChecked();
+    expect(screen.getByTestId('programming-sip-sql-editor')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Fundo transparente' })).toBeChecked();
+    expect(screen.getByText('Query (1)')).toBeInTheDocument();
     const workspacePreview = within(screen.getByTestId('pims-vision-programming-workspace')).getByTitle('Programming preview');
-    expect(workspacePreview).toHaveAttribute('srcdoc', expect.stringContaining('Motor ligado'));
-    expect(workspacePreview).toHaveAttribute('srcdoc', expect.not.stringContaining('Conteúdo de A'));
+    expect(workspacePreview).toHaveAttribute('srcdoc', expect.stringContaining('Conteúdo de A'));
+    expect(workspacePreview).toHaveAttribute('srcdoc', expect.stringContaining('Conteúdo de A'));
     expect(screen.getByTestId('display-element-programming-a')).toBeInTheDocument();
   }, 15_000);
 });

@@ -12,7 +12,7 @@ const originalCancelAnimationFrame = window.cancelAnimationFrame;
 jest.mock('../engine/SceneEngine', () => {
   const mockEngine = {
     setQualityProfile: jest.fn(), setTransformMode: jest.fn(), setTransformSpace: jest.fn(), setSnapping: jest.fn(),
-    setAreaSelectionEnabled: jest.fn(), setAreaSelectionMode: jest.fn(), setPipeToolActive: jest.fn(), setEditMode: jest.fn(), setSimulation: jest.fn(), setScene: jest.fn(),
+    setAreaSelectionEnabled: jest.fn(), setAreaSelectionMode: jest.fn(), setPipeToolActive: jest.fn(), setActive: jest.fn(), setEditMode: jest.fn(), setSimulation: jest.fn(), setScene: jest.fn(),
     setSceneStructure: jest.fn(), add: jest.fn(), select: jest.fn(), selectMany: jest.fn(), update: jest.fn(),
     remove: jest.fn(), dispose: jest.fn(), centerCamera: jest.fn(), resetCamera: jest.fn(), frameSelection: jest.fn(),
     setShadows: jest.fn(), setHelpers: jest.fn(), setEnvironment: jest.fn(), setGridSettings: jest.fn(), setPortSnapOptions: jest.fn(), getDiagnostics: jest.fn(() => ({ fps: 0, frameTimeMs: 0, objectCount: 0, drawCalls: 0, triangles: 0, geometries: 0, materials: 0 })),
@@ -104,7 +104,7 @@ describe('Vision3DEditor construction interactions', () => {
   it('locks editing shortcuts in view mode while retaining saved camera views', async () => {
     render(<Vision3DEditor theme="dark" />);
     await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
-    fireEvent.click(await screen.findByRole('button', { name: 'Modo edição' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Visualização' }));
     expect(screen.queryByLabelText('Nome da cena')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Selecionar todos' })).not.toBeInTheDocument();
     mockEngine.setTransformMode.mockClear();
@@ -114,7 +114,7 @@ describe('Vision3DEditor construction interactions', () => {
     fireEvent.click(screen.getByText('Vistas'));
     fireEvent.change(screen.getByLabelText('Nome do ponto de vista'), { target: { value: 'Vista de teste' } });
     fireEvent.click(screen.getByRole('button', { name: 'Salvar vista atual' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Modo visualização' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Editor visual' }));
     fireEvent.click(screen.getByRole('button', { name: 'Salvar local' }));
     expect(JSON.parse(localStorage.getItem('pims-vision-3d-scene-v1')!).cameraViews[0].name).toBe('Vista de teste');
   });

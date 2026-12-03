@@ -39,3 +39,9 @@ O harness quantitativo `scripts/dev/benchmark-vision3d.cjs` usa Playwright Chrom
 # Desenvolvimento da Fase 4C
 
 O schema atual é v4 com migração testada de v1/v2/v3. O inspetor edita trajetos por pontos mundiais; mudanças passam pelo histórico da cena e atualizam a rota no motor. Câmeras, ambiente e plano de trabalho fazem parte do documento; perfil gráfico fica em preferência local. As limitações funcionais e instruções da interface estão nas páginas específicas listadas em `ROADMAP.md`.
+
+## Navegação e estado do editor
+
+A troca de módulo do App não desmonta workspaces já visitados. O editor 3D recebe a propriedade `active` e pausa polling, simulação visual, posicionamento de overlays e renderização enquanto outro módulo está aberto. Ao voltar, o `SceneEngine` dimensiona o renderer e a câmera com o tamanho atual do canvas. O overlay de Programação 3D permanece montado após a primeira abertura para manter o rascunho local.
+
+O seletor de modo do editor distingue Editor visual, Programação 3D e Visualização operacional; Simulação, Online e Histórico são modos de dados separados. Etiquetas usam preferência local da interface (Ocultas, Somente seleção, Compactas, Operacionais ou Completas). Diagnósticos detalhados são opcionais; a barra inferior contém apenas estado resumido.

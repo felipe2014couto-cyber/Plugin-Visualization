@@ -35,3 +35,7 @@ Ctrl+C ou **Copiar** guarda os objetos selecionados em memória da página; Ctrl
 **Duplicar sequência** usa a quantidade, eixo e espaçamento indicados. O total não pode exceder 500 equipamentos. A operação é atômica no documento e no histórico. Duplicar normal continua criando uma cópia no eixo X.
 
 Não há acesso ao clipboard do sistema, leitura de JSON externo ou execução de conteúdo copiado.
+
+## Navegação do painel esquerdo
+
+O painel esquerdo oferece abas Biblioteca, Cena e Camadas. A aba selecionada permanece como estado do componente, e os conteúdos são ocultados sem destruir os controles. O recolhimento do painel não afeta a navegação global de módulos do Aperam Visualization.
