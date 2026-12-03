@@ -31,6 +31,8 @@ Bindings podem definir fator, offset, limites, mapeamento explícito de estados 
 - [Desenvolvimento de equipamentos](EQUIPMENT_DEVELOPMENT.md)
 - [Cenários demonstrativos](SCENE_EXAMPLES.md)
 - [Desempenho](PERFORMANCE.md)
+- [Ferramentas de construção 3D](CONSTRUCTION.md)
+- [Atalhos](SHORTCUTS.md)
 - [Portas de conexão](CONNECTIONS.md)
 - [Bindings e qualidade de dados](DATA_BINDINGS.md)
 - [Segurança e limites](SECURITY.md)

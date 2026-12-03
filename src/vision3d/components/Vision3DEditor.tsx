@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { EngineMetrics, SceneEngine, TransformMode } from '../engine/SceneEngine';
 import type { GraphicsQualityProfile } from '../engine/GraphicsQuality';
 import { SceneHistory } from '../scene/SceneHistory';
-import { descendantObjectIds, duplicateSceneObjects, groupObjects, isObjectLocked, moveObjectsToLayer, normalizeSceneStructure, setGroupState, setLayerState, toggleObjectSelection, ungroupScene } from '../scene/SceneStructure';
+import { descendantObjectIds, groupObjects, isObjectLocked, moveObjectsToLayer, normalizeSceneStructure, setGroupState, setLayerState, toggleObjectSelection, ungroupScene } from '../scene/SceneStructure';
 import { createDefaultScene, createEmptyScene, createSceneObject, type EquipmentType, type SceneBinding, type SceneBindingProperty, type SceneConnection, type SceneDocument, type SceneObjectDocument } from '../scene/SceneDocument';
 import { deserializeScene, serializeScene, validateSceneDocument } from '../scene/SceneSerializer';
 import { createMockSceneSamples } from '../data/MockDataProvider';
@@ -16,9 +16,11 @@ import { createSceneExample, SCENE_EXAMPLES, type SceneExampleId } from '../scen
 import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
 import { EQUIPMENT_MATERIALS } from '../equipment/MaterialLibrary';
 import { calculatePortAlignment, type PortAlignmentResult } from '../equipment/PortAlignment';
+import { alignByBounds, distributeByBounds, duplicateSceneObjectsAt, type EditAxis } from '../scene/SceneEditingTools';
 
 const STORAGE_KEY = 'pims-vision-3d-scene-v1';
 const QUALITY_STORAGE_KEY = 'pims-vision-3d-quality-v1';
+const EDITING_STORAGE_KEY = 'pims-vision-3d-editing-v1';
 const initialQuality = (): GraphicsQualityProfile => {
   try {
     const saved = globalThis.localStorage?.getItem(QUALITY_STORAGE_KEY);
@@ -125,9 +127,38 @@ export function Vision3DEditor({ theme }: Props) {
   const [rightPanelWidth, setRightPanelWidth] = useState(300);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [areaSelection, setAreaSelection] = useState(false);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [positionStep, setPositionStep] = useState(0.25);
+  const [rotationStep, setRotationStep] = useState(15);
+  const [scaleStep, setScaleStep] = useState(0.1);
+  const [transformSpace, setTransformSpace] = useState<'world' | 'local'>('world');
+  const [sequenceCopies, setSequenceCopies] = useState(5);
+  const [sequenceSpacing, setSequenceSpacing] = useState(1.5);
+  const [sequenceAxis, setSequenceAxis] = useState<EditAxis>('x');
+  const [arrangeAxis, setArrangeAxis] = useState<EditAxis>('x');
+  const [placementCoordinates, setPlacementCoordinates] = useState<string>();
+  const placementCoordinatesUpdatedAt = useRef(0);
+  const [transformDrafts, setTransformDrafts] = useState<Record<string, string>>({});
+  const clipboardRef = useRef<{ scene: SceneDocument; ids: string[] }>();
   const selected = scene.objects.find((object) => object.id === selectedId);
   const canUndo = historyRef.current?.canUndo ?? false;
   const canRedo = historyRef.current?.canRedo ?? false;
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(EDITING_STORAGE_KEY) ?? '{}') as Partial<{ snapEnabled: boolean; positionStep: number; rotationStep: number; scaleStep: number; transformSpace: 'world' | 'local' }>;
+      if (typeof saved.snapEnabled === 'boolean') {setSnapEnabled(saved.snapEnabled);}
+      if (typeof saved.positionStep === 'number' && saved.positionStep > 0) {setPositionStep(saved.positionStep);}
+      if (typeof saved.rotationStep === 'number' && saved.rotationStep > 0) {setRotationStep(saved.rotationStep);}
+      if (typeof saved.scaleStep === 'number' && saved.scaleStep > 0) {setScaleStep(saved.scaleStep);}
+      if (saved.transformSpace === 'local' || saved.transformSpace === 'world') {setTransformSpace(saved.transformSpace);}
+    } catch { /* preferências inválidas são ignoradas */ }
+  }, []);
+  useEffect(() => {
+    engineRef.current?.setSnapping(snapEnabled, positionStep, rotationStep, scaleStep);
+    engineRef.current?.setTransformSpace(transformSpace);
+    try {localStorage.setItem(EDITING_STORAGE_KEY, JSON.stringify({ snapEnabled, positionStep, rotationStep, scaleStep, transformSpace }));} catch { /* armazenamento local opcional */ }
+  }, [snapEnabled, positionStep, rotationStep, scaleStep, transformSpace]);
   const samples = useMemo(() => createMockSceneSamples(scene.objects, { ...simulation, timeSeconds: Date.now() / 1000, lineSpeed: simulation.speed * 42 }), [simulation, scene.objects]);
   const sceneBindings = useMemo(() => scene.objects.flatMap((object) => object.bindings), [scene.objects]);
   const bindingSignature = useMemo(() => JSON.stringify(sceneBindings), [sceneBindings]);
@@ -247,7 +278,8 @@ export function Vision3DEditor({ theme }: Props) {
     const target = current.objects.find((object) => object.id === id);
     const unlockSelf = target?.locked === true && patch.locked === false && !isObjectLocked(current, { ...target, locked: false });
     if (!target || (isObjectLocked(current, target) && !unlockSelf)) {setMessage('O objeto está bloqueado e não pode ser alterado.'); return;}
-    const updated = { ...target, ...patch };
+    const safePatch = patch.scale ? { ...patch, scale: { x: Math.max(0.05, Math.min(100, patch.scale.x)), y: Math.max(0.05, Math.min(100, patch.scale.y)), z: Math.max(0.05, Math.min(100, patch.scale.z)) } } : patch;
+    const updated = { ...target, ...safePatch };
     const next = { ...current, objects: current.objects.map((object) => object.id === id ? updated : object) };
     commitDocument(next, recordHistory);
     engineRef.current?.update(updated);
@@ -291,6 +323,8 @@ export function Vision3DEditor({ theme }: Props) {
     historyRef.current = new SceneHistory(normalized);
     setScene(normalized);
     setSelection([], undefined);
+    setPlacementCoordinates(undefined);
+    setAreaSelection(false);
     engineRef.current?.setScene(normalized);
   }, [setSelection]);
 
@@ -311,12 +345,58 @@ export function Vision3DEditor({ theme }: Props) {
 
   const duplicateSelection = useCallback((ids = selectedIds) => {
     const current = sceneRef.current;
-    const result = duplicateSceneObjects(current, ids, copyBindingsOnDuplicate, (base) => `${base}-copy-${Date.now().toString(36)}-${idSequenceRef.current++}`);
+    const result = duplicateSceneObjectsAt(current, ids, 1, 'x', 0.7, copyBindingsOnDuplicate, (base) => `${base}-copy-${Date.now().toString(36)}-${idSequenceRef.current++}`);
     if (!result.duplicatedIds.length) {return;}
     commitDocument(result.scene);
+    engineRef.current?.setSceneStructure(result.scene.groups, result.scene.layers, result.scene.objects);
     result.scene.objects.filter((object) => result.duplicatedIds.includes(object.id)).forEach((object) => engineRef.current?.add(object));
     setSelection(result.duplicatedIds, result.duplicatedIds[0]);
   }, [commitDocument, copyBindingsOnDuplicate, selectedIds, setSelection]);
+
+  const copySelection = useCallback(() => {
+    const ids = selectedIds.filter((id) => sceneRef.current.objects.some((object) => object.id === id && !isObjectLocked(sceneRef.current, object)));
+    if (!ids.length) {setMessage('Selecione equipamentos desbloqueados para copiar.'); return;}
+    clipboardRef.current = { scene: sceneRef.current, ids };
+    setMessage(`${ids.length} equipamento(s) copiado(s) para o clipboard interno.`);
+  }, [selectedIds]);
+  const pasteSelection = useCallback(() => {
+    const clipboard = clipboardRef.current;
+    if (!clipboard) {setMessage('Clipboard interno vazio.'); return;}
+    const current = sceneRef.current;
+    const result = duplicateSceneObjectsAt(clipboard.scene, clipboard.ids, 1, 'x', 0.7, copyBindingsOnDuplicate,
+      (base) => `${base}-paste-${Date.now().toString(36)}-${idSequenceRef.current++}`, current);
+    if (!result.duplicatedIds.length) {setMessage('Não foi possível colar: verifique bloqueios e o limite de 500 equipamentos.'); return;}
+    commitDocument(result.scene);
+    engineRef.current?.setSceneStructure(result.scene.groups, result.scene.layers, result.scene.objects);
+    result.scene.objects.filter((object) => result.duplicatedIds.includes(object.id)).forEach((object) => engineRef.current?.add(object));
+    setSelection(result.duplicatedIds, result.duplicatedIds[0]);
+  }, [commitDocument, copyBindingsOnDuplicate, setSelection]);
+  const duplicateSequence = useCallback(() => {
+    const current = sceneRef.current;
+    const result = duplicateSceneObjectsAt(current, selectedIds, sequenceCopies, sequenceAxis, sequenceSpacing,
+      copyBindingsOnDuplicate, (base) => `${base}-seq-${Date.now().toString(36)}-${idSequenceRef.current++}`);
+    if (!result.duplicatedIds.length) {setMessage('Sequência não criada: confira a seleção, bloqueios e o limite de 500 equipamentos.'); return;}
+    commitDocument(result.scene);
+    engineRef.current?.setSceneStructure(result.scene.groups, result.scene.layers, result.scene.objects);
+    result.scene.objects.filter((object) => result.duplicatedIds.includes(object.id)).forEach((object) => engineRef.current?.add(object));
+    setSelection(result.duplicatedIds, result.duplicatedIds[0]);
+    setMessage(`${result.duplicatedIds.length} cópia(s) adicionada(s) em uma operação de histórico.`);
+  }, [commitDocument, copyBindingsOnDuplicate, selectedIds, sequenceAxis, sequenceCopies, sequenceSpacing, setSelection]);
+  const arrangeSelection = useCallback((kind: 'align-start' | 'align-center' | 'align-end' | 'distribute-centers' | 'distribute-edges', axis: EditAxis) => {
+    const bounds = engineRef.current?.getWorldBounds(selectedIds) ?? [];
+    const edits = kind.startsWith('align-')
+      ? alignByBounds(bounds, axis, kind.slice(6) as 'start' | 'center' | 'end', selectedId)
+      : distributeByBounds(bounds, axis, kind === 'distribute-centers' ? 'centers' : 'edges', kind === 'distribute-edges' ? sequenceSpacing : 0);
+    if (!edits.length) {setMessage('Selecione dois equipamentos para alinhar ou três para distribuir.'); return;}
+    const updates = new Map(edits.map((edit) => [edit.id, edit.position]));
+    const current = sceneRef.current;
+    const next = { ...current, objects: current.objects.map((object) => {
+      const position = updates.get(object.id);
+      return position ? { ...object, position } : object;
+    }) };
+    commitDocument(next);
+    edits.forEach((edit) => {const object = next.objects.find((item) => item.id === edit.id); if (object) {engineRef.current?.update(object);}});
+  }, [commitDocument, selectedId, selectedIds, sequenceSpacing]);
 
   const groupSelection = useCallback(() => {
     const current = sceneRef.current;
@@ -338,19 +418,27 @@ export function Vision3DEditor({ theme }: Props) {
       const target = event.target as HTMLElement | null;
       if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) {return;}
       const command = event.ctrlKey || event.metaKey;
-      if (command && event.key.toLowerCase() === 'z') {event.preventDefault(); event.shiftKey ? redo() : undo();}
+      if (command && event.key.toLowerCase() === 'a') {event.preventDefault(); setSelection(sceneRef.current.objects.map((object) => object.id));}
+      else if (command && event.key.toLowerCase() === 'c') {event.preventDefault(); copySelection();}
+      else if (command && event.key.toLowerCase() === 'v') {event.preventDefault(); pasteSelection();}
+      else if (command && event.key.toLowerCase() === 'z') {event.preventDefault(); event.shiftKey ? redo() : undo();}
       else if (command && event.key.toLowerCase() === 'y') {event.preventDefault(); redo();}
       else if (command && event.key.toLowerCase() === 'd') {event.preventDefault(); duplicateSelection();}
       else if (command && event.key.toLowerCase() === 'g') {event.preventDefault(); event.shiftKey ? ungroupSelection() : groupSelection();}
       else if (event.key === 'Delete' || event.key === 'Backspace') {deleteObjects(selectedIds);}
-      else if (event.key === 'Escape') {setSelection([]);}
+      else if (event.key === 'Escape') {
+        if (placementCoordinates) {engineRef.current?.cancelPlacement(); setPlacementCoordinates(undefined);}
+        else if (areaSelection) {setAreaSelection(false);}
+        else {setSelection([]);}
+      }
+      else if (event.key.toLowerCase() === 'f' && selectedIds.length) {event.preventDefault(); engineRef.current?.frameSelection(selectedIds);}
       else if (event.key.toLowerCase() === 'w') {setMode('translate');}
       else if (event.key.toLowerCase() === 'e') {setMode('rotate');}
       else if (event.key.toLowerCase() === 'r') {setMode('scale');}
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [deleteObjects, duplicateSelection, groupSelection, redo, selectedIds, setSelection, ungroupSelection, undo]);
+  }, [areaSelection, copySelection, deleteObjects, duplicateSelection, groupSelection, pasteSelection, placementCoordinates, redo, selectedIds, setSelection, ungroupSelection, undo]);
 
 
   useEffect(() => {
@@ -422,6 +510,7 @@ export function Vision3DEditor({ theme }: Props) {
   }, [metrics, qualityProfile]);
 
   useEffect(() => { engineRef.current?.setTransformMode(mode); }, [mode]);
+  useEffect(() => { engineRef.current?.setAreaSelectionEnabled(areaSelection); }, [areaSelection]);
   useEffect(() => { engineRef.current?.setEditMode(editMode); }, [editMode]);
   useEffect(() => { engineRef.current?.setSimulation(dataMode === 'simulation' ? simulation.speed : 0, dataMode === 'simulation' ? simulation.temperature : undefined, dataMode === 'historical' ? false : dataMode === 'online' || simulation.playing, dataMode === 'simulation' ? samples : onlineSamples); }, [simulation, samples, dataMode, onlineSamples]);
 
@@ -435,8 +524,48 @@ export function Vision3DEditor({ theme }: Props) {
     engineRef.current?.select(nextObject.id);
   };
 
+  const beginEquipmentDrag = (event: React.DragEvent, type: EquipmentType) => {
+    const current = sceneRef.current;
+    const preview = createSceneObject(type, current.objects.filter((object) => object.type === type).length + 1);
+    event.dataTransfer.setData('application/x-pims-vision3d-equipment', JSON.stringify(preview));
+    event.dataTransfer.effectAllowed = 'copy';
+    engineRef.current?.startPlacement(preview, snapEnabled ? positionStep : undefined);
+    setPlacementCoordinates('Posicionamento: mova sobre o plano de trabalho');
+  };
+  const dropEquipment = (event: React.DragEvent) => {
+    event.preventDefault();
+    const updated = engineRef.current?.updatePlacementAt(event.clientX, event.clientY, snapEnabled ? positionStep : undefined);
+    const placed = engineRef.current?.confirmPlacement();
+    setPlacementCoordinates(undefined);
+    if (!placed || !updated) {return;}
+    const current = sceneRef.current;
+    if (current.objects.some((object) => object.id === placed.id) || current.objects.length >= 500) {
+      setMessage('Equipamento não inserido: identificador repetido ou limite de 500 objetos atingido.');
+      return;
+    }
+    const next = { ...current, objects: [...current.objects, placed] };
+    commitDocument(next);
+    engineRef.current?.add(placed);
+    setSelection([placed.id], placed.id);
+  };
+
   const updateSelected = (patch: Partial<SceneObjectDocument>) => {
     if (selected) {patchSceneObject(selected.id, patch);}
+  };
+  const resetSelectedTransform = (property: 'position' | 'rotation' | 'scale') => {
+    if (!selected) {return;}
+    const prefix = `${selected.id}:${property}:`;
+    setTransformDrafts((drafts) => Object.fromEntries(Object.entries(drafts).filter(([key]) => !key.startsWith(prefix))));
+    updateSelected({ [property]: property === 'scale' ? { x: 1, y: 1, z: 1 } : { x: 0, y: 0, z: 0 } } as Partial<SceneObjectDocument>);
+  };
+  const commitTransformDraft = (property: 'position' | 'rotation' | 'scale', axis: 'x' | 'y' | 'z', value: string) => {
+    if (!selected) {return;}
+    const key = `${selected.id}:${property}:${axis}`;
+    const number = Number(value);
+    if (value.trim() && Number.isFinite(number) && (property !== 'scale' || number > 0)) {
+      updateSelected({ [property]: { ...selected[property], [axis]: number } } as Partial<SceneObjectDocument>);
+    }
+    setTransformDrafts((drafts) => {const next = { ...drafts }; delete next[key]; return next;});
   };
 
   const duplicateSelected = () => duplicateSelection(selectedIds.length ? selectedIds : selected ? [selected.id] : []);
@@ -655,6 +784,24 @@ export function Vision3DEditor({ theme }: Props) {
         <button type="button" style={{ ...ui.button, opacity: canRedo ? 1 : 0.5 }} disabled={!canRedo} onClick={redo}>Refazer</button>
         <button type="button" style={ui.button} onClick={() => setSelection(scene.objects.map((object) => object.id))}>Selecionar todos</button>
         <button type="button" style={ui.button} onClick={() => setSelection([])}>Limpar seleção</button>
+        <button type="button" style={ui.button} aria-pressed={areaSelection} onClick={() => setAreaSelection((current) => !current)}>Seleção por área</button>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Snap da posição, rotação e escala durante transformações">Snap <input aria-label="Ativar snap" type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.currentTarget.checked)} /></label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>Posição<select aria-label="Preset de snap de posição" style={{ ...ui.input, width: 75 }} value={[0.05, 0.1, 0.25, 0.5, 1, 5].includes(positionStep) ? positionStep : 'custom'} onChange={(event) => {if (event.currentTarget.value !== 'custom') {setPositionStep(Number(event.currentTarget.value));}}}>{[0.05, 0.1, 0.25, 0.5, 1, 5].map((step) => <option key={step} value={step}>{step} m</option>)}<option value="custom">Outro</option></select><input aria-label="Valor personalizado de snap de posição em metros" type="number" min="0.01" max="100" step="any" style={{ ...ui.input, width: 68 }} value={positionStep} onChange={(event) => {const value = Number(event.currentTarget.value); if (Number.isFinite(value) && value > 0) {setPositionStep(value);}}} /></label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>Rotação<select aria-label="Preset de snap de rotação" style={{ ...ui.input, width: 64 }} value={[5, 15, 30, 45, 90].includes(rotationStep) ? rotationStep : 'custom'} onChange={(event) => {if (event.currentTarget.value !== 'custom') {setRotationStep(Number(event.currentTarget.value));}}}>{[5, 15, 30, 45, 90].map((step) => <option key={step} value={step}>{step}°</option>)}<option value="custom">Outro</option></select><input aria-label="Valor personalizado de snap de rotação em graus" type="number" min="0.1" max="360" step="any" style={{ ...ui.input, width: 58 }} value={rotationStep} onChange={(event) => {const value = Number(event.currentTarget.value); if (Number.isFinite(value) && value > 0) {setRotationStep(value);}}} /></label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>Escala<select aria-label="Preset de snap de escala" style={{ ...ui.input, width: 62 }} value={[0.05, 0.1, 0.25, 0.5, 1].includes(scaleStep) ? scaleStep : 'custom'} onChange={(event) => {if (event.currentTarget.value !== 'custom') {setScaleStep(Number(event.currentTarget.value));}}}>{[0.05, 0.1, 0.25, 0.5, 1].map((step) => <option key={step} value={step}>{step}</option>)}<option value="custom">Outro</option></select><input aria-label="Valor personalizado de snap de escala" type="number" min="0.01" max="100" step="any" style={{ ...ui.input, width: 58 }} value={scaleStep} onChange={(event) => {const value = Number(event.currentTarget.value); if (Number.isFinite(value) && value > 0) {setScaleStep(value);}}} /></label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>Eixos<select aria-label="Espaço da transformação" style={{ ...ui.input, width: 95 }} value={transformSpace} onChange={(event) => setTransformSpace(event.currentTarget.value as 'world' | 'local')}><option value="world">Global</option><option value="local">Local</option></select></label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 3 }}>Alinhar/distribuir<select aria-label="Eixo de alinhamento e distribuição" style={{ ...ui.input, width: 58 }} value={arrangeAxis} onChange={(event) => setArrangeAxis(event.currentTarget.value as EditAxis)}><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select></label>
+        <button type="button" style={ui.button} disabled={selectedIds.length < 2} title="Alinha limites mínimos (esquerda/base/início) pelo limite real" onClick={() => arrangeSelection('align-start', arrangeAxis)}>Alinhar início</button>
+        <button type="button" style={ui.button} disabled={selectedIds.length < 2} title="Alinha centros dos limites reais" onClick={() => arrangeSelection('align-center', arrangeAxis)}>Alinhar centro</button>
+        <button type="button" style={ui.button} disabled={selectedIds.length < 2} title="Alinha limites máximos (direita/topo/fim) pelo limite real" onClick={() => arrangeSelection('align-end', arrangeAxis)}>Alinhar fim</button>
+        <button type="button" style={ui.button} disabled={selectedIds.length < 3} onClick={() => arrangeSelection('distribute-centers', arrangeAxis)}>Distribuir centros</button>
+        <button type="button" style={ui.button} disabled={selectedIds.length < 3} onClick={() => arrangeSelection('distribute-edges', arrangeAxis)}>Distribuir limites</button>
+        <button type="button" style={ui.button} onClick={copySelection}>Copiar</button>
+        <button type="button" style={ui.button} onClick={pasteSelection}>Colar</button>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 3 }}>Cópias<input aria-label="Quantidade de cópias em sequência" type="number" min="1" max="500" style={{ ...ui.input, width: 58 }} value={sequenceCopies} onChange={(event) => setSequenceCopies(Math.max(1, Math.min(500, Number(event.currentTarget.value) || 1)))} /></label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 3 }}>Eixo<select aria-label="Eixo da sequência" style={{ ...ui.input, width: 55 }} value={sequenceAxis} onChange={(event) => setSequenceAxis(event.currentTarget.value as EditAxis)}><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select></label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 3 }} title="Usado na duplicação em sequência e na distribuição por limites">Espaçamento (m)<input aria-label="Espaçamento da sequência e distribuição em metros" type="number" min="0" step="0.1" style={{ ...ui.input, width: 70 }} value={sequenceSpacing} onChange={(event) => setSequenceSpacing(Math.max(0, Number(event.currentTarget.value) || 0))} /></label>
+        <button type="button" style={ui.button} disabled={!selectedIds.length} onClick={duplicateSequence}>Duplicar sequência</button>
         <button type="button" style={ui.button} disabled={selectedIds.length < 2} onClick={groupSelection}>Agrupar</button>
         <button type="button" style={ui.button} disabled={!scene.groups.some((group) => selectedIds.some((id) => scene.objects.find((object) => object.id === id)?.groupId === group.id))} onClick={ungroupSelection}>Desagrupar</button>
         <span style={{ flex: 1 }} />
@@ -676,7 +823,7 @@ export function Vision3DEditor({ theme }: Props) {
           <label style={ui.field}>Pesquisar equipamentos<input aria-label="Pesquisar equipamentos" value={equipmentSearch} onChange={(event) => setEquipmentSearch(event.currentTarget.value)} style={ui.input} placeholder="Nome ou descrição" /></label>
           <label style={ui.field}>Categoria<select aria-label="Categoria de equipamentos" style={ui.input} value={equipmentCategory} onChange={(event) => setEquipmentCategory(event.currentTarget.value as EquipmentCategory | 'all')}><option value="all">Todas</option>{EQUIPMENT_CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}</select></label>
           <button type="button" aria-pressed={showFavorites} style={ui.rowButton} onClick={() => setShowFavorites((current) => !current)}>★ Favoritos</button>
-          {filteredEquipment.map((item) => <div key={item.type} style={{ marginBottom: 5, borderBottom: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}` }}><button type="button" style={ui.rowButton} title={item.description} onClick={() => addEquipment(item.type)}><EquipmentThumbnail type={item.type} color={item.color} /><span aria-hidden="true">＋</span><span><strong>{item.label}</strong><small style={{ display: 'block', opacity: 0.72 }}>{item.animations.join(' · ') || 'Estático'}{item.ports?.length ? ` · ${item.ports.length} portas` : ''}</small></span></button><button type="button" aria-label={`${favorites.includes(item.type) ? 'Remover dos' : 'Adicionar aos'} favoritos: ${item.label}`} style={{ ...ui.button, margin: '0 0 6px 8px', padding: '2px 6px' }} onClick={() => toggleFavorite(item.type)}>{favorites.includes(item.type) ? '★' : '☆'}</button></div>)}
+          {filteredEquipment.map((item) => <div key={item.type} style={{ marginBottom: 5, borderBottom: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}` }}><button type="button" draggable title={`${item.description} — arraste para posicionar ou clique para inserir`} onDragStart={(event) => beginEquipmentDrag(event, item.type)} onDragEnd={() => {if (placementCoordinates) {engineRef.current?.cancelPlacement(); setPlacementCoordinates(undefined);}}} style={ui.rowButton} onClick={() => addEquipment(item.type)}><EquipmentThumbnail type={item.type} color={item.color} /><span aria-hidden="true">＋</span><span><strong>{item.label}</strong><small style={{ display: 'block', opacity: 0.72 }}>{item.animations.join(' · ') || 'Estático'}{item.ports?.length ? ` · ${item.ports.length} portas` : ''}</small></span></button><button type="button" aria-label={`${favorites.includes(item.type) ? 'Remover dos' : 'Adicionar aos'} favoritos: ${item.label}`} style={{ ...ui.button, margin: '0 0 6px 8px', padding: '2px 6px' }} onClick={() => toggleFavorite(item.type)}>{favorites.includes(item.type) ? '★' : '☆'}</button></div>)}
           <h2 style={{ ...ui.title, marginTop: 20 }}>Hierarquia</h2>
           <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}><strong style={{ flex: 1 }}>Camadas</strong><button type="button" style={ui.button} onClick={() => {const id = `layer-${Date.now().toString(36)}`; commitStructure({ ...sceneRef.current, layers: [...sceneRef.current.layers, { id, name: `Camada ${sceneRef.current.layers.length + 1}`, visible: true, locked: false }] });}}>＋</button></div>
           {scene.layers.map((layer) => <div key={layer.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><button type="button" style={{ ...ui.rowButton, flex: 1 }} title="Clique duplo para renomear" onDoubleClick={() => {const name = window.prompt('Nome da camada', layer.name); if (name?.trim()) {commitStructure({ ...sceneRef.current, layers: sceneRef.current.layers.map((item) => item.id === layer.id ? { ...item, name: name.trim().slice(0, 80) } : item) });}}} onClick={() => setSelection(scene.objects.filter((object) => object.layerId === layer.id).map((object) => object.id))}>▤ {layer.name}</button><button type="button" aria-label={`${layer.visible ? 'Ocultar' : 'Mostrar'} camada ${layer.name}`} style={ui.button} onClick={() => commitStructure(setLayerState(sceneRef.current, layer.id, { visible: !layer.visible }))}>{layer.visible ? '◉' : '○'}</button><button type="button" aria-label={`${layer.locked ? 'Desbloquear' : 'Bloquear'} camada ${layer.name}`} style={ui.button} onClick={() => commitStructure(setLayerState(sceneRef.current, layer.id, { locked: !layer.locked }))}>{layer.locked ? '🔒' : '🔓'}</button><button type="button" aria-label={`Mover seleção para ${layer.name}`} style={ui.button} onClick={() => commitStructure(moveObjectsToLayer(sceneRef.current, selectedIds, layer.id))}>⇥</button></div>)}
@@ -684,7 +831,7 @@ export function Vision3DEditor({ theme }: Props) {
           {scene.groups.map((group) => <div key={group.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><button type="button" aria-label={`${collapsedGroups.includes(group.id) ? 'Expandir' : 'Recolher'} grupo ${group.name}`} aria-expanded={!collapsedGroups.includes(group.id)} style={ui.button} onClick={() => setCollapsedGroups((current) => current.includes(group.id) ? current.filter((id) => id !== group.id) : [...current, group.id])}>{collapsedGroups.includes(group.id) ? '▸' : '▾'}</button><button type="button" style={{ ...ui.rowButton, flex: 1 }} title="Clique duplo para renomear" onDoubleClick={() => {const name = window.prompt('Nome do grupo', group.name); if (name?.trim()) {commitStructure({ ...sceneRef.current, groups: sceneRef.current.groups.map((item) => item.id === group.id ? { ...item, name: name.trim().slice(0, 80) } : item) });}}} onClick={() => setSelection(descendantObjectIds(scene, group.id))}>▸ {group.name}</button><button type="button" aria-label={`${group.visible ? 'Ocultar' : 'Mostrar'} grupo ${group.name}`} style={ui.button} onClick={() => commitStructure(setGroupState(sceneRef.current, group.id, { visible: !group.visible }))}>{group.visible ? '◉' : '○'}</button><button type="button" aria-label={`${group.locked ? 'Desbloquear' : 'Bloquear'} grupo ${group.name}`} style={ui.button} onClick={() => commitStructure(setGroupState(sceneRef.current, group.id, { locked: !group.locked }))}>{group.locked ? '🔒' : '🔓'}</button></div>)}
           {scene.objects.filter((object) => {let id = object.groupId; while (id) {if (collapsedGroups.includes(id)) {return false;} id = scene.groups.find((group) => group.id === id)?.parentId;} return true;}).map((object) => <div key={object.id} style={{ display: 'flex', gap: 3, alignItems: 'center' }}><button type="button" style={{ ...ui.rowButton, flex: 1, paddingLeft: object.groupId ? 20 : 8, background: selectedIds.includes(object.id) ? (dark ? '#294457' : '#e7f1f7') : 'transparent', borderColor: selectedIds.includes(object.id) ? (dark ? '#47718a' : '#a7c4d5') : 'transparent' }} aria-pressed={selectedIds.includes(object.id)} onClick={(event) => {const next = toggleObjectSelection(selectedIds, object.id, event.ctrlKey || event.metaKey || event.shiftKey); setSelection(next, object.id);}}>{object.visible ? '◈' : '○'} {object.name}</button><button type="button" aria-label={`${object.locked ? 'Desbloquear' : 'Bloquear'} ${object.name}`} style={ui.button} onClick={() => patchSceneObject(object.id, { locked: !object.locked })}>{object.locked ? '🔒' : '🔓'}</button></div>)}
         </aside>
-        <section style={ui.canvas} aria-label="Viewport 3D">
+        <section style={{ ...ui.canvas, outline: areaSelection ? '2px solid #66c7ef' : undefined, cursor: areaSelection ? 'crosshair' : undefined }} aria-label="Viewport 3D" onDragOver={(event) => {if (Array.from(event.dataTransfer.types).includes('application/x-pims-vision3d-equipment')) {event.preventDefault(); const position = engineRef.current?.updatePlacementAt(event.clientX, event.clientY, snapEnabled ? positionStep : undefined)?.position; if (position && performance.now() - placementCoordinatesUpdatedAt.current > 100) {placementCoordinatesUpdatedAt.current = performance.now(); setPlacementCoordinates(`X ${position.x.toFixed(2)} · Y ${position.y.toFixed(2)} · Z ${position.z.toFixed(2)} m`);}}}} onDrop={dropEquipment}>
           <div ref={canvasRef} style={{ position: 'absolute', inset: 0 }} />
           <svg aria-label="Ligações entre portas" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible', pointerEvents: 'none' }}>
             {(scene.connections ?? []).map((connection) => <line key={connection.id} data-vision3d-connection={connection.id} x1="0" y1="0" x2="0" y2="0" style={{ display: 'none' }} stroke="#54c6dd" strokeWidth="2.5" strokeDasharray="7 4"><title>Ligação visual sem propagação de valores</title></line>)}
@@ -694,6 +841,7 @@ export function Vision3DEditor({ theme }: Props) {
             {scene.showLabels !== false && scene.objects.map((object) => <div key={object.id} data-vision3d-label={object.id} style={{ display: 'none', position: 'absolute', maxWidth: 190, transform: 'translate(-50%, -100%)', padding: '5px 7px', border: '1px solid rgba(125,164,190,.6)', borderRadius: 4, color: '#e6edf2', background: 'rgba(16,26,35,.88)', fontSize: 10, lineHeight: 1.35, whiteSpace: 'nowrap' }}><strong>{object.name}</strong>{object.bindings.slice(0, 3).map((binding) => { const sample = (dataMode === 'simulation' ? samples : onlineSamples)[binding.field]; return <div key={`${binding.property}-${binding.field}`} title={`Qualidade ${sample?.quality ?? 'desconhecida'} · Timestamp ${sample?.timestamp ?? 'indisponível'}`}>{binding.source?.pointName ?? binding.field}: {valueToDisplayText(sample, 1)} · Q {sample?.quality ?? 'unknown'}</div>; })}</div>)}
           </div>
           {message && <div role="status" style={{ position: 'absolute', left: 12, bottom: 42, padding: '8px 10px', borderRadius: 5, color: '#fff', background: 'rgba(17,26,34,.9)' }}>{message}</div>}
+          {placementCoordinates && <div role="status" style={{ position: 'absolute', left: 12, bottom: 12, padding: '8px 10px', borderRadius: 5, color: '#e8f5ff', background: 'rgba(21,67,91,.94)', pointerEvents: 'none' }}>Prévia fantasma · {placementCoordinates} · Escape cancela</div>}
           <div style={{ position: 'absolute', top: 12, left: 12, pointerEvents: 'none', padding: '6px 9px', borderRadius: 4, border: `1px solid ${dataMode === 'simulation' ? '#cc8d3e' : dataMode === 'online' ? '#5bbf88' : '#779dcc'}`, color: '#ffe0ad', background: 'rgba(25,35,44,.88)', fontWeight: 700, letterSpacing: '.04em' }}>{dataMode === 'simulation' ? 'MODO SIMULAÇÃO — DADOS FICTÍCIOS' : dataMode === 'online' ? 'MODO ONLINE — MONITORAMENTO SOMENTE LEITURA' : `MODO HISTÓRICO — ${new Date(Date.parse(historicalAt) || Date.now()).toLocaleString()}`}</div>
           {dataError && <div role="status" style={{ position: 'absolute', left: 12, top: 52, maxWidth: 420, padding: '8px 10px', borderRadius: 5, color: '#ffd5cf', background: 'rgba(85,32,28,.92)' }}>{dataError}</div>}
           {editMode && <div style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', gap: 5, padding: 5, borderRadius: 5, background: 'rgba(15,24,32,.82)' }}>
@@ -722,7 +870,7 @@ export function Vision3DEditor({ theme }: Props) {
             {definitionFor(selected.type).ports && <details><summary>Portas de conexão (visualização)</summary>{definitionFor(selected.type).ports!.map((port) => <div key={port.id} style={{ ...ui.field, marginTop: 5 }}>{port.label} · {port.kind} · XYZ {port.position.map((part) => part.toFixed(2)).join(', ')}{port.diameter ? ` · Ø ${port.diameter} m ilustrativo` : ''}</div>)}</details>}
             <label style={ui.field}>Biblioteca de materiais<select aria-label="Material" style={ui.input} value={selected.materialPreset ?? 'painted-steel'} onChange={(event) => updateSelected({ materialPreset: event.currentTarget.value as SceneObjectDocument['materialPreset'] })}>{EQUIPMENT_MATERIALS.map((material) => <option key={material.id} value={material.id}>{material.label}</option>)}</select></label>
             <label style={ui.field}>Cor de base<input aria-label="Cor de base" type="color" style={{ ...ui.input, height: 34, padding: 2 }} value={selected.color} onChange={(event) => updateSelected({ color: event.currentTarget.value })} /></label>
-            {(['position', 'rotation', 'scale'] as const).map((property) => <fieldset key={property} style={{ margin: '10px 0', padding: '8px 7px', border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}><legend style={{ color: dark ? '#aebdca' : '#586a75' }}>{property === 'position' ? 'Posição XYZ' : property === 'rotation' ? 'Rotação XYZ' : 'Escala XYZ'}</legend><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>{(['x', 'y', 'z'] as const).map((axis) => <label key={axis} style={ui.field}>{axis.toUpperCase()}<input style={ui.input} type="number" step={property === 'rotation' ? 0.1 : 0.1} value={Number(selected[property][axis].toFixed(3))} onChange={(event) => updateSelected({ [property]: { ...selected[property], [axis]: Number(event.currentTarget.value) } } as Partial<SceneObjectDocument>)} /></label>)}</div></fieldset>)}
+            {(['position', 'rotation', 'scale'] as const).map((property) => <fieldset key={property} style={{ margin: '10px 0', padding: '8px 7px', border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}><legend style={{ color: dark ? '#aebdca' : '#586a75' }}>{property === 'position' ? 'Posição XYZ (m)' : property === 'rotation' ? 'Rotação XYZ (rad)' : 'Escala XYZ'}</legend><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>{(['x', 'y', 'z'] as const).map((axis) => {const key = `${selected.id}:${property}:${axis}`; return <label key={axis} style={ui.field}>{axis.toUpperCase()}<input style={ui.input} type="number" min={property === 'scale' ? 0.05 : undefined} max={property === 'scale' ? 100 : undefined} step="any" value={transformDrafts[key] ?? Number(selected[property][axis].toFixed(3))} onChange={(event) => {const value = event.currentTarget.value; setTransformDrafts((drafts) => ({ ...drafts, [key]: value }));}} onBlur={(event) => commitTransformDraft(property, axis, event.currentTarget.value)} /></label>;})}</div><button type="button" style={{ ...ui.button, marginTop: 5 }} onClick={() => resetSelectedTransform(property)}>Resetar {property === 'position' ? 'posição' : property === 'rotation' ? 'rotação' : 'escala'}</button></fieldset>)}
             <div style={{ display: 'flex', gap: 6 }}><button type="button" style={ui.button} onClick={duplicateSelected}>Duplicar</button><button type="button" style={{ ...ui.button, color: '#ff9e94' }} onClick={deleteSelected}>Excluir</button></div>
             <h3 style={{ ...ui.title, marginTop: 18 }}>Vínculos de animação</h3>
             {selected.bindings.map((binding) => <div key={`${binding.property}-${binding.field}`} style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 6, alignItems: 'center', marginBottom: 6, color: dark ? '#aebdca' : '#586a75' }}><span>{binding.property} ← {binding.source?.pointName ?? binding.field}{binding.source?.engineeringUnit ? ` · ${binding.source.engineeringUnit}` : ''}<small style={{ display: 'block' }}>{onlineSamples[binding.field] ? `${String(onlineSamples[binding.field].value ?? 'Sem dados')} · qualidade ${onlineSamples[binding.field].quality} · ${onlineSamples[binding.field].timestamp ?? 'sem timestamp'}` : dataMode === 'simulation' ? 'Fonte simulada local' : 'Aguardando amostra'}</small></span><button type="button" aria-label={`Remover vínculo ${binding.property}`} style={ui.button} onClick={() => removeBinding(binding)}>Remover</button></div>)}

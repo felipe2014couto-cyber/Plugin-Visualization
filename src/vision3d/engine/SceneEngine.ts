@@ -4,11 +4,13 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { createEquipmentMesh, isolateEquipmentMaterials, updateEquipmentAlarm, updateEquipmentAnimation, updateEquipmentParameters } from '../equipment/EquipmentFactory';
 import type { DataSample, SceneDocument, SceneGroupDocument, SceneLayerDocument, SceneObjectDocument } from '../scene/SceneDocument';
 import { isObjectEffectivelyVisible, isObjectLocked, toggleObjectSelection } from '../scene/SceneStructure';
+import { snapPosition } from '../scene/SceneEditingTools';
 import { resolveBindingSample } from '../bindings/BindingEngine';
 import { disposeSceneResources } from './ResourceManager';
 import { GRAPHICS_QUALITY_PROFILES, type GraphicsQualityProfile } from './GraphicsQuality';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
+const clampScale = (value: number): number => Math.max(0.05, Math.min(100, value));
 
 export interface EngineMetrics {
   fps: number;
@@ -68,6 +70,10 @@ export class SceneEngine {
   private readonly callbacks: SceneEngineCallbacks;
   private selectedId?: string;
   private selectedIds: string[] = [];
+  private placement?: { document: SceneObjectDocument; group: THREE.Group; snapStep?: number };
+  private areaSelectionEnabled = false;
+  private areaSelectionStart?: THREE.Vector2;
+  private areaSelectionOverlay?: HTMLDivElement;
   private selectionOutline?: THREE.BoxHelper;
   private multiSelectionOutline?: THREE.Box3Helper;
   private selectionPivot?: THREE.Group;
@@ -107,6 +113,10 @@ export class SceneEngine {
     }
   };
   private onPointerUp = (event: PointerEvent) => this.selectFromPointer(event);
+  private onAreaPointerDown = (event: PointerEvent) => this.beginAreaSelection(event);
+  private onAreaPointerMove = (event: PointerEvent) => this.updateAreaSelection(event);
+  private onAreaPointerUp = (event: PointerEvent) => this.finishAreaSelection(event);
+  private onPlacementPointerMove = (event: PointerEvent) => { if (this.placement) {this.updatePlacementAt(event.clientX, event.clientY);} };
   private onContextLost = (event: Event) => event.preventDefault();
   private onContextRestored = () => {
     this.renderer.resetState();
@@ -136,6 +146,10 @@ export class SceneEngine {
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.setAttribute('aria-label', 'Cena industrial 3D');
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.addEventListener('pointerdown', this.onAreaPointerDown);
+    this.renderer.domElement.addEventListener('pointermove', this.onAreaPointerMove);
+    this.renderer.domElement.addEventListener('pointerup', this.onAreaPointerUp);
+    this.renderer.domElement.addEventListener('pointermove', this.onPlacementPointerMove);
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
 
@@ -281,6 +295,8 @@ export class SceneEngine {
   };
 
   setScene(document: SceneDocument): void {
+    this.cancelPlacement();
+    this.cancelAreaSelection();
     this.structure = { groups: document.groups ?? [], layers: document.layers ?? [] };
     this.select(undefined);
     this.objects.forEach(({ group }) => {
@@ -361,8 +377,107 @@ export class SceneEngine {
     this.transform.setMode(mode);
   }
 
+  setTransformSpace(space: 'world' | 'local'): void {
+    this.transform.setSpace(space);
+  }
+
+  setSnapping(enabled: boolean, positionStep: number, rotationStepDegrees: number, scaleStep: number): void {
+    this.transform.setTranslationSnap(enabled && positionStep > 0 ? positionStep : null);
+    this.transform.setRotationSnap(enabled && rotationStepDegrees > 0 ? rotationStepDegrees * Math.PI / 180 : null);
+    this.transform.setScaleSnap(enabled && scaleStep > 0 ? scaleStep : null);
+  }
+
+  getWorldBounds(ids: string[]): Array<{ id: string; min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number }; position: SceneObjectDocument['position']; locked: boolean }> {
+    const result: Array<{ id: string; min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number }; position: SceneObjectDocument['position']; locked: boolean }> = [];
+    ids.forEach((id) => {
+      const entry = this.objects.get(id);
+      if (!entry || !entry.group.visible) {return;}
+      entry.group.updateMatrixWorld(true);
+      const bounds = new THREE.Box3().setFromObject(entry.group);
+      if (!bounds.isEmpty()) {
+        result.push({ id, min: { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z }, max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z }, position: { ...entry.document.position }, locked: isObjectLocked({ ...this.structure, objects: [entry.document] } as SceneDocument, entry.document) });
+      }
+    });
+    return result;
+  }
+
+  startPlacement(document: SceneObjectDocument, snapStep?: number): void {
+    this.cancelPlacement();
+    const group = createEquipmentMesh(document);
+    isolateEquipmentMaterials(group);
+    group.traverse((object) => {
+      if (object.name.startsWith('connection-port:')) {object.visible = false;}
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh) {return;}
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      materials.forEach((material) => {material.transparent = true; material.opacity = 0.4; material.depthWrite = false;});
+    });
+    group.renderOrder = 10;
+    group.userData.isPlacementPreview = true;
+    this.placement = { document: { ...document, position: { ...document.position } }, group, snapStep };
+    this.scene.add(group);
+    this.orbit.enabled = false;
+  }
+
+  updatePlacementAt(clientX: number, clientY: number, snapStep?: number): SceneObjectDocument | undefined {
+    if (!this.placement) {return undefined;}
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+    if (localX < 0 || localY < 0 || localX > rect.width || localY > rect.height || rect.width <= 0 || rect.height <= 0) {return undefined;}
+    this.pointer.set(localX / rect.width * 2 - 1, -(localY / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const point = this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+    if (!point || point.y < -0.001) {return undefined;}
+    const step = snapStep ?? this.placement.snapStep;
+    const position = step && step > 0 ? snapPosition({ x: point.x, y: 0, z: point.z }, step) : { x: point.x, y: 0, z: point.z };
+    this.placement.group.position.set(position.x, position.y, position.z);
+    this.placement.group.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(this.placement.group);
+    if (!bounds.isEmpty()) {position.y -= bounds.min.y;}
+    this.placement.document.position = position;
+    this.placement.group.position.set(position.x, position.y, position.z);
+    return { ...this.placement.document, position: { ...position } };
+  }
+
+  updatePlacementTransform(position: SceneObjectDocument['position'], rotation: SceneObjectDocument['rotation']): void {
+    if (!this.placement) {return;}
+    this.placement.document.position = { ...position };
+    this.placement.document.rotation = { ...rotation };
+    this.placement.group.position.set(position.x, position.y, position.z);
+    this.placement.group.rotation.set(rotation.x, rotation.y, rotation.z);
+  }
+
+  confirmPlacement(): SceneObjectDocument | undefined {
+    if (!this.placement) {return undefined;}
+    const document = { ...this.placement.document, position: { ...this.placement.document.position }, rotation: { ...this.placement.document.rotation } };
+    this.cancelPlacement();
+    return document;
+  }
+
+  cancelPlacement(): void {
+    if (!this.placement) {return;}
+    this.scene.remove(this.placement.group);
+    disposeSceneResources(this.placement.group);
+    this.placement = undefined;
+    this.orbit.enabled = this.editMode && !this.areaSelectionEnabled && !this.transformDragging;
+  }
+
+  setAreaSelectionEnabled(enabled: boolean): void {
+    this.cancelAreaSelection();
+    this.areaSelectionEnabled = enabled;
+    if (enabled) {this.transform.detach();}
+    else {this.selectMany(this.selectedIds, this.selectedId);}
+    if (!enabled && this.areaSelectionOverlay) {
+      this.areaSelectionOverlay.remove();
+      this.areaSelectionOverlay = undefined;
+    }
+    this.orbit.enabled = !enabled && !this.placement && !this.transformDragging;
+  }
+
   setEditMode(enabled: boolean): void {
     this.editMode = enabled;
+    if (!enabled) {this.cancelPlacement(); this.setAreaSelectionEnabled(false);}
     this.objects.forEach(({ group }) => group.traverse((object) => { if (object.name.startsWith('connection-port:')) {object.visible = enabled;} }));
     if (!enabled) {this.transform.detach();}
     else {this.selectMany(this.selectedIds, this.selectedId);}
@@ -608,6 +723,8 @@ export class SceneEngine {
       const position = { x: entry.group.position.x, y: entry.group.position.y, z: entry.group.position.z };
       const rotation = { x: this.transformedEuler.x, y: this.transformedEuler.y, z: this.transformedEuler.z };
       const scale = { x: entry.group.scale.x, y: entry.group.scale.y, z: entry.group.scale.z };
+      entry.group.scale.set(clampScale(scale.x), clampScale(scale.y), clampScale(scale.z));
+      scale.x = entry.group.scale.x; scale.y = entry.group.scale.y; scale.z = entry.group.scale.z;
       entry.document.position = position;
       entry.document.rotation = rotation;
       entry.document.scale = scale;
@@ -621,6 +738,33 @@ export class SceneEngine {
     this.camera.position.set(8, 7, 10);
     this.orbit.target.set(0, 0.7, 0);
     this.orbit.update();
+  }
+
+  frameSelection(ids: string[]): void {
+    const bounds = new THREE.Box3();
+    ids.forEach((id) => {
+      const entry = this.objects.get(id);
+      if (entry?.group.visible) {entry.group.updateMatrixWorld(true); bounds.expandByObject(entry.group);}
+    });
+    if (bounds.isEmpty()) {return;}
+    const center = bounds.getCenter(new THREE.Vector3());
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const direction = this.camera.position.clone().sub(this.orbit.target).normalize();
+    if (this.camera instanceof THREE.PerspectiveCamera) {
+      const distance = Math.max(2, sphere.radius / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 1.25);
+      this.camera.position.copy(center).addScaledVector(direction, distance);
+    } else {
+      const width = bounds.max.x - bounds.min.x;
+      const height = bounds.max.y - bounds.min.y;
+      const depth = bounds.max.z - bounds.min.z;
+      const fit = Math.max(width / Math.max(this.host.clientWidth / this.host.clientHeight, 0.1), height, depth, 1);
+      this.camera.zoom = THREE.MathUtils.clamp(12 / fit, 0.2, 10);
+      this.camera.updateProjectionMatrix();
+      this.camera.position.copy(center).addScaledVector(direction, Math.max(2, sphere.radius * 2));
+    }
+    this.orbit.target.copy(center);
+    this.orbit.update();
+    this.emitCamera(true);
   }
 
   centerCamera(): void {
@@ -643,9 +787,17 @@ export class SceneEngine {
     if (!this.running) {return;}
     const disposeStarted = performance.now();
     this.running = false;
+    this.cancelPlacement();
+    this.cancelAreaSelection();
+    this.areaSelectionOverlay?.remove();
+    this.areaSelectionOverlay = undefined;
     cancelAnimationFrame(this.frameId);
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onAreaPointerDown);
+    this.renderer.domElement.removeEventListener('pointermove', this.onAreaPointerMove);
+    this.renderer.domElement.removeEventListener('pointerup', this.onAreaPointerUp);
+    this.renderer.domElement.removeEventListener('pointermove', this.onPlacementPointerMove);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.resizeObserver.disconnect();
@@ -677,7 +829,7 @@ export class SceneEngine {
   }
 
   private selectFromPointer(event: PointerEvent): void {
-    if (this.transformDragging || event.button !== 0) {return;}
+    if (this.transformDragging || this.placement || this.areaSelectionEnabled || event.button !== 0) {return;}
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
@@ -697,12 +849,81 @@ export class SceneEngine {
     if (!entry) {return;}
     const { x, y, z } = entry.group.position;
     const rotation = { x: entry.group.rotation.x, y: entry.group.rotation.y, z: entry.group.rotation.z };
+    entry.group.scale.set(clampScale(entry.group.scale.x), clampScale(entry.group.scale.y), clampScale(entry.group.scale.z));
     const scale = { x: entry.group.scale.x, y: entry.group.scale.y, z: entry.group.scale.z };
     entry.document.position = { x, y, z };
     if (entry.document.type === 'sheet') {entry.group.userData.animationBaseX = x;}
     entry.document.rotation = rotation;
     entry.document.scale = scale;
     this.callbacks.onTransform(entry.document.id, { x, y, z }, rotation, scale);
+  }
+
+  private beginAreaSelection(event: PointerEvent): void {
+    if (!this.areaSelectionEnabled || event.button !== 0 || this.placement || this.transformDragging) {return;}
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.areaSelectionStart = new THREE.Vector2(event.clientX - rect.left, event.clientY - rect.top);
+    this.orbit.enabled = false;
+    if (!this.areaSelectionOverlay) {
+      const overlay = document.createElement('div');
+      overlay.setAttribute('aria-hidden', 'true');
+      Object.assign(overlay.style, { position: 'absolute', display: 'none', pointerEvents: 'none', zIndex: '30', border: '1px solid #66c7ef', background: 'rgba(54,164,211,.16)', boxSizing: 'border-box' });
+      this.host.appendChild(overlay);
+      this.areaSelectionOverlay = overlay;
+    }
+    this.areaSelectionOverlay.style.display = 'block';
+    this.areaSelectionOverlay.style.left = `${this.areaSelectionStart.x}px`;
+    this.areaSelectionOverlay.style.top = `${this.areaSelectionStart.y}px`;
+    this.areaSelectionOverlay.style.width = '0px';
+    this.areaSelectionOverlay.style.height = '0px';
+    this.renderer.domElement.setPointerCapture?.(event.pointerId);
+    event.stopImmediatePropagation();
+    event.preventDefault();
+  }
+
+  private updateAreaSelection(event: PointerEvent): void {
+    if (!this.areaSelectionStart || !this.areaSelectionOverlay) {return;}
+    event.stopImmediatePropagation();
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const currentX = event.clientX - rect.left;
+    const currentY = event.clientY - rect.top;
+    this.areaSelectionOverlay.style.left = `${Math.min(currentX, this.areaSelectionStart.x)}px`;
+    this.areaSelectionOverlay.style.top = `${Math.min(currentY, this.areaSelectionStart.y)}px`;
+    this.areaSelectionOverlay.style.width = `${Math.abs(currentX - this.areaSelectionStart.x)}px`;
+    this.areaSelectionOverlay.style.height = `${Math.abs(currentY - this.areaSelectionStart.y)}px`;
+  }
+
+  private finishAreaSelection(event: PointerEvent): void {
+    if (!this.areaSelectionStart) {return;}
+    event.stopImmediatePropagation();
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const end = new THREE.Vector2(event.clientX - rect.left, event.clientY - rect.top);
+    const left = Math.min(end.x, this.areaSelectionStart.x);
+    const right = Math.max(end.x, this.areaSelectionStart.x);
+    const top = Math.min(end.y, this.areaSelectionStart.y);
+    const bottom = Math.max(end.y, this.areaSelectionStart.y);
+    this.areaSelectionStart = undefined;
+    if (this.areaSelectionOverlay) {this.areaSelectionOverlay.style.display = 'none';}
+    this.orbit.enabled = true;
+    if (right - left < 4 || bottom - top < 4) {return;}
+    this.camera.updateMatrixWorld(true);
+    const found: string[] = [];
+    this.objects.forEach(({ document, group }) => {
+      if (!group.visible) {return;}
+      group.updateMatrixWorld(true);
+      const center = new THREE.Box3().setFromObject(group).getCenter(new THREE.Vector3()).project(this.camera);
+      const x = (center.x + 1) * rect.width / 2;
+      const y = (1 - center.y) * rect.height / 2;
+      if (center.z >= -1 && center.z <= 1 && x >= left && x <= right && y >= top && y <= bottom) {found.push(document.id);}
+    });
+    const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+    const selected = additive ? [...new Set([...this.selectedIds, ...found])] : found;
+    this.selectMany(selected, selected[selected.length - 1]);
+  }
+
+  private cancelAreaSelection(): void {
+    this.areaSelectionStart = undefined;
+    if (this.areaSelectionOverlay) {this.areaSelectionOverlay.style.display = 'none';}
+    this.orbit.enabled = !this.placement && !this.transformDragging && !this.areaSelectionEnabled;
   }
 
   private emitCamera = (force = false): void => {

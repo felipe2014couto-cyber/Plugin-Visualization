@@ -34,11 +34,23 @@ O limite do serializer permanece em 500 objetos.
 
 O harness agora exige pelo menos três rodadas por tamanho, embaralha a ordem com seed fixa, aguarda intervalo configurável, amostra os intervalos reais entre chamadas de render e escreve `report.json`, `report.csv`, `report.md` e captura. Cada rodada registra renderer, métricas Three.js, memória do processo Node/Chromium e snapshots do host (RAM disponível, swap, PSI, load average e processos concorrentes). Os tempos de liberação Three.js, `WebGLRenderer.dispose`, perda de contexto, remoção do canvas, dispose total do engine, GC e espera/limpeza do harness são campos distintos.
 
-Após instalar `libatk1.0-0t64`, o Chromium ainda não inicia: `ldd` encontrou `libatk-bridge-2.0.so.0`, `libatspi.so.0`, `libXdamage.so.1` e `libasound.so.2` ausentes. Os pacotes Ubuntu correspondentes são `libatk-bridge2.0-0t64`, `libatspi2.0-0t64`, `libxdamage1` e `libasound2t64`. Não foi feita instalação automática. Portanto, **não há números pós-otimização nem comparação equivalente antes/depois** nesta execução. A tabela acima é somente o baseline histórico de uma rodada, com amostragem/metodologia diferentes e sob pressão; ela não pode ser subtraída nem comparada diretamente com uma futura execução tripla. Também não há evidência desta rodada para declarar capacidade, redução percentual ou homologação de GPU física.
+O Chromium foi iniciado com sucesso após a instalação das bibliotecas faltantes. Em 2026-12-03, baseline `99b296d` foi medido em worktree isolado com viewport 1440×900, seed 20261202, três repetições por tamanho, aquecimento de 1.500 ms, amostra de 8.000 ms e intervalo de 1.000 ms. O renderer foi SwiftShader e houve zero erros de página. A máquina apresentou pressão de CPU/swap e esperas muito altas, por isso os dados são exploratórios. A API de tempos de descarte ainda não existia no baseline; seus subtempos aparecem como `n/a`. A revisão `bcf3594` foi executada com o mesmo harness e parâmetros; a comparação estará documentada abaixo. Nenhuma rodada simula Grafana autenticado ou GPU física.
 
-Com as bibliotecas disponíveis, executar `scripts/dev/benchmark-vision3d.cjs` uma vez na revisão `99b296d` e outra em `bcf3594`, em checkout separado e com versões idênticas de Node/Playwright. Manter viewport 1440×900, seed 20261202, 3 repetições, aquecimento 1500 ms, amostragem 8000 ms e intervalo 1000 ms. O harness cria 15 rodadas para os cinco tamanhos, usa SwiftShader, grava JSON/CSV/Markdown e faz ciclos de descarte. Compare as medianas e registre renderer e pressão do host; a medição não homologa GPU física.
+Medianas das três rodadas, calculadas sobre os valores por rodada. `p95` é o percentil 95 do frame time de cada execução; não comparar diferenças pequenas com a variância observada.
 
-Quando o host possuir as bibliotecas Chromium, rode o mesmo commit-base e a revisão otimizada com versões iguais do Node/Playwright, mesmo seed, mesmos flags, viewport, perfil, aquecimento, amostra e intervalo; salve em diretórios separados. Execute três ou mais rodadas. O próprio harness marca pressão elevada (swap >= 50%, PSI CPU >= 20% ou PSI memory full >= 1%) e tais medições devem ser tratadas como exploratórias.
+| Objetos | FPS médio por rodada: base → otimizada | p95 ms: base → otimizada | Geometrias: base → otimizada | Materiais: base → otimizada | Descarte de recursos ms: base → otimizada | Desmontagem do engine ms: base → otimizada |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 0,66 → 0,90 | 3.207,5 → 2.534,4 | 215 → 83 | 276 → 115 | n/a → 23,7 | 23.310,7 → 19.588,2 |
+| 50 | 0,61 → 0,77 | 2.503,1 → 2.580,7 | 408 → 94 | 500 → 134 | n/a → 8,8 | 29.550,2 → 25.498,0 |
+| 100 | 3,37 → 1,13 | 1.979,3 → 3.085,8 | 819 → 94 | 989 → 150 | n/a → 28,7 | 29.842,5 → 39.244,5 |
+| 250 | 2,05 → 2,16 | 3.215,1 → 3.664,1 | 2.097 → 94 | 2.479 → 200 | n/a → 148,3 | 94.070,9 → 72.910,4 |
+| 500 | 1,54 → 4,14 | 1.567,8 → 503,9 | 4.214 → 94 | 4.970 → 284 | n/a → 61,3 | 134.027,3 → 121.340,4 |
+
+O ponto consistente é a reutilização de geometria: a contagem Three.js caiu de milhares para 83–94, enquanto draw calls e triângulos permaneceram iguais por tamanho (a cena ainda desenha cada equipamento individualmente). Materiais também caíram. O carregamento do bundle passou de 772,5 ms para 357,5 ms nesta coleta, mas é uma única medida sob pressão. O FPS e p95 não mostram uma melhora estável em todos os tamanhos; no teste de 100 equipamentos a revisão otimizada foi pior. A desmontagem continua dominada por `forceContextLoss`/driver: por exemplo, 121 s na mediana de 500 equipamentos. A máquina reportou swap em ~50,3–50,9%, uso de CPU do Chromium e host sob pressão nas 30 rodadas. Não declarar ganho de FPS, capacidade ou homologação com estes números.
+
+Os arquivos completos de cada rodada incluem JSON com amostras, CPU, RSS, RAM disponível, swap, PSI, processos e tempos de teardown; CSV e Markdown agregados e captura da cena isolada: [baseline 99b296d](benchmarks/99b296d/report.md) e [otimizada bcf3594](benchmarks/bcf3594/report.md). As capturas são do harness de motor isolado, não do Grafana.
+
+O harness marca pressão elevada (swap >= 50%, PSI CPU >= 20% ou PSI memory full >= 1%); medições assim são exploratórias e não devem ser convertidas em promessa de capacidade.
 
 ## Suíte automatizada desta revisão
 

@@ -1,0 +1,6146 @@
+{
+  "context": {
+    "scope": "isolated browser harness; same production SceneEngine and EquipmentFactory source; no Grafana UI and no PI queries",
+    "node": "v20.20.2",
+    "browser": "141.0.7390.37",
+    "browserChannel": "Playwright Chromium headless; SwiftShader requested",
+    "viewport": "1440x900 CSS pixels, deviceScaleFactor=1",
+    "seed": 20261202,
+    "runOrder": [
+      {
+        "count": 100,
+        "repetition": 1
+      },
+      {
+        "count": 50,
+        "repetition": 1
+      },
+      {
+        "count": 25,
+        "repetition": 1
+      },
+      {
+        "count": 250,
+        "repetition": 1
+      },
+      {
+        "count": 500,
+        "repetition": 1
+      },
+      {
+        "count": 250,
+        "repetition": 2
+      },
+      {
+        "count": 50,
+        "repetition": 2
+      },
+      {
+        "count": 100,
+        "repetition": 2
+      },
+      {
+        "count": 500,
+        "repetition": 2
+      },
+      {
+        "count": 25,
+        "repetition": 2
+      },
+      {
+        "count": 50,
+        "repetition": 3
+      },
+      {
+        "count": 25,
+        "repetition": 3
+      },
+      {
+        "count": 250,
+        "repetition": 3
+      },
+      {
+        "count": 100,
+        "repetition": 3
+      },
+      {
+        "count": 500,
+        "repetition": 3
+      }
+    ],
+    "repetitions": 3,
+    "warmupMs": 1500,
+    "sampleMs": 8000,
+    "intervalMs": 1000,
+    "bundleLoadMs": 357.54023400000005,
+    "browserCloseMs": 251.8865479999222,
+    "bundleCleanupMs": 3.2486599998082966,
+    "hostPressure": true,
+    "hostSnapshots": [
+      {
+        "phase": "before",
+        "count": 100,
+        "repetition": 1,
+        "capturedAt": "2026-12-03T12:26:51.446Z",
+        "loadAverage": [
+          2.36,
+          3.87,
+          3.76
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9318387712,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255020032,
+        "swapUsedPercent": 52.50382662184393,
+        "cpuPressureSomeAvg10": 0.82,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390015,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 86.1,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 67,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 43.6,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 389974,
+            "command": "headless_shell",
+            "cpuPercent": 30.3,
+            "memoryPercent": 0.3
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 389954,
+            "command": "headless_shell",
+            "cpuPercent": 5.9,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 389955,
+            "command": "headless_shell",
+            "cpuPercent": 4.3,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-mm_",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 100,
+        "repetition": 1,
+        "capturedAt": "2026-12-03T12:27:43.849Z",
+        "loadAverage": [
+          4.32,
+          4.19,
+          3.87
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9312436224,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255020032,
+        "swapUsedPercent": 52.50382662184393,
+        "cpuPressureSomeAvg10": 13.38,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390252,
+            "command": "ps",
+            "cpuPercent": 350,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 257,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 12.2,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.6,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 50,
+        "repetition": 1,
+        "capturedAt": "2026-12-03T12:27:44.970Z",
+        "loadAverage": [
+          4.32,
+          4.19,
+          3.87
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9312690176,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255020032,
+        "swapUsedPercent": 52.50382662184393,
+        "cpuPressureSomeAvg10": 13.38,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 252,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 390257,
+            "command": "ps",
+            "cpuPercent": 200,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 11.9,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 2.4,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 50,
+        "repetition": 1,
+        "capturedAt": "2026-12-03T12:28:20.129Z",
+        "loadAverage": [
+          5.04,
+          4.4,
+          3.96
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9400516608,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255015936,
+        "swapUsedPercent": 52.50373125432134,
+        "cpuPressureSomeAvg10": 14.72,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390409,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 259,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 11.9,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 1.5,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 25,
+        "repetition": 1,
+        "capturedAt": "2026-12-03T12:28:21.235Z",
+        "loadAverage": [
+          5.04,
+          4.4,
+          3.96
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9402449920,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255015936,
+        "swapUsedPercent": 52.50373125432134,
+        "cpuPressureSomeAvg10": 14.72,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390411,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 255,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 11.8,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-mm_",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 1.5,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 25,
+        "repetition": 1,
+        "capturedAt": "2026-12-03T12:28:53.449Z",
+        "loadAverage": [
+          4.27,
+          4.32,
+          3.95
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9415536640,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255015936,
+        "swapUsedPercent": 52.50373125432134,
+        "cpuPressureSomeAvg10": 13.97,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390561,
+            "command": "ps",
+            "cpuPercent": 900,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 270,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.1,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 2.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.5
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 250,
+        "repetition": 1,
+        "capturedAt": "2026-12-03T12:28:54.543Z",
+        "loadAverage": [
+          4.27,
+          4.32,
+          3.95
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9415278592,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255015936,
+        "swapUsedPercent": 52.50373125432134,
+        "cpuPressureSomeAvg10": 12.7,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390562,
+            "command": "ps",
+            "cpuPercent": 600,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 267,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-ata",
+            "cpuPercent": 2.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.5
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 250,
+        "repetition": 1,
+        "capturedAt": "2026-12-03T12:30:26.203Z",
+        "loadAverage": [
+          3.73,
+          4.08,
+          3.89
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9377525760,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255011840,
+        "swapUsedPercent": 52.50363588679875,
+        "cpuPressureSomeAvg10": 15.36,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 391025,
+            "command": "ps",
+            "cpuPercent": 350,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 255,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 391016,
+            "command": "python",
+            "cpuPercent": 93.4,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 8.8,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 390711,
+            "command": "postgres",
+            "cpuPercent": 3.3,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 390860,
+            "command": "kworker/5:0-mm_",
+            "cpuPercent": 2.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.8,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 500,
+        "repetition": 1,
+        "capturedAt": "2026-12-03T12:30:27.396Z",
+        "loadAverage": [
+          3.59,
+          4.04,
+          3.88
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9372995584,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255011840,
+        "swapUsedPercent": 52.50363588679875,
+        "cpuPressureSomeAvg10": 15.36,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 253,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 391027,
+            "command": "ps",
+            "cpuPercent": 220,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 391016,
+            "command": "python",
+            "cpuPercent": 97.1,
+            "memoryPercent": 0.1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 8.7,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 390711,
+            "command": "postgres",
+            "cpuPercent": 3.2,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 390860,
+            "command": "kworker/5:0-mm_",
+            "cpuPercent": 2.1,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.8,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 500,
+        "repetition": 1,
+        "capturedAt": "2026-12-03T12:32:39.797Z",
+        "loadAverage": [
+          4.88,
+          4.59,
+          4.11
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9378795520,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254995456,
+        "swapUsedPercent": 52.50325441670839,
+        "cpuPressureSomeAvg10": 16.95,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 391690,
+            "command": "ps",
+            "cpuPercent": 366,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.2,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.3,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 390711,
+            "command": "postgres",
+            "cpuPercent": 1,
+            "memoryPercent": 0.7
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 250,
+        "repetition": 2,
+        "capturedAt": "2026-12-03T12:32:40.913Z",
+        "loadAverage": [
+          4.88,
+          4.59,
+          4.11
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9380454400,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254995456,
+        "swapUsedPercent": 52.50325441670839,
+        "cpuPressureSomeAvg10": 16.95,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 391691,
+            "command": "ps",
+            "cpuPercent": 266,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 250,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.2,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.3,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 250,
+        "repetition": 2,
+        "capturedAt": "2026-12-03T12:34:06.910Z",
+        "loadAverage": [
+          5.62,
+          5.09,
+          4.34
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9379201024,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254974976,
+        "swapUsedPercent": 52.50277757909544,
+        "cpuPressureSomeAvg10": 15.3,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 392158,
+            "command": "ps",
+            "cpuPercent": 450,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.9,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 50,
+        "repetition": 2,
+        "capturedAt": "2026-12-03T12:34:08.012Z",
+        "loadAverage": [
+          5.17,
+          5,
+          4.32
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9378959360,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254974976,
+        "swapUsedPercent": 52.50277757909544,
+        "cpuPressureSomeAvg10": 13.98,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 392159,
+            "command": "ps",
+            "cpuPercent": 700,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 250,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.9,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 50,
+        "repetition": 2,
+        "capturedAt": "2026-12-03T12:34:43.983Z",
+        "loadAverage": [
+          6.52,
+          5.36,
+          4.47
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9359372288,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 11.91,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 249,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 392323,
+            "command": "ps",
+            "cpuPercent": 175,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.6,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-eve",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 100,
+        "repetition": 2,
+        "capturedAt": "2026-12-03T12:34:45.105Z",
+        "loadAverage": [
+          6.52,
+          5.36,
+          4.47
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9359040512,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 11.91,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 392325,
+            "command": "ps",
+            "cpuPercent": 266,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 249,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.5,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-eve",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 100,
+        "repetition": 2,
+        "capturedAt": "2026-12-03T12:35:36.825Z",
+        "loadAverage": [
+          6.71,
+          5.61,
+          4.6
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9361231872,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 12.73,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 392549,
+            "command": "ps",
+            "cpuPercent": 200,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.1,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-mm_",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 500,
+        "repetition": 2,
+        "capturedAt": "2026-12-03T12:35:38.002Z",
+        "loadAverage": [
+          6.18,
+          5.52,
+          4.57
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9360039936,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 10.78,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 392551,
+            "command": "ps",
+            "cpuPercent": 250,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.1,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-eve",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 500,
+        "repetition": 2,
+        "capturedAt": "2026-12-03T12:38:02.416Z",
+        "loadAverage": [
+          4.39,
+          4.98,
+          4.51
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9341341696,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 13.93,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393295,
+            "command": "ps",
+            "cpuPercent": 350,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 245,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 5.4,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 392406,
+            "command": "kworker/7:1-mm_",
+            "cpuPercent": 1.3,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 25,
+        "repetition": 2,
+        "capturedAt": "2026-12-03T12:38:03.575Z",
+        "loadAverage": [
+          4.39,
+          4.98,
+          4.51
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9341599744,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 13.93,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393296,
+            "command": "ps",
+            "cpuPercent": 433,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 245,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.7,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-mm_",
+            "cpuPercent": 5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 392406,
+            "command": "kworker/7:1-mm_",
+            "cpuPercent": 1.3,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 25,
+        "repetition": 2,
+        "capturedAt": "2026-12-03T12:38:33.088Z",
+        "loadAverage": [
+          3.68,
+          4.73,
+          4.44
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9344897024,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254950400,
+        "swapUsedPercent": 52.502205373959896,
+        "cpuPressureSomeAvg10": 15.83,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393451,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 248,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 393423,
+            "command": "python",
+            "cpuPercent": 100,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 2.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 50,
+        "repetition": 3,
+        "capturedAt": "2026-12-03T12:38:34.271Z",
+        "loadAverage": [
+          3.68,
+          4.73,
+          4.44
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9350955008,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254950400,
+        "swapUsedPercent": 52.502205373959896,
+        "cpuPressureSomeAvg10": 16.22,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393453,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 248,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 2.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-mm_",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 50,
+        "repetition": 3,
+        "capturedAt": "2026-12-03T12:39:12.228Z",
+        "loadAverage": [
+          3.7,
+          4.61,
+          4.41
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9327955968,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 13.39,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393615,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 249,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 393601,
+            "command": "python",
+            "cpuPercent": 102,
+            "memoryPercent": 0.1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 25,
+        "repetition": 3,
+        "capturedAt": "2026-12-03T12:39:13.415Z",
+        "loadAverage": [
+          3.4,
+          4.53,
+          4.38
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9341911040,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 13.39,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393655,
+            "command": "ps",
+            "cpuPercent": 300,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 248,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 393616,
+            "command": "sessionclean",
+            "cpuPercent": 29.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 25,
+        "repetition": 3,
+        "capturedAt": "2026-12-03T12:39:43.582Z",
+        "loadAverage": [
+          4.55,
+          4.7,
+          4.44
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9332146176,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 15.82,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393790,
+            "command": "ps",
+            "cpuPercent": 600,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 252,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 393700,
+            "command": "postgres",
+            "cpuPercent": 1.5,
+            "memoryPercent": 0.1
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-mm_",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 250,
+        "repetition": 3,
+        "capturedAt": "2026-12-03T12:39:44.724Z",
+        "loadAverage": [
+          4.55,
+          4.7,
+          4.44
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9332146176,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 15.49,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393791,
+            "command": "ps",
+            "cpuPercent": 350,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 252,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 393700,
+            "command": "postgres",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.1
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 250,
+        "repetition": 3,
+        "capturedAt": "2026-12-03T12:40:59.748Z",
+        "loadAverage": [
+          6.81,
+          5.45,
+          4.73
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9312722944,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 14.08,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 394148,
+            "command": "ps",
+            "cpuPercent": 500,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.6,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-ata",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 100,
+        "repetition": 3,
+        "capturedAt": "2026-12-03T12:41:00.887Z",
+        "loadAverage": [
+          6.81,
+          5.45,
+          4.73
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9314004992,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 13.52,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 394149,
+            "command": "ps",
+            "cpuPercent": 333,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.6,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-mm_",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 100,
+        "repetition": 3,
+        "capturedAt": "2026-12-03T12:41:38.712Z",
+        "loadAverage": [
+          6.83,
+          5.63,
+          4.82
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9311023104,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 13.77,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 255,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 394324,
+            "command": "ps",
+            "cpuPercent": 250,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 394318,
+            "command": "runc:[2:INIT]",
+            "cpuPercent": 157,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 394305,
+            "command": "runc",
+            "cpuPercent": 58.8,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.9,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "before",
+        "count": 500,
+        "repetition": 3,
+        "capturedAt": "2026-12-03T12:41:39.878Z",
+        "loadAverage": [
+          6.83,
+          5.63,
+          4.82
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9317240832,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 13.77,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 394345,
+            "command": "ps",
+            "cpuPercent": 433,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 255,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 394339,
+            "command": "python",
+            "cpuPercent": 139,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.9,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      {
+        "phase": "after",
+        "count": 500,
+        "repetition": 3,
+        "capturedAt": "2026-12-03T12:43:56.850Z",
+        "loadAverage": [
+          4.83,
+          5.45,
+          4.88
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9291919360,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254934016,
+        "swapUsedPercent": 52.501823903869536,
+        "cpuPressureSomeAvg10": 11.15,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 394942,
+            "command": "ps",
+            "cpuPercent": 500,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 252,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 394934,
+            "command": "python",
+            "cpuPercent": 100,
+            "memoryPercent": 0.1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.3,
+            "memoryPercent": 1.3
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      }
+    ],
+    "note": "Each run separately reports resource-manager disposal, WebGLRenderer.dispose, forceContextLoss, canvas removal, total engine disposal, explicit GC and harness wait. Process CPU/RSS include the Node runner and Chromium descendants; host RAM/swap/pressure and concurrent non-browser processes are sampled before/after each run."
+  },
+  "runs": [
+    {
+      "count": 100,
+      "seed": 20261202,
+      "buildMs": 740.5999999940395,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8020.70000000298,
+      "fpsMean": 1.5228496670503149,
+      "fpsMinObserved": 0.3240650722668241,
+      "fpsThroughput": 1.3714513695806991,
+      "frameTimeMeanMs": 656.6636363633654,
+      "frameTimeP50Ms": 66.5,
+      "frameTimeP95Ms": 3085.7999999970198,
+      "frameTimeP99Ms": 3085.7999999970198,
+      "drawCalls": 819,
+      "triangles": 132734,
+      "geometries": 94,
+      "materials": 150,
+      "heapBeforeDisposeBytes": 18746941,
+      "heapAfterDisposeBytes": 9533664,
+      "firstFrameMs": 731.7600000029802,
+      "teardownMs": 41664.29999999702,
+      "gcMs": 11.799999997019768,
+      "harnessWaitMs": 50.5,
+      "totalMs": 41663.69999998808,
+      "resourceDisposeMs": 75.5,
+      "rendererDisposeMs": 1.7999999970197678,
+      "contextLossMs": 41585.60000000894,
+      "canvasRemoveMs": 0.19999998807907104,
+      "cpuMeanPercent": 36.63277680320538,
+      "processMemoryMeanBytes": 830884201.4117647,
+      "processMemoryPeakBytes": 865505280,
+      "samples": 51,
+      "repetition": 1,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9312436224,
+      "hostSwapUsedBytes": 2255020032,
+      "hostCpuPressureSomeAvg10": 13.38,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:26:51.446Z",
+        "loadAverage": [
+          2.36,
+          3.87,
+          3.76
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9318387712,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255020032,
+        "swapUsedPercent": 52.50382662184393,
+        "cpuPressureSomeAvg10": 0.82,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390015,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 86.1,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 67,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 43.6,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 389974,
+            "command": "headless_shell",
+            "cpuPercent": 30.3,
+            "memoryPercent": 0.3
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 389954,
+            "command": "headless_shell",
+            "cpuPercent": 5.9,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 389955,
+            "command": "headless_shell",
+            "cpuPercent": 4.3,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-mm_",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:27:43.849Z",
+        "loadAverage": [
+          4.32,
+          4.19,
+          3.87
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9312436224,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255020032,
+        "swapUsedPercent": 52.50382662184393,
+        "cpuPressureSomeAvg10": 13.38,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390252,
+            "command": "ps",
+            "cpuPercent": 350,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 257,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 12.2,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.6,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 50,
+      "seed": 20261202,
+      "buildMs": 229.59999999403954,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 9672.5,
+      "fpsMean": 0.17317816569669017,
+      "fpsMinObserved": 0.17317816569669017,
+      "fpsThroughput": 0.10338588782631171,
+      "frameTimeMeanMs": 5774.4000000059605,
+      "frameTimeP50Ms": 5774.4000000059605,
+      "frameTimeP95Ms": 5774.4000000059605,
+      "frameTimeP99Ms": 5774.4000000059605,
+      "drawCalls": 408,
+      "triangles": 68270,
+      "geometries": 94,
+      "materials": 134,
+      "heapBeforeDisposeBytes": 13113964,
+      "heapAfterDisposeBytes": 11632696,
+      "firstFrameMs": 223.65600000000268,
+      "teardownMs": 23434.5,
+      "gcMs": 19.700000002980232,
+      "harnessWaitMs": 50.30000001192093,
+      "totalMs": 23434.20000000298,
+      "resourceDisposeMs": 12.700000002980232,
+      "rendererDisposeMs": 0.09999999403953552,
+      "contextLossMs": 23420.70000000298,
+      "canvasRemoveMs": 0.09999999403953552,
+      "cpuMeanPercent": 38.4947185964652,
+      "processMemoryMeanBytes": 745181928.7272727,
+      "processMemoryPeakBytes": 833863680,
+      "samples": 33,
+      "repetition": 1,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9312690176,
+      "hostSwapUsedBytes": 2255020032,
+      "hostCpuPressureSomeAvg10": 14.72,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:27:44.970Z",
+        "loadAverage": [
+          4.32,
+          4.19,
+          3.87
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9312690176,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255020032,
+        "swapUsedPercent": 52.50382662184393,
+        "cpuPressureSomeAvg10": 13.38,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 252,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 390257,
+            "command": "ps",
+            "cpuPercent": 200,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 11.9,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 2.4,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:28:20.129Z",
+        "loadAverage": [
+          5.04,
+          4.4,
+          3.96
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9400516608,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255015936,
+        "swapUsedPercent": 52.50373125432134,
+        "cpuPressureSomeAvg10": 14.72,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390409,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 259,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 11.9,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 1.5,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 25,
+      "seed": 20261202,
+      "buildMs": 431.90000000596046,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8024.20000000298,
+      "fpsMean": 0.824379654309794,
+      "fpsMinObserved": 0.394570707072099,
+      "fpsThroughput": 0.7477380922706028,
+      "frameTimeMeanMs": 1213.0333333338301,
+      "frameTimeP50Ms": 540.9000000059605,
+      "frameTimeP95Ms": 2534.3999999910593,
+      "frameTimeP99Ms": 2534.3999999910593,
+      "drawCalls": 215,
+      "triangles": 32260,
+      "geometries": 83,
+      "materials": 115,
+      "heapBeforeDisposeBytes": 14658224,
+      "heapAfterDisposeBytes": 13230636,
+      "firstFrameMs": 431.51999999702093,
+      "teardownMs": 21866.20000000298,
+      "gcMs": 36.8999999910593,
+      "harnessWaitMs": 50.20000000298023,
+      "totalMs": 21866.09999999404,
+      "resourceDisposeMs": 22.399999991059303,
+      "rendererDisposeMs": 0.10000000894069672,
+      "contextLossMs": 21843.19999998808,
+      "canvasRemoveMs": 0.10000000894069672,
+      "cpuMeanPercent": 41.65577342333089,
+      "processMemoryMeanBytes": 744001668.1290323,
+      "processMemoryPeakBytes": 793817088,
+      "samples": 31,
+      "repetition": 1,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9402449920,
+      "hostSwapUsedBytes": 2255015936,
+      "hostCpuPressureSomeAvg10": 14.72,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:28:21.235Z",
+        "loadAverage": [
+          5.04,
+          4.4,
+          3.96
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9402449920,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255015936,
+        "swapUsedPercent": 52.50373125432134,
+        "cpuPressureSomeAvg10": 14.72,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390411,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 255,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 11.8,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-mm_",
+            "cpuPercent": 2.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 1.5,
+            "memoryPercent": 0.5
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:28:53.449Z",
+        "loadAverage": [
+          4.27,
+          4.32,
+          3.95
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9415536640,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255015936,
+        "swapUsedPercent": 52.50373125432134,
+        "cpuPressureSomeAvg10": 13.97,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390561,
+            "command": "ps",
+            "cpuPercent": 900,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 270,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.1,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 2.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.5
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 250,
+      "seed": 20261202,
+      "buildMs": 454.80000001192093,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8027.5,
+      "fpsMean": 2.161312506140092,
+      "fpsMinObserved": 0.2729183155474905,
+      "fpsThroughput": 1.370289629398941,
+      "frameTimeMeanMs": 462.6818181818182,
+      "frameTimeP50Ms": 120,
+      "frameTimeP95Ms": 3664.1000000089407,
+      "frameTimeP99Ms": 3664.1000000089407,
+      "drawCalls": 2097,
+      "triangles": 336476,
+      "geometries": 94,
+      "materials": 200,
+      "heapBeforeDisposeBytes": 22100419,
+      "heapAfterDisposeBytes": 16653575,
+      "firstFrameMs": 452.52199999701406,
+      "teardownMs": 81062.5,
+      "gcMs": 189.29999999701977,
+      "harnessWaitMs": 50.400000005960464,
+      "totalMs": 81062.5,
+      "resourceDisposeMs": 148.29999999701977,
+      "rendererDisposeMs": 0.20000000298023224,
+      "contextLossMs": 80913.39999999106,
+      "canvasRemoveMs": 0.20000000298023224,
+      "cpuMeanPercent": 31.75543409223228,
+      "processMemoryMeanBytes": 770042181.8181819,
+      "processMemoryPeakBytes": 785739776,
+      "samples": 88,
+      "repetition": 1,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9377525760,
+      "hostSwapUsedBytes": 2255015936,
+      "hostCpuPressureSomeAvg10": 15.36,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:28:54.543Z",
+        "loadAverage": [
+          4.27,
+          4.32,
+          3.95
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9415278592,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255015936,
+        "swapUsedPercent": 52.50373125432134,
+        "cpuPressureSomeAvg10": 12.7,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 390562,
+            "command": "ps",
+            "cpuPercent": 600,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 267,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-ata",
+            "cpuPercent": 2.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389952,
+            "command": "headless_shell",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.5
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:30:26.203Z",
+        "loadAverage": [
+          3.73,
+          4.08,
+          3.89
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9377525760,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255011840,
+        "swapUsedPercent": 52.50363588679875,
+        "cpuPressureSomeAvg10": 15.36,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 391025,
+            "command": "ps",
+            "cpuPercent": 350,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 255,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 391016,
+            "command": "python",
+            "cpuPercent": 93.4,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 8.8,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 390711,
+            "command": "postgres",
+            "cpuPercent": 3.3,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 390860,
+            "command": "kworker/5:0-mm_",
+            "cpuPercent": 2.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.8,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 500,
+      "seed": 20261202,
+      "buildMs": 886.3000000119209,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8030.70000000298,
+      "fpsMean": 6.548431105047748,
+      "fpsMinObserved": 2.442598925220911,
+      "fpsThroughput": 1.4942657551640015,
+      "frameTimeMeanMs": 152.70833333333334,
+      "frameTimeP50Ms": 117.6000000089407,
+      "frameTimeP95Ms": 409.40000000596046,
+      "frameTimeP99Ms": 409.40000000596046,
+      "drawCalls": 4214,
+      "triangles": 684652,
+      "geometries": 94,
+      "materials": 284,
+      "heapBeforeDisposeBytes": 28711755,
+      "heapAfterDisposeBytes": 26037607,
+      "firstFrameMs": 870.4099999940372,
+      "teardownMs": 121340.39999999106,
+      "gcMs": 89.30000001192093,
+      "harnessWaitMs": 50.79999999701977,
+      "totalMs": 121339.09999999404,
+      "resourceDisposeMs": 263.20000000298023,
+      "rendererDisposeMs": 0.19999998807907104,
+      "contextLossMs": 121074.30000001192,
+      "canvasRemoveMs": 0.3999999910593033,
+      "cpuMeanPercent": 33.33285801319642,
+      "processMemoryMeanBytes": 775972832,
+      "processMemoryPeakBytes": 826720256,
+      "samples": 128,
+      "repetition": 1,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9372995584,
+      "hostSwapUsedBytes": 2255011840,
+      "hostCpuPressureSomeAvg10": 16.95,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:30:27.396Z",
+        "loadAverage": [
+          3.59,
+          4.04,
+          3.88
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9372995584,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2255011840,
+        "swapUsedPercent": 52.50363588679875,
+        "cpuPressureSomeAvg10": 15.36,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 253,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 391027,
+            "command": "ps",
+            "cpuPercent": 220,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 391016,
+            "command": "python",
+            "cpuPercent": 97.1,
+            "memoryPercent": 0.1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 8.7,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 390711,
+            "command": "postgres",
+            "cpuPercent": 3.2,
+            "memoryPercent": 0.7
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 390860,
+            "command": "kworker/5:0-mm_",
+            "cpuPercent": 2.1,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.8,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:32:39.797Z",
+        "loadAverage": [
+          4.88,
+          4.59,
+          4.11
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9378795520,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254995456,
+        "swapUsedPercent": 52.50325441670839,
+        "cpuPressureSomeAvg10": 16.95,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 391690,
+            "command": "ps",
+            "cpuPercent": 366,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.2,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.3,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 390711,
+            "command": "postgres",
+            "cpuPercent": 1,
+            "memoryPercent": 0.7
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 250,
+      "seed": 20261202,
+      "buildMs": 2761.699999988079,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8005.29999999702,
+      "fpsMean": 2.128441787119577,
+      "fpsMinObserved": 0.24754313439098505,
+      "fpsThroughput": 1.3740896655970538,
+      "frameTimeMeanMs": 469.8272727267309,
+      "frameTimeP50Ms": 114.3999999910593,
+      "frameTimeP95Ms": 4039.7000000029802,
+      "frameTimeP99Ms": 4039.7000000029802,
+      "drawCalls": 2097,
+      "triangles": 336476,
+      "geometries": 94,
+      "materials": 200,
+      "heapBeforeDisposeBytes": 34822911,
+      "heapAfterDisposeBytes": 31246099,
+      "firstFrameMs": 2743.879999997036,
+      "teardownMs": 72910.40000000596,
+      "gcMs": 302.70000000298023,
+      "harnessWaitMs": 50.5,
+      "totalMs": 72910.29999999702,
+      "resourceDisposeMs": 1047.9000000059605,
+      "rendererDisposeMs": 0.19999998807907104,
+      "contextLossMs": 71855.70000000298,
+      "canvasRemoveMs": 0.29999999701976776,
+      "cpuMeanPercent": 35.34805114166317,
+      "processMemoryMeanBytes": 768619045.4634147,
+      "processMemoryPeakBytes": 798261248,
+      "samples": 82,
+      "repetition": 2,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9379201024,
+      "hostSwapUsedBytes": 2254995456,
+      "hostCpuPressureSomeAvg10": 16.95,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:32:40.913Z",
+        "loadAverage": [
+          4.88,
+          4.59,
+          4.11
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9380454400,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254995456,
+        "swapUsedPercent": 52.50325441670839,
+        "cpuPressureSomeAvg10": 16.95,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 391691,
+            "command": "ps",
+            "cpuPercent": 266,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 250,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.2,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.3,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:34:06.910Z",
+        "loadAverage": [
+          5.62,
+          5.09,
+          4.34
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9379201024,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254974976,
+        "swapUsedPercent": 52.50277757909544,
+        "cpuPressureSomeAvg10": 15.3,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 392158,
+            "command": "ps",
+            "cpuPercent": 450,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.9,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 50,
+      "seed": 20261202,
+      "buildMs": 271,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8000.399999991059,
+      "fpsMean": 0.7747013526292772,
+      "fpsMinObserved": 0.5870956378804378,
+      "fpsThroughput": 0.6249687515631203,
+      "frameTimeMeanMs": 1290.8199999988078,
+      "frameTimeP50Ms": 1410.5999999940395,
+      "frameTimeP95Ms": 1703.2999999970198,
+      "frameTimeP99Ms": 1703.2999999970198,
+      "drawCalls": 408,
+      "triangles": 68270,
+      "geometries": 94,
+      "materials": 134,
+      "heapBeforeDisposeBytes": 36766575,
+      "heapAfterDisposeBytes": 33330735,
+      "firstFrameMs": 281.82599999703234,
+      "teardownMs": 25498,
+      "gcMs": 125.79999999701977,
+      "harnessWaitMs": 50.29999999701977,
+      "totalMs": 25498,
+      "resourceDisposeMs": 8.799999997019768,
+      "rendererDisposeMs": 0.20000000298023224,
+      "contextLossMs": 25488.29999999702,
+      "canvasRemoveMs": 0.20000000298023224,
+      "cpuMeanPercent": 32.66084894348312,
+      "processMemoryMeanBytes": 783413850.3529412,
+      "processMemoryPeakBytes": 831049728,
+      "samples": 34,
+      "repetition": 2,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9359372288,
+      "hostSwapUsedBytes": 2254974976,
+      "hostCpuPressureSomeAvg10": 13.98,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:34:08.012Z",
+        "loadAverage": [
+          5.17,
+          5,
+          4.32
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9378959360,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254974976,
+        "swapUsedPercent": 52.50277757909544,
+        "cpuPressureSomeAvg10": 13.98,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 392159,
+            "command": "ps",
+            "cpuPercent": 700,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 250,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.9,
+            "memoryPercent": 0.8
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.9,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.3,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 389329,
+            "command": "kworker/1:0-eve",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:34:43.983Z",
+        "loadAverage": [
+          6.52,
+          5.36,
+          4.47
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9359372288,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 11.91,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 249,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 392323,
+            "command": "ps",
+            "cpuPercent": 175,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.6,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-eve",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 100,
+      "seed": 20261202,
+      "buildMs": 432,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 10106.5,
+      "fpsMean": 0.1491669028477951,
+      "fpsMinObserved": 0.1491669028477951,
+      "fpsThroughput": 0.09894622272794736,
+      "frameTimeMeanMs": 6703.899999991059,
+      "frameTimeP50Ms": 6703.899999991059,
+      "frameTimeP95Ms": 6703.899999991059,
+      "frameTimeP99Ms": 6703.899999991059,
+      "drawCalls": 819,
+      "triangles": 132734,
+      "geometries": 94,
+      "materials": 150,
+      "heapBeforeDisposeBytes": 40814923,
+      "heapAfterDisposeBytes": 36128231,
+      "firstFrameMs": 425.13399999402463,
+      "teardownMs": 39244.5,
+      "gcMs": 97.5,
+      "harnessWaitMs": 50.8999999910593,
+      "totalMs": 39244.29999999702,
+      "resourceDisposeMs": 28.700000002980232,
+      "rendererDisposeMs": 0.09999999403953552,
+      "contextLossMs": 39213.90000000596,
+      "canvasRemoveMs": 0.5,
+      "cpuMeanPercent": 36.235424356794,
+      "processMemoryMeanBytes": 782116945.92,
+      "processMemoryPeakBytes": 807292928,
+      "samples": 50,
+      "repetition": 2,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9359040512,
+      "hostSwapUsedBytes": 2254958592,
+      "hostCpuPressureSomeAvg10": 12.73,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:34:45.105Z",
+        "loadAverage": [
+          6.52,
+          5.36,
+          4.47
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9359040512,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 11.91,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 392325,
+            "command": "ps",
+            "cpuPercent": 266,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 249,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.5,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-eve",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:35:36.825Z",
+        "loadAverage": [
+          6.71,
+          5.61,
+          4.6
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9361231872,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 12.73,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 392549,
+            "command": "ps",
+            "cpuPercent": 200,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.1,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-mm_",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 500,
+      "seed": 20261202,
+      "buildMs": 963.7999999970198,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8000.300000011921,
+      "fpsMean": 4.135269251964415,
+      "fpsMinObserved": 1.9845207382182404,
+      "fpsThroughput": 1.1249578140802956,
+      "frameTimeMeanMs": 241.8222222228845,
+      "frameTimeP50Ms": 218.59999999403954,
+      "frameTimeP95Ms": 503.90000000596046,
+      "frameTimeP99Ms": 503.90000000596046,
+      "drawCalls": 4214,
+      "triangles": 684652,
+      "geometries": 94,
+      "materials": 284,
+      "heapBeforeDisposeBytes": 48212067,
+      "heapAfterDisposeBytes": 45542675,
+      "firstFrameMs": 969.9540000029374,
+      "teardownMs": 133286,
+      "gcMs": 187.20000000298023,
+      "harnessWaitMs": 50.5,
+      "totalMs": 133285.80000001192,
+      "resourceDisposeMs": 61.29999999701977,
+      "rendererDisposeMs": 0.20000000298023224,
+      "contextLossMs": 133223.5,
+      "canvasRemoveMs": 0.10000000894069672,
+      "cpuMeanPercent": 30.41961185224375,
+      "processMemoryMeanBytes": 836630849.8285714,
+      "processMemoryPeakBytes": 867168256,
+      "samples": 140,
+      "repetition": 2,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9341341696,
+      "hostSwapUsedBytes": 2254958592,
+      "hostCpuPressureSomeAvg10": 13.93,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:35:38.002Z",
+        "loadAverage": [
+          6.18,
+          5.52,
+          4.57
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9360039936,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 10.78,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 392551,
+            "command": "ps",
+            "cpuPercent": 250,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.1,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.8,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-eve",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.1,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:38:02.416Z",
+        "loadAverage": [
+          4.39,
+          4.98,
+          4.51
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9341341696,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 13.93,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393295,
+            "command": "ps",
+            "cpuPercent": 350,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 245,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 5.4,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 392406,
+            "command": "kworker/7:1-mm_",
+            "cpuPercent": 1.3,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 25,
+      "seed": 20261202,
+      "buildMs": 291.29999999701977,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8001.70000000298,
+      "fpsMean": 0.9946883641349266,
+      "fpsMinObserved": 0.3890293717175647,
+      "fpsThroughput": 0.6248672157164274,
+      "frameTimeMeanMs": 1005.3400000005961,
+      "frameTimeP50Ms": 816,
+      "frameTimeP95Ms": 2570.5,
+      "frameTimeP99Ms": 2570.5,
+      "drawCalls": 215,
+      "triangles": 32260,
+      "geometries": 83,
+      "materials": 115,
+      "heapBeforeDisposeBytes": 48167863,
+      "heapAfterDisposeBytes": 47077643,
+      "firstFrameMs": 295.1799999939976,
+      "teardownMs": 19080.5,
+      "gcMs": 358.6000000089407,
+      "harnessWaitMs": 50.3999999910593,
+      "totalMs": 19080.5,
+      "resourceDisposeMs": 6.399999991059303,
+      "rendererDisposeMs": 0.10000000894069672,
+      "contextLossMs": 19070.20000000298,
+      "canvasRemoveMs": 0.19999998807907104,
+      "cpuMeanPercent": 45.59951572682753,
+      "processMemoryMeanBytes": 792060489.1428572,
+      "processMemoryPeakBytes": 841412608,
+      "samples": 28,
+      "repetition": 2,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9341599744,
+      "hostSwapUsedBytes": 2254958592,
+      "hostCpuPressureSomeAvg10": 15.83,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:38:03.575Z",
+        "loadAverage": [
+          4.39,
+          4.98,
+          4.51
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9341599744,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254958592,
+        "swapUsedPercent": 52.502396109005076,
+        "cpuPressureSomeAvg10": 13.93,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393296,
+            "command": "ps",
+            "cpuPercent": 433,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 245,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.7,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-mm_",
+            "cpuPercent": 5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 392406,
+            "command": "kworker/7:1-mm_",
+            "cpuPercent": 1.3,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:38:33.088Z",
+        "loadAverage": [
+          3.68,
+          4.73,
+          4.44
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9344897024,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254950400,
+        "swapUsedPercent": 52.502205373959896,
+        "cpuPressureSomeAvg10": 15.83,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393451,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 248,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 393423,
+            "command": "python",
+            "cpuPercent": 100,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 2.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 50,
+      "seed": 20261202,
+      "buildMs": 555.9000000059605,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8081.899999991059,
+      "fpsMean": 0.8833298000132032,
+      "fpsMinObserved": 0.38749176579952926,
+      "fpsThroughput": 0.6186664027030192,
+      "frameTimeMeanMs": 1132.080000001192,
+      "frameTimeP50Ms": 1182.2999999970198,
+      "frameTimeP95Ms": 2580.7000000029802,
+      "frameTimeP99Ms": 2580.7000000029802,
+      "drawCalls": 408,
+      "triangles": 68270,
+      "geometries": 94,
+      "materials": 134,
+      "heapBeforeDisposeBytes": 53196281,
+      "heapAfterDisposeBytes": 49174675,
+      "firstFrameMs": 541.3620000029914,
+      "teardownMs": 27034.20000000298,
+      "gcMs": 158.40000000596046,
+      "harnessWaitMs": 89.90000000596046,
+      "totalMs": 27034.20000000298,
+      "resourceDisposeMs": 7.299999997019768,
+      "rendererDisposeMs": 0.10000000894069672,
+      "contextLossMs": 27026.5,
+      "canvasRemoveMs": 0.09999999403953552,
+      "cpuMeanPercent": 35.42858966004873,
+      "processMemoryMeanBytes": 803192149.3333334,
+      "processMemoryPeakBytes": 850169856,
+      "samples": 36,
+      "repetition": 3,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9327955968,
+      "hostSwapUsedBytes": 2254950400,
+      "hostCpuPressureSomeAvg10": 16.22,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:38:34.271Z",
+        "loadAverage": [
+          3.68,
+          4.73,
+          4.44
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9350955008,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254950400,
+        "swapUsedPercent": 52.502205373959896,
+        "cpuPressureSomeAvg10": 16.22,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393453,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 248,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 2.2,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-mm_",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:39:12.228Z",
+        "loadAverage": [
+          3.7,
+          4.61,
+          4.41
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9327955968,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 13.39,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393615,
+            "command": "ps",
+            "cpuPercent": 400,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 249,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 393601,
+            "command": "python",
+            "cpuPercent": 102,
+            "memoryPercent": 0.1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 25,
+      "seed": 20261202,
+      "buildMs": 301.29999999701977,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8051.4000000059605,
+      "fpsMean": 0.8954796188848301,
+      "fpsMinObserved": 0.4035512510088781,
+      "fpsThroughput": 0.6210100106809124,
+      "frameTimeMeanMs": 1116.719999998808,
+      "frameTimeP50Ms": 1100,
+      "frameTimeP95Ms": 2478,
+      "frameTimeP99Ms": 2478,
+      "drawCalls": 215,
+      "triangles": 32260,
+      "geometries": 83,
+      "materials": 115,
+      "heapBeforeDisposeBytes": 52106423,
+      "heapAfterDisposeBytes": 50700963,
+      "firstFrameMs": 308.8040000000037,
+      "teardownMs": 19620.89999999106,
+      "gcMs": 215.80000001192093,
+      "harnessWaitMs": 50.3999999910593,
+      "totalMs": 19620.89999999106,
+      "resourceDisposeMs": 94.3999999910593,
+      "rendererDisposeMs": 0.09999999403953552,
+      "contextLossMs": 19525.60000000894,
+      "canvasRemoveMs": 0.19999998807907104,
+      "cpuMeanPercent": 47.37550000125571,
+      "processMemoryMeanBytes": 800473370.4827586,
+      "processMemoryPeakBytes": 850505728,
+      "samples": 29,
+      "repetition": 3,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9332146176,
+      "hostSwapUsedBytes": 2254942208,
+      "hostCpuPressureSomeAvg10": 15.82,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:39:13.415Z",
+        "loadAverage": [
+          3.4,
+          4.53,
+          4.38
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9341911040,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 13.39,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393655,
+            "command": "ps",
+            "cpuPercent": 300,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 248,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 393616,
+            "command": "sessionclean",
+            "cpuPercent": 29.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.5,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:39:43.582Z",
+        "loadAverage": [
+          4.55,
+          4.7,
+          4.44
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9332146176,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 15.82,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393790,
+            "command": "ps",
+            "cpuPercent": 600,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 252,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 393700,
+            "command": "postgres",
+            "cpuPercent": 1.5,
+            "memoryPercent": 0.1
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-mm_",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 250,
+      "seed": 20261202,
+      "buildMs": 785,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8002.79999999702,
+      "fpsMean": 7.69082868687914,
+      "fpsMinObserved": 6.631299734879064,
+      "fpsThroughput": 0.49982506122875614,
+      "frameTimeMeanMs": 130.02499999850988,
+      "frameTimeP50Ms": 130.70000000298023,
+      "frameTimeP95Ms": 150.79999999701977,
+      "frameTimeP99Ms": 150.79999999701977,
+      "drawCalls": 2097,
+      "triangles": 336476,
+      "geometries": 94,
+      "materials": 200,
+      "heapBeforeDisposeBytes": 58339463,
+      "heapAfterDisposeBytes": 55803439,
+      "firstFrameMs": 779.1899999999441,
+      "teardownMs": 63737.09999999404,
+      "gcMs": 113.6000000089407,
+      "harnessWaitMs": 54.099999994039536,
+      "totalMs": 63737.09999999404,
+      "resourceDisposeMs": 92.70000000298023,
+      "rendererDisposeMs": 0,
+      "contextLossMs": 63643.90000000596,
+      "canvasRemoveMs": 0.09999999403953552,
+      "cpuMeanPercent": 32.916365605221465,
+      "processMemoryMeanBytes": 837409223.1111112,
+      "processMemoryPeakBytes": 883429376,
+      "samples": 72,
+      "repetition": 3,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9312722944,
+      "hostSwapUsedBytes": 2254942208,
+      "hostCpuPressureSomeAvg10": 15.49,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:39:44.724Z",
+        "loadAverage": [
+          4.55,
+          4.7,
+          4.44
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9332146176,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 15.49,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 393791,
+            "command": "ps",
+            "cpuPercent": 350,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 252,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.7,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 393700,
+            "command": "postgres",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.1
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:40:59.748Z",
+        "loadAverage": [
+          6.81,
+          5.45,
+          4.73
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9312722944,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 14.08,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 394148,
+            "command": "ps",
+            "cpuPercent": 500,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.6,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-ata",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 100,
+      "seed": 20261202,
+      "buildMs": 492.1000000089407,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 8000.399999991059,
+      "fpsMean": 1.1341726210738856,
+      "fpsMinObserved": 0.6622078008039729,
+      "fpsThroughput": 0.9999500025009925,
+      "frameTimeMeanMs": 881.6999999992549,
+      "frameTimeP50Ms": 872.0999999940395,
+      "frameTimeP95Ms": 1510.1000000089407,
+      "frameTimeP99Ms": 1510.1000000089407,
+      "drawCalls": 819,
+      "triangles": 132734,
+      "geometries": 94,
+      "materials": 150,
+      "heapBeforeDisposeBytes": 63815365,
+      "heapAfterDisposeBytes": 58674887,
+      "firstFrameMs": 483.4279999999562,
+      "teardownMs": 24702.29999999702,
+      "gcMs": 358.20000000298023,
+      "harnessWaitMs": 61,
+      "totalMs": 24701.90000000596,
+      "resourceDisposeMs": 12.599999994039536,
+      "rendererDisposeMs": 3.6000000089406967,
+      "contextLossMs": 24684.89999999106,
+      "canvasRemoveMs": 0.10000000894069672,
+      "cpuMeanPercent": 46.524083050285235,
+      "processMemoryMeanBytes": 828067726.2222222,
+      "processMemoryPeakBytes": 872529920,
+      "samples": 36,
+      "repetition": 3,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9311023104,
+      "hostSwapUsedBytes": 2254942208,
+      "hostCpuPressureSomeAvg10": 13.77,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:41:00.887Z",
+        "loadAverage": [
+          6.81,
+          5.45,
+          4.73
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9314004992,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 13.52,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 394149,
+            "command": "ps",
+            "cpuPercent": 333,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 251,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.8,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.6,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 391512,
+            "command": "kworker/3:1-mm_",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:41:38.712Z",
+        "loadAverage": [
+          6.83,
+          5.63,
+          4.82
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9311023104,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 13.77,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 255,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 394324,
+            "command": "ps",
+            "cpuPercent": 250,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 394318,
+            "command": "runc:[2:INIT]",
+            "cpuPercent": 157,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 394305,
+            "command": "runc",
+            "cpuPercent": 58.8,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.9,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "count": 500,
+      "seed": 20261202,
+      "buildMs": 1739.8999999910593,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "durationMs": 11457.10000000894,
+      "fpsMean": 2.0185708518346916,
+      "fpsMinObserved": 0.683433570255579,
+      "fpsThroughput": 0.9601033420317022,
+      "frameTimeMeanMs": 495.40000000054187,
+      "frameTimeP50Ms": 355.09999999403954,
+      "frameTimeP95Ms": 1463.2000000029802,
+      "frameTimeP99Ms": 1463.2000000029802,
+      "drawCalls": 4214,
+      "triangles": 684652,
+      "geometries": 94,
+      "materials": 284,
+      "heapBeforeDisposeBytes": 77601099,
+      "heapAfterDisposeBytes": 67793899,
+      "firstFrameMs": 1730.9359999970766,
+      "teardownMs": 121018.60000000894,
+      "gcMs": 331.29999999701977,
+      "harnessWaitMs": 86.8999999910593,
+      "totalMs": 121018.5,
+      "resourceDisposeMs": 14.700000002980232,
+      "rendererDisposeMs": 0.10000000894069672,
+      "contextLossMs": 121002.29999999702,
+      "canvasRemoveMs": 0.20000000298023224,
+      "cpuMeanPercent": 31.93301662744999,
+      "processMemoryMeanBytes": 865906470.7878788,
+      "processMemoryPeakBytes": 876560384,
+      "samples": 132,
+      "repetition": 3,
+      "hostPressure": true,
+      "hostMemoryAvailableBytes": 9291919360,
+      "hostSwapUsedBytes": 2254942208,
+      "hostCpuPressureSomeAvg10": 13.77,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostBefore": {
+        "capturedAt": "2026-12-03T12:41:39.878Z",
+        "loadAverage": [
+          6.83,
+          5.63,
+          4.82
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9317240832,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254942208,
+        "swapUsedPercent": 52.502014638914716,
+        "cpuPressureSomeAvg10": 13.77,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 394345,
+            "command": "ps",
+            "cpuPercent": 433,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 255,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 394339,
+            "command": "python",
+            "cpuPercent": 139,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 9.9,
+            "memoryPercent": 1.1
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.3
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 393185,
+            "command": "kworker/0:0-eve",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0
+          }
+        ],
+        "hostPressure": true
+      },
+      "hostAfter": {
+        "capturedAt": "2026-12-03T12:43:56.850Z",
+        "loadAverage": [
+          4.83,
+          5.45,
+          4.88
+        ],
+        "logicalCpus": 8,
+        "memoryTotalBytes": 16226287616,
+        "memoryAvailableBytes": 9291919360,
+        "swapTotalBytes": 4294963200,
+        "swapUsedBytes": 2254934016,
+        "swapUsedPercent": 52.501823903869536,
+        "cpuPressureSomeAvg10": 11.15,
+        "memoryPressureSomeAvg10": 0,
+        "memoryPressureFullAvg10": 0,
+        "concurrentProcesses": [
+          {
+            "pid": 394942,
+            "command": "ps",
+            "cpuPercent": 500,
+            "memoryPercent": 0
+          },
+          {
+            "pid": 389971,
+            "command": "headless_shell",
+            "cpuPercent": 252,
+            "memoryPercent": 1
+          },
+          {
+            "pid": 394934,
+            "command": "python",
+            "cpuPercent": 100,
+            "memoryPercent": 0.1
+          },
+          {
+            "pid": 389992,
+            "command": "headless_shell",
+            "cpuPercent": 10.3,
+            "memoryPercent": 1.3
+          },
+          {
+            "pid": 381715,
+            "command": "grafana",
+            "cpuPercent": 7.6,
+            "memoryPercent": 1.6
+          },
+          {
+            "pid": 28218,
+            "command": "MainThread",
+            "cpuPercent": 4.4,
+            "memoryPercent": 3.2
+          },
+          {
+            "pid": 34958,
+            "command": "postgres",
+            "cpuPercent": 2.8,
+            "memoryPercent": 6.7
+          },
+          {
+            "pid": 25168,
+            "command": "containerd",
+            "cpuPercent": 1.7,
+            "memoryPercent": 0.2
+          },
+          {
+            "pid": 28437,
+            "command": "codex",
+            "cpuPercent": 1.7,
+            "memoryPercent": 1.2
+          },
+          {
+            "pid": 25878,
+            "command": "dockerd",
+            "cpuPercent": 1.4,
+            "memoryPercent": 0.9
+          },
+          {
+            "pid": 382040,
+            "command": "postgres",
+            "cpuPercent": 1.2,
+            "memoryPercent": 0.1
+          }
+        ],
+        "hostPressure": true
+      }
+    },
+    {
+      "cycle": 1,
+      "count": 25,
+      "seed": 20261202,
+      "openCloseCycle": true,
+      "heapBeforeBytes": 19741648,
+      "heapAfterBytes": 10022221,
+      "teardownMs": 19555.5,
+      "gcMs": 75,
+      "harnessWaitMs": 50.6000000089407,
+      "totalMs": 19555.20000000298,
+      "resourceDisposeMs": 24.900000005960464,
+      "rendererDisposeMs": 0.19999998807907104,
+      "contextLossMs": 19529.60000000894,
+      "canvasRemoveMs": 0.20000000298023224
+    },
+    {
+      "cycle": 2,
+      "count": 25,
+      "seed": 20261202,
+      "openCloseCycle": true,
+      "heapBeforeBytes": 14203925,
+      "heapAfterBytes": 10869561,
+      "teardownMs": 19972,
+      "gcMs": 17.100000008940697,
+      "harnessWaitMs": 108,
+      "totalMs": 19971.70000000298,
+      "resourceDisposeMs": 5.299999997019768,
+      "rendererDisposeMs": 0.09999999403953552,
+      "contextLossMs": 19965.70000000298,
+      "canvasRemoveMs": 0.20000000298023224
+    },
+    {
+      "cycle": 3,
+      "count": 25,
+      "seed": 20261202,
+      "openCloseCycle": true,
+      "heapBeforeBytes": 15341533,
+      "heapAfterBytes": 12589505,
+      "teardownMs": 17477.79999999702,
+      "gcMs": 13.700000002980232,
+      "harnessWaitMs": 50.400000005960464,
+      "totalMs": 17477.60000000894,
+      "resourceDisposeMs": 27.30000001192093,
+      "rendererDisposeMs": 0.09999999403953552,
+      "contextLossMs": 17449.79999999702,
+      "canvasRemoveMs": 0.10000000894069672
+    }
+  ],
+  "summaries": [
+    {
+      "count": 25,
+      "repetitions": 3,
+      "fpsMean": 0.8954796188848301,
+      "fpsMinObserved": 0.394570707072099,
+      "fpsThroughput": 0.6248672157164274,
+      "frameTimeMeanMs": 1116.719999998808,
+      "frameTimeP50Ms": 816,
+      "frameTimeP95Ms": 2534.3999999910593,
+      "frameTimeP99Ms": 2534.3999999910593,
+      "drawCalls": 215,
+      "triangles": 32260,
+      "geometries": 83,
+      "materials": 115,
+      "heapBeforeDisposeBytes": 48167863,
+      "heapAfterDisposeBytes": 47077643,
+      "buildMs": 301.29999999701977,
+      "firstFrameMs": 308.8040000000037,
+      "resourceDisposeMs": 22.399999991059303,
+      "rendererDisposeMs": 0.10000000894069672,
+      "contextLossMs": 19525.60000000894,
+      "canvasRemoveMs": 0.19999998807907104,
+      "teardownMs": 19620.89999999106,
+      "gcMs": 215.80000001192093,
+      "harnessWaitMs": 50.3999999910593,
+      "cpuMeanPercent": 45.59951572682753,
+      "processMemoryMeanBytes": 792060489.1428572,
+      "processMemoryPeakBytes": 841412608,
+      "hostMemoryAvailableBytes": 9341599744,
+      "hostSwapUsedBytes": 2254958592,
+      "hostCpuPressureSomeAvg10": 15.82,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostPressureRuns": 3,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    {
+      "count": 50,
+      "repetitions": 3,
+      "fpsMean": 0.7747013526292772,
+      "fpsMinObserved": 0.38749176579952926,
+      "fpsThroughput": 0.6186664027030192,
+      "frameTimeMeanMs": 1290.8199999988078,
+      "frameTimeP50Ms": 1410.5999999940395,
+      "frameTimeP95Ms": 2580.7000000029802,
+      "frameTimeP99Ms": 2580.7000000029802,
+      "drawCalls": 408,
+      "triangles": 68270,
+      "geometries": 94,
+      "materials": 134,
+      "heapBeforeDisposeBytes": 36766575,
+      "heapAfterDisposeBytes": 33330735,
+      "buildMs": 271,
+      "firstFrameMs": 281.82599999703234,
+      "resourceDisposeMs": 8.799999997019768,
+      "rendererDisposeMs": 0.10000000894069672,
+      "contextLossMs": 25488.29999999702,
+      "canvasRemoveMs": 0.09999999403953552,
+      "teardownMs": 25498,
+      "gcMs": 125.79999999701977,
+      "harnessWaitMs": 50.30000001192093,
+      "cpuMeanPercent": 35.42858966004873,
+      "processMemoryMeanBytes": 783413850.3529412,
+      "processMemoryPeakBytes": 833863680,
+      "hostMemoryAvailableBytes": 9327955968,
+      "hostSwapUsedBytes": 2254974976,
+      "hostCpuPressureSomeAvg10": 14.72,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostPressureRuns": 3,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    {
+      "count": 100,
+      "repetitions": 3,
+      "fpsMean": 1.1341726210738856,
+      "fpsMinObserved": 0.3240650722668241,
+      "fpsThroughput": 0.9999500025009925,
+      "frameTimeMeanMs": 881.6999999992549,
+      "frameTimeP50Ms": 872.0999999940395,
+      "frameTimeP95Ms": 3085.7999999970198,
+      "frameTimeP99Ms": 3085.7999999970198,
+      "drawCalls": 819,
+      "triangles": 132734,
+      "geometries": 94,
+      "materials": 150,
+      "heapBeforeDisposeBytes": 40814923,
+      "heapAfterDisposeBytes": 36128231,
+      "buildMs": 492.1000000089407,
+      "firstFrameMs": 483.4279999999562,
+      "resourceDisposeMs": 28.700000002980232,
+      "rendererDisposeMs": 1.7999999970197678,
+      "contextLossMs": 39213.90000000596,
+      "canvasRemoveMs": 0.19999998807907104,
+      "teardownMs": 39244.5,
+      "gcMs": 97.5,
+      "harnessWaitMs": 50.8999999910593,
+      "cpuMeanPercent": 36.63277680320538,
+      "processMemoryMeanBytes": 828067726.2222222,
+      "processMemoryPeakBytes": 865505280,
+      "hostMemoryAvailableBytes": 9312436224,
+      "hostSwapUsedBytes": 2254958592,
+      "hostCpuPressureSomeAvg10": 13.38,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostPressureRuns": 3,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    {
+      "count": 250,
+      "repetitions": 3,
+      "fpsMean": 2.161312506140092,
+      "fpsMinObserved": 0.2729183155474905,
+      "fpsThroughput": 1.370289629398941,
+      "frameTimeMeanMs": 462.6818181818182,
+      "frameTimeP50Ms": 120,
+      "frameTimeP95Ms": 3664.1000000089407,
+      "frameTimeP99Ms": 3664.1000000089407,
+      "drawCalls": 2097,
+      "triangles": 336476,
+      "geometries": 94,
+      "materials": 200,
+      "heapBeforeDisposeBytes": 34822911,
+      "heapAfterDisposeBytes": 31246099,
+      "buildMs": 785,
+      "firstFrameMs": 779.1899999999441,
+      "resourceDisposeMs": 148.29999999701977,
+      "rendererDisposeMs": 0.19999998807907104,
+      "contextLossMs": 71855.70000000298,
+      "canvasRemoveMs": 0.20000000298023224,
+      "teardownMs": 72910.40000000596,
+      "gcMs": 189.29999999701977,
+      "harnessWaitMs": 50.5,
+      "cpuMeanPercent": 32.916365605221465,
+      "processMemoryMeanBytes": 770042181.8181819,
+      "processMemoryPeakBytes": 798261248,
+      "hostMemoryAvailableBytes": 9377525760,
+      "hostSwapUsedBytes": 2254995456,
+      "hostCpuPressureSomeAvg10": 15.49,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostPressureRuns": 3,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    {
+      "count": 500,
+      "repetitions": 3,
+      "fpsMean": 4.135269251964415,
+      "fpsMinObserved": 1.9845207382182404,
+      "fpsThroughput": 1.1249578140802956,
+      "frameTimeMeanMs": 241.8222222228845,
+      "frameTimeP50Ms": 218.59999999403954,
+      "frameTimeP95Ms": 503.90000000596046,
+      "frameTimeP99Ms": 503.90000000596046,
+      "drawCalls": 4214,
+      "triangles": 684652,
+      "geometries": 94,
+      "materials": 284,
+      "heapBeforeDisposeBytes": 48212067,
+      "heapAfterDisposeBytes": 45542675,
+      "buildMs": 963.7999999970198,
+      "firstFrameMs": 969.9540000029374,
+      "resourceDisposeMs": 61.29999999701977,
+      "rendererDisposeMs": 0.19999998807907104,
+      "contextLossMs": 121074.30000001192,
+      "canvasRemoveMs": 0.20000000298023224,
+      "teardownMs": 121340.39999999106,
+      "gcMs": 187.20000000298023,
+      "harnessWaitMs": 50.79999999701977,
+      "cpuMeanPercent": 31.93301662744999,
+      "processMemoryMeanBytes": 836630849.8285714,
+      "processMemoryPeakBytes": 867168256,
+      "hostMemoryAvailableBytes": 9341341696,
+      "hostSwapUsedBytes": 2254958592,
+      "hostCpuPressureSomeAvg10": 13.93,
+      "hostMemoryPressureFullAvg10": 0,
+      "hostPressureRuns": 3,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    }
+  ],
+  "pageErrors": []
+}
