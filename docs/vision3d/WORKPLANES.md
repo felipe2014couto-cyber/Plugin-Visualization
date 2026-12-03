@@ -1,0 +1,5 @@
+# Planos de trabalho e precisão
+
+O documento persiste o plano horizontal XZ, vertical XY/YZ ou associado à superfície de um equipamento, com offset/altura quando aplicável. O arraste de biblioteca usa a interseção do raio da câmera com o plano e projeta a base da caixa geométrica sobre a superfície antes da prévia/confirmacão. Para plano de objeto, o raycast depende da geometria visível do equipamento.
+
+Transformações numéricas em seleção múltipla têm prévia, confirmação única no histórico e cancelamento. Rotações da ferramenta múltipla são apresentadas em graus e convertidas para radianos. Pivôs de seleção, individuais, grupo e customizados são opções da operação; o pivô customizado pode ser salvo no grupo. Snap de porta durante movimento respeita compatibilidade, raio e histerese. A detecção de colisões é AABB aproximada, usada na inserção: rotação e geometrias complexas podem gerar falsos positivos/negativos; não é física nem avaliação de segurança. Não há classificação automática confiável de contatos intencionais.

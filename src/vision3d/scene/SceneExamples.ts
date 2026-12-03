@@ -1,4 +1,5 @@
-import { createEmptyScene, createSceneObject, type EquipmentType, type SceneDocument } from './SceneDocument';
+import { createEmptyScene, createSceneObject, type EquipmentType, type SceneDocument, type SceneObjectDocument, type ScenePipeRoute } from './SceneDocument';
+import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 
 export type SceneExampleId = 'steel' | 'hydraulic' | 'cooling' | 'handling';
 export const SCENE_EXAMPLES: Array<{ id: SceneExampleId; label: string; description: string }> = [
@@ -31,5 +32,23 @@ export function createSceneExample(id: SceneExampleId): SceneDocument {
     cooling: ['coolingTower','industrialFan','verticalTank','centrifugalPump','straightPipe','heatExchanger','verticalPump','horizontalTank'],
     handling: ['bridgeCrane','hoist','coil','motor','roller','straightPipe'],
   };
-  return arrange(scene, types[id]);
+  const arranged = arrange(scene, types[id]);
+  const endpoint = (object: SceneObjectDocument, portId: string) => {
+    const port = EQUIPMENT_REGISTRY.get(object.type)?.ports?.find((item) => item.id === portId);
+    return port ? { objectId: object.id, portId, point: { x: object.position.x + port.position[0], y: object.position.y + port.position[1], z: object.position.z + port.position[2] } } : undefined;
+  };
+  const route = (fromObject: SceneObjectDocument | undefined, fromPort: string, toObject: SceneObjectDocument | undefined, toPort: string, suffix: string): ScenePipeRoute | undefined => {
+    if (!fromObject || !toObject) {return undefined;}
+    const from = endpoint(fromObject, fromPort); const to = endpoint(toObject, toPort);
+    if (!from || !to) {return undefined;}
+    return { id: `${scene.id}-pipe-${suffix}`, name: `Circuito demonstrativo ${suffix}`, from: { objectId: from.objectId, portId: from.portId }, to: { objectId: to.objectId, portId: to.portId }, points: [from.point, to.point], diameter: 0.28, color: id === 'cooling' ? '#56b9d4' : '#e09b46', opacity: 0.9, material: 'steel', routing: 'manual', fluidType: id === 'cooling' ? 'água simulada' : 'fluido demonstrativo', flowDirection: 1, flowSpeed: 0.8, flowVisible: false };
+  };
+  if (id === 'hydraulic') {
+    const [reservoir, pump, valve, pipe] = [arranged.objects.find((item) => item.type === 'rectangularReservoir'), arranged.objects.find((item) => item.type === 'centrifugalPump'), arranged.objects.find((item) => item.type === 'butterflyValve'), arranged.objects.find((item) => item.type === 'straightPipe')];
+    arranged.pipes = [route(reservoir, 'outlet', pump, 'inlet', 'sucção'), route(pump, 'outlet', valve, 'inlet', 'descarga'), route(valve, 'outlet', pipe, 'inlet', 'atuador')].filter((item): item is ScenePipeRoute => Boolean(item));
+  } else if (id === 'cooling') {
+    const [reservoir, pump, exchanger, tank] = [arranged.objects.find((item) => item.type === 'verticalTank'), arranged.objects.find((item) => item.type === 'centrifugalPump'), arranged.objects.find((item) => item.type === 'heatExchanger'), arranged.objects.find((item) => item.type === 'horizontalTank')];
+    arranged.pipes = [route(reservoir, 'outlet', pump, 'inlet', 'retorno frio'), route(pump, 'outlet', exchanger, 'inlet', 'alimentação'), route(exchanger, 'outlet', tank, 'inlet', 'retorno')].filter((item): item is ScenePipeRoute => Boolean(item));
+  }
+  return arranged;
 }

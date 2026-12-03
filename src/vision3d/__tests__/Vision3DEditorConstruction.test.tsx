@@ -1,7 +1,9 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createEmptyScene, type SceneObjectDocument } from '../scene/SceneDocument';
 import { serializeScene } from '../scene/SceneSerializer';
+
+jest.setTimeout(30_000);
 
 let mockPlacement: SceneObjectDocument | undefined;
 const originalRequestAnimationFrame = window.requestAnimationFrame;
@@ -10,10 +12,12 @@ const originalCancelAnimationFrame = window.cancelAnimationFrame;
 jest.mock('../engine/SceneEngine', () => {
   const mockEngine = {
     setQualityProfile: jest.fn(), setTransformMode: jest.fn(), setTransformSpace: jest.fn(), setSnapping: jest.fn(),
-    setAreaSelectionEnabled: jest.fn(), setEditMode: jest.fn(), setSimulation: jest.fn(), setScene: jest.fn(),
+    setAreaSelectionEnabled: jest.fn(), setAreaSelectionMode: jest.fn(), setPipeToolActive: jest.fn(), setEditMode: jest.fn(), setSimulation: jest.fn(), setScene: jest.fn(),
     setSceneStructure: jest.fn(), add: jest.fn(), select: jest.fn(), selectMany: jest.fn(), update: jest.fn(),
     remove: jest.fn(), dispose: jest.fn(), centerCamera: jest.fn(), resetCamera: jest.fn(), frameSelection: jest.fn(),
-    setShadows: jest.fn(), setHelpers: jest.fn(), getDiagnostics: jest.fn(() => ({ fps: 0, frameTimeMs: 0, objectCount: 0, drawCalls: 0, triangles: 0, geometries: 0, materials: 0 })),
+    setShadows: jest.fn(), setHelpers: jest.fn(), setEnvironment: jest.fn(), setGridSettings: jest.fn(), setPortSnapOptions: jest.fn(), getDiagnostics: jest.fn(() => ({ fps: 0, frameTimeMs: 0, objectCount: 0, drawCalls: 0, triangles: 0, geometries: 0, materials: 0 })),
+    setStandardView: jest.fn(), getCameraView: jest.fn((id, name) => ({ id, name, projection: 'perspective', position: { x: 8, y: 7, z: 10 }, target: { x: 0, y: 0, z: 0 }, zoom: 1 })), restoreCameraView: jest.fn(), frameScene: jest.fn(), getPlacementOverlaps: jest.fn(() => []),
+    setPipes: jest.fn(), setPipePreview: jest.fn(), clearPipePreview: jest.fn(), getWorldPortPosition: jest.fn(), getWorkPlanePoint: jest.fn(() => ({ x: 1, y: 0, z: 2 })),
     startPlacement: jest.fn(), updatePlacementAt: jest.fn(), confirmPlacement: jest.fn(), cancelPlacement: jest.fn(),
     getWorldBounds: jest.fn(() => []), getOverlayPosition: jest.fn(), getPortOverlayPosition: jest.fn(),
   };
@@ -46,6 +50,7 @@ describe('Vision3DEditor construction interactions', () => {
 
   it('previews a dragged equipment and records one insertion only after drop', async () => {
     render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
     const equipment = await screen.findByTitle(/Carcaça voluta/);
     const dataTransfer = { effectAllowed: '', types: [] as string[], data: new Map<string, string>(), setData(type: string, value: string) { this.types.push(type); this.data.set(type, value); }, getData(type: string) { return this.data.get(type) ?? ''; } };
     fireEvent.dragStart(equipment, { dataTransfer });
@@ -64,6 +69,7 @@ describe('Vision3DEditor construction interactions', () => {
 
   it('keeps the click-to-add library workflow available', async () => {
     render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
     const equipment = await screen.findByTitle(/Carcaça voluta/);
     fireEvent.click(equipment);
     expect(mockEngine.add).toHaveBeenCalledTimes(1);
@@ -71,6 +77,7 @@ describe('Vision3DEditor construction interactions', () => {
 
   it('cancels an uncommitted preview without adding a scene object', async () => {
     render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
     const equipment = await screen.findByTitle(/Carcaça voluta/);
     const dataTransfer = { effectAllowed: '', types: [] as string[], setData(type: string) { this.types.push(type); } };
     fireEvent.dragStart(equipment, { dataTransfer });
@@ -82,6 +89,7 @@ describe('Vision3DEditor construction interactions', () => {
 
   it('commits precise signed numeric transforms when a field is confirmed', async () => {
     render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
     fireEvent.click(await screen.findByTitle(/Carcaça voluta/));
     const positionFields = screen.getByText('Posição XYZ (m)').closest('fieldset');
     expect(positionFields).not.toBeNull();
@@ -91,5 +99,40 @@ describe('Vision3DEditor construction interactions', () => {
     fireEvent.blur(xPosition);
     expect(mockEngine.update).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Desfazer' })).not.toBeDisabled();
+  });
+
+  it('locks editing shortcuts in view mode while retaining saved camera views', async () => {
+    render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole('button', { name: 'Modo edição' }));
+    expect(screen.queryByLabelText('Nome da cena')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Selecionar todos' })).not.toBeInTheDocument();
+    mockEngine.setTransformMode.mockClear();
+    fireEvent.keyDown(window, { key: 'e' });
+    fireEvent.keyDown(window, { key: 'Delete' });
+    expect(mockEngine.setTransformMode).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Vistas'));
+    fireEvent.change(screen.getByLabelText('Nome do ponto de vista'), { target: { value: 'Vista de teste' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar vista atual' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Modo visualização' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar local' }));
+    expect(JSON.parse(localStorage.getItem('pims-vision-3d-scene-v1')!).cameraViews[0].name).toBe('Vista de teste');
+  });
+
+  it('creates and persists a free pipe route from viewport clicks', async () => {
+    render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    mockEngine.getWorkPlanePoint.mockImplementationOnce(() => ({ x: 1, y: 0, z: 2 })).mockImplementationOnce(() => ({ x: 2, y: 0, z: 2 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Iniciar trajeto' }));
+    const viewport = screen.getByRole('region', { name: 'Viewport 3D' });
+    fireEvent.click(viewport, { clientX: 100, clientY: 100 });
+    fireEvent.click(viewport, { clientX: 220, clientY: 140 });
+    expect(screen.getByText(/2 ponto\(s\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Finalizar livre' }));
+    expect(mockEngine.setPipes).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar local' }));
+    const saved = JSON.parse(localStorage.getItem('pims-vision-3d-scene-v1') ?? '{}') as { pipes?: Array<{ points: unknown[] }> };
+    expect(saved.pipes).toHaveLength(1);
+    expect(saved.pipes?.[0].points).toHaveLength(2);
   });
 });

@@ -104,7 +104,7 @@ export function duplicateSceneObjectsAt(
   const originals = sourceScene.objects.filter((object) => selectedIds.has(object.id));
   const safeCopies = Math.floor(copies);
   if (originals.length !== selectedIds.size || !originals.length || originals.some((object) => object.locked)
-    || !Number.isFinite(spacing) || safeCopies < 1 || targetScene.objects.length + originals.length * safeCopies > 500) {
+    || !Number.isFinite(spacing) || safeCopies < 1 || targetScene.objects.length + (targetScene.pipes?.length ?? 0) + originals.length * safeCopies > 500) {
     return { scene: targetScene, duplicatedIds: [], createdGroupIds: [], createdConnectionIds: [] };
   }
   if (originals.some((object) => isObjectLocked(sourceScene, object))) {return { scene: targetScene, duplicatedIds: [], createdGroupIds: [], createdConnectionIds: [] };}

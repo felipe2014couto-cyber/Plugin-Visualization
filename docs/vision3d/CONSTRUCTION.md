@@ -10,7 +10,11 @@ O piso/plano ainda não é rotacionável. Equipamentos podem ter rotação e esc
 
 Ative **Seleção por área** e arraste no canvas. São selecionados os equipamentos visíveis cujo centro da caixa delimitadora mundial, projetado na tela, cai dentro do retângulo. A regra não testa interseção dos limites nem profundidade: objetos parcialmente cobertos ou totalmente ocluídos ainda podem ser selecionados pelo centro projetado. Ctrl/Shift acrescenta os resultados. Objetos ocultos são ignorados. Objetos bloqueados podem ser selecionados, mas o gizmo não os transforma. Durante o gesto, a navegação orbital fica suspensa.
 
-O gizmo permite mover, rotacionar e escalar em espaço global ou local. A seleção múltipla usa um pivô central calculado pelos limites mundiais dos objetos selecionados; cada equipamento mantém seu transform de documento. O inspetor aceita valores numéricos individuais em coordenadas mundiais e possui reset independente para posição, rotação e escala. Rotações numéricas são radianos. A escala é limitada a 0,05–100 e não uniforme por eixo.
+O gizmo permite mover, rotacionar e escalar em espaço global ou local. A transformação múltipla oferece pivô da seleção, individual, do grupo e customizado, com deslocamento relativo e prévia confirmável/cancelável em uma entrada de histórico. A UI da operação numérica mostra graus e converte para radianos; campos individuais preexistentes continuam documentados pelo valor persistido. Consulte `WORKPLANES.md`.
+
+Inserção por drag and drop agora usa planos horizontal/vertical ou superfície de objeto, com prévia e ajuste da base geométrica. A verificação de sobreposição é AABB aproximada e só é aplicada à inserção nesta versão; não é validação física. Seleção por área oferece centro/interseção/contenção usando caixas projetadas, sem teste de oclusão por profundidade.
+
+Snap de portas pode alinhar o equipamento movido durante a operação e mantém alinhamento e criação de conexão separados. Equipamentos bloqueados são excluídos dos candidatos de destino; a operação não move um terceiro equipamento.
 
 Ainda não há escolha de pivô individual, pivô persistente de grupo, controles numéricos de transformação múltipla ou preview/commit para a edição numérica. Cada alteração numérica confirmada pelo campo é uma operação de histórico; o gesto contínuo do gizmo é agrupado em uma operação.
 

@@ -1,8 +1,8 @@
 # Documento de cena Vision 3D
 
-O formato é JSON validado pelo `SceneSerializer`, com limite de 5 MB e 500 equipamentos.
+O formato é JSON validado pelo `SceneSerializer`, com limite de 5 MB e 500 entidades combinadas (equipamentos e trajetos).
 
-## Versão 3
+## Versão 3 (legada)
 
 `schemaVersion: 3` adiciona:
 
@@ -14,10 +14,14 @@ As posições, rotações e escalas dos equipamentos permanecem em coordenadas m
 
 ## Migrações
 
-Documentos v1 e v2 são migrados para v3. Migração preserva IDs, transformações, propriedades, bindings, materiais, conexões e dados de câmera existentes. Novas cenas antigas recebem `groups: []`, camada padrão e `layerId` padrão em cada equipamento. A exportação sempre grava a versão atual.
+Documentos v1 e v2 eram migrados para v3. A migração atual encadeia essas versões até v4, preservando IDs, transforms, bindings, materiais, conexões e dados de câmera existentes.
 
-A Fase 4B não altera o schema: clipboard, quantidade/eixo de cópias, grade e modo local/global são estado temporário da interface. A malha fantasma nunca é serializada. Uma inserção só vira equipamento v3 após confirmação. Colagens em cenas com camadas diferentes mapeiam uma camada ausente para a camada padrão do destino.
+A malha fantasma e preferências locais da interface não são serializadas. Colagens em cenas com camadas diferentes mapeiam referências ausentes para a camada padrão do destino.
 
 ## Validação
 
-O serializer rejeita tipos, IDs e referências inválidos, ciclos de grupos, objetos acima do limite e conexões que apontem para equipamentos/portas inexistentes. Estados de renderer, amostras em tempo real e objetos Three.js não fazem parte do documento.
+O serializer rejeita tipos, IDs e referências inválidos, ciclos de grupos, limites excedidos e conexões/rotas que apontem para equipamentos/portas inexistentes. Estados de renderer, amostras em tempo real e objetos Three.js não fazem parte do documento.
+
+## Versão atual: v4
+
+v4 persiste `pipes[]`, `workPlane`, `environment`, `cameraViews[]`, zoom da câmera e pivô opcional dos grupos. v1, v2 e v3 migram para v4 com valores padrão; campos ausentes em v4 também são normalizados. Rotas têm limite de 200 por documento e 100 pontos cada (2.000 pontos no total), e equipamentos mais rotas respeitam o teto conjunto de 500. A validação rejeita IDs/portas referenciados inválidos, valores não finitos, zoom/diâmetros fora dos limites e documentos maiores que 5 MB. Consulte `PIPING.md` para semântica e limitações das referências.

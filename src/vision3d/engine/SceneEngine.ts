@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { createEquipmentMesh, isolateEquipmentMaterials, updateEquipmentAlarm, updateEquipmentAnimation, updateEquipmentParameters } from '../equipment/EquipmentFactory';
-import type { DataSample, SceneDocument, SceneGroupDocument, SceneLayerDocument, SceneObjectDocument } from '../scene/SceneDocument';
+import { DEFAULT_SCENE_ENVIRONMENT, type DataSample, type SceneCameraView, type SceneConnectionEndpoint, type SceneDocument, type SceneEnvironment, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type ScenePipeRoute, type SceneWorkPlane } from '../scene/SceneDocument';
 import { isObjectEffectivelyVisible, isObjectLocked, toggleObjectSelection } from '../scene/SceneStructure';
 import { snapPosition } from '../scene/SceneEditingTools';
+import { chooseStablePortCandidate, findPipePortCandidates, placeBoundsOnSurface, workPlaneEquation, type PipePortCandidate } from '../scene/ScenePrecisionTools';
 import { resolveBindingSample } from '../bindings/BindingEngine';
 import { disposeSceneResources } from './ResourceManager';
 import { GRAPHICS_QUALITY_PROFILES, type GraphicsQualityProfile } from './GraphicsQuality';
@@ -35,7 +36,8 @@ export interface SceneEngineCallbacks {
   onTransformStart?: () => void;
   onTransformEnd?: () => void;
   onMetrics: (metrics: EngineMetrics) => void;
-  onCamera: (position: SceneDocument['camera']['position'], target: SceneDocument['camera']['target']) => void;
+  onCamera: (position: SceneDocument['camera']['position'], target: SceneDocument['camera']['target'], projection: SceneDocument['camera']['projection'], zoom: number) => void;
+  onPortSnap?: (candidate?: Pick<PipePortCandidate, 'sourcePortId' | 'targetObjectId' | 'targetPortId' | 'compatibility'>) => void;
 }
 
 export interface SceneDisposeTimings {
@@ -59,19 +61,32 @@ export class SceneEngine {
   private readonly orbit: OrbitControls;
   private readonly transform: TransformControls;
   private readonly objects = new Map<string, EngineObject>();
+  private readonly pipeMeshes = new Map<string, THREE.Mesh>();
+  private pipePreview?: THREE.Line;
+  private portSnapEnabled = false;
+  private portSnapRadius = 0.35;
+  private previousPortSnapKey?: string;
   private structure: Pick<SceneDocument, 'groups' | 'layers'>;
   private readonly bindingValues = new Map<string, Map<SceneObjectDocument['bindings'][number]['property'], number | boolean | string>>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly resizeObserver: ResizeObserver;
   private readonly host: HTMLElement;
-  private readonly grid: THREE.GridHelper;
+  private grid: THREE.GridHelper;
   private readonly axes: THREE.AxesHelper;
+  private readonly floor: THREE.Mesh;
+  private readonly ambientLight: THREE.HemisphereLight;
+  private readonly keyLight: THREE.DirectionalLight;
+  private gridSize = 32;
+  private gridSpacing = 1;
+  private orthoFrustum = 9;
   private readonly callbacks: SceneEngineCallbacks;
   private selectedId?: string;
   private selectedIds: string[] = [];
-  private placement?: { document: SceneObjectDocument; group: THREE.Group; snapStep?: number };
+  private placement?: { document: SceneObjectDocument; group: THREE.Group; snapStep?: number; workPlane: SceneWorkPlane };
   private areaSelectionEnabled = false;
+  private pipeToolActive = false;
+  private areaSelectionMode: 'center' | 'intersect' | 'contain' = 'center';
   private areaSelectionStart?: THREE.Vector2;
   private areaSelectionOverlay?: HTMLDivElement;
   private selectionOutline?: THREE.BoxHelper;
@@ -136,11 +151,13 @@ export class SceneEngine {
       this.camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 500);
     }
     this.camera.position.set(sceneDocument.camera.position.x, sceneDocument.camera.position.y, sceneDocument.camera.position.z);
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'low-power' });
+    this.camera.zoom = sceneDocument.camera.zoom ?? 1;
+    this.camera.updateProjectionMatrix();
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
     this.rendererName = this.readRendererName();
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(width, height);
-    this.renderer.setClearColor('#101a23');
+    this.renderer.setClearColor('#101a23', 1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = false;
     container.appendChild(this.renderer.domElement);
@@ -155,22 +172,23 @@ export class SceneEngine {
 
     this.scene.background = new THREE.Color('#101a23');
     this.scene.fog = new THREE.Fog('#101a23', 25, 75);
-    this.scene.add(new THREE.HemisphereLight('#d9e7f1', '#27313a', 2.2));
-    const key = new THREE.DirectionalLight('#fff3dc', 3.1);
-    key.position.set(-6, 12, 8);
-    key.castShadow = true;
-    this.scene.add(key);
+    this.ambientLight = new THREE.HemisphereLight('#d9e7f1', '#27313a', 2.2);
+    this.scene.add(this.ambientLight);
+    this.keyLight = new THREE.DirectionalLight('#fff3dc', 3.1);
+    this.keyLight.position.set(-6, 12, 8);
+    this.keyLight.castShadow = true;
+    this.scene.add(this.keyLight);
     const fill = new THREE.DirectionalLight('#9ccfff', 1.2);
     fill.position.set(8, 7, -8);
     this.scene.add(fill);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(32, 18), new THREE.MeshStandardMaterial({ color: '#29343d', metalness: 0.18, roughness: 0.86 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.08;
-    floor.receiveShadow = true;
-    floor.name = 'industrial-floor';
-    this.scene.add(floor);
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(32, 18), new THREE.MeshStandardMaterial({ color: '#29343d', metalness: 0.18, roughness: 0.86 }));
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = -0.08;
+    this.floor.receiveShadow = true;
+    this.floor.name = 'industrial-floor';
+    this.scene.add(this.floor);
 
-    this.grid = new THREE.GridHelper(32, 32, '#4d6477', '#2a3d4d');
+    this.grid = new THREE.GridHelper(this.gridSize, this.gridSize / this.gridSpacing, '#4d6477', '#2a3d4d');
     this.grid.position.y = -0.04;
     this.grid.visible = sceneDocument.showGrid;
     this.scene.add(this.grid);
@@ -308,15 +326,20 @@ export class SceneEngine {
     for (const object of document.objects) {this.add(object);}
     this.setProjection(document.camera.projection);
     this.camera.position.set(document.camera.position.x, document.camera.position.y, document.camera.position.z);
+    this.camera.zoom = document.camera.zoom ?? 1;
+    this.camera.updateProjectionMatrix();
     this.orbit.target.set(document.camera.target.x, document.camera.target.y, document.camera.target.z);
     this.orbit.update();
-    this.grid.visible = document.showGrid;
+    this.setGridSettings(document.showGrid, document.environment?.gridSize, document.environment?.gridSpacing);
     this.axes.visible = document.showAxes;
     this.setShadows(document.shadowsEnabled);
+    this.setEnvironment(document.environment ?? DEFAULT_SCENE_ENVIRONMENT);
+    this.setPipes(document.pipes ?? []);
   }
 
   add(document: SceneObjectDocument): void {
     const group = createEquipmentMesh(document);
+    group.scale.set(document.scale.x, document.scale.y, document.scale.z);
     group.traverse((object) => { object.userData.objectId = document.id; });
     group.traverse((object) => { if (object.name.startsWith('connection-port:')) {object.visible = this.editMode;} });
     group.visible = isObjectEffectivelyVisible({ ...this.structure, objects: [document] } as SceneDocument, document);
@@ -343,6 +366,7 @@ export class SceneEngine {
     current.group.name = document.name;
     current.group.position.set(document.position.x, document.position.y, document.position.z);
     current.group.rotation.set(document.rotation.x, document.rotation.y, document.rotation.z);
+    current.group.scale.set(document.scale.x, document.scale.y, document.scale.z);
     updateEquipmentParameters(current.group, document);
     current.group.visible = isObjectEffectivelyVisible({ ...this.structure, objects: [document] } as SceneDocument, document);
     if (document.type === 'sheet') {current.group.userData.animationBaseX = document.position.x;}
@@ -356,6 +380,79 @@ export class SceneEngine {
     this.objects.delete(id);
     this.bindingValues.delete(id);
     if (this.selectedIds.includes(id)) {this.selectMany(this.selectedIds.filter((item) => item !== id));}
+  }
+
+  setPipes(routes: ScenePipeRoute[]): void {
+    const routeIds = new Set(routes.map((route) => route.id));
+    this.pipeMeshes.forEach((mesh, id) => {if (!routeIds.has(id)) {this.disposePipeMesh(id, mesh);}});
+    routes.forEach((route) => {
+      const current = this.pipeMeshes.get(route.id);
+      if (current?.userData.routeSignature === JSON.stringify(route)) {return;}
+      if (current) {this.disposePipeMesh(route.id, current);}
+      if (route.points.length < 2) {return;}
+      const curve = new THREE.CatmullRomCurve3(route.points.map((point) => new THREE.Vector3(point.x, point.y, point.z)), false, 'centripetal');
+      const geometry = new THREE.TubeGeometry(curve, Math.max(8, (route.points.length - 1) * 12), Math.max(0.005, route.diameter / 2), 8, false);
+      const material = new THREE.MeshStandardMaterial({ color: route.color, transparent: route.opacity < 1, opacity: route.opacity, metalness: route.material === 'steel' || route.material === 'stainless' ? 0.72 : 0.25, roughness: route.material === 'polymer' ? 0.62 : 0.34 });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = `pipe-route:${route.id}`;
+      mesh.userData.pipeRouteId = route.id;
+      mesh.userData.routeSignature = JSON.stringify(route);
+      this.pipeMeshes.set(route.id, mesh);
+      this.scene.add(mesh);
+    });
+  }
+
+  private disposePipeMesh(id: string, mesh: THREE.Mesh): void {
+    this.scene.remove(mesh);
+    mesh.geometry.dispose();
+    (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => material.dispose());
+    this.pipeMeshes.delete(id);
+  }
+
+  setPipePreview(points: Array<{ x: number; y: number; z: number }>, diameter: number, color: string): void {
+    this.clearPipePreview();
+    if (points.length < 2) {return;}
+    const geometry = new THREE.BufferGeometry().setFromPoints(points.map((point) => new THREE.Vector3(point.x, point.y, point.z)));
+    const material = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85, linewidth: Math.max(1, diameter * 6) });
+    this.pipePreview = new THREE.Line(geometry, material);
+    this.pipePreview.name = 'pipe-route-preview';
+    this.scene.add(this.pipePreview);
+  }
+
+  clearPipePreview(): void {
+    if (!this.pipePreview) {return;}
+    this.scene.remove(this.pipePreview);
+    this.pipePreview.geometry.dispose();
+    (this.pipePreview.material as THREE.Material).dispose();
+    this.pipePreview = undefined;
+  }
+
+  getWorldPortPosition(endpoint: SceneConnectionEndpoint): { x: number; y: number; z: number } | undefined {
+    const group = this.objects.get(endpoint.objectId)?.group;
+    const marker = group?.getObjectByName(`connection-port:${endpoint.portId}`);
+    if (!group || !marker || !group.visible) {return undefined;}
+    group.updateMatrixWorld(true);
+    const point = marker.getWorldPosition(new THREE.Vector3());
+    return { x: point.x, y: point.y, z: point.z };
+  }
+
+  getWorkPlanePoint(clientX: number, clientY: number, workPlane: SceneWorkPlane): { x: number; y: number; z: number } | undefined {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const localX = clientX - rect.left; const localY = clientY - rect.top;
+    if (rect.width <= 0 || rect.height <= 0 || localX < 0 || localY < 0 || localX > rect.width || localY > rect.height) {return undefined;}
+    this.pointer.set(localX / rect.width * 2 - 1, -(localY / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    let point: THREE.Vector3 | undefined;
+    if (workPlane.kind === 'object') {
+      const target = workPlane.objectId ? this.objects.get(workPlane.objectId)?.group : undefined;
+      if (!target?.visible) {return undefined;}
+      const hit = this.raycaster.intersectObject(target, true).find((item) => !item.object.name.startsWith('connection-port:'));
+      point = hit?.point;
+    } else {
+      const plane = workPlaneEquation(workPlane);
+      point = plane ? this.raycaster.ray.intersectPlane(plane, new THREE.Vector3()) ?? undefined : undefined;
+    }
+    return point ? { x: point.x, y: point.y, z: point.z } : undefined;
   }
 
   setSceneStructure(groups: SceneGroupDocument[], layers: SceneLayerDocument[], documents?: SceneObjectDocument[]): void {
@@ -401,9 +498,10 @@ export class SceneEngine {
     return result;
   }
 
-  startPlacement(document: SceneObjectDocument, snapStep?: number): void {
+  startPlacement(document: SceneObjectDocument, snapStep?: number, workPlane?: SceneWorkPlane): void {
     this.cancelPlacement();
     const group = createEquipmentMesh(document);
+    group.scale.set(document.scale.x, document.scale.y, document.scale.z);
     isolateEquipmentMaterials(group);
     group.traverse((object) => {
       if (object.name.startsWith('connection-port:')) {object.visible = false;}
@@ -414,7 +512,7 @@ export class SceneEngine {
     });
     group.renderOrder = 10;
     group.userData.isPlacementPreview = true;
-    this.placement = { document: { ...document, position: { ...document.position } }, group, snapStep };
+    this.placement = { document: { ...document, position: { ...document.position } }, group, snapStep, workPlane: workPlane ?? { kind: 'horizontal', height: 0 } };
     this.scene.add(group);
     this.orbit.enabled = false;
   }
@@ -427,17 +525,47 @@ export class SceneEngine {
     if (localX < 0 || localY < 0 || localX > rect.width || localY > rect.height || rect.width <= 0 || rect.height <= 0) {return undefined;}
     this.pointer.set(localX / rect.width * 2 - 1, -(localY / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const point = this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
-    if (!point || point.y < -0.001) {return undefined;}
+    const workPlane = this.placement.workPlane;
+    let point: THREE.Vector3 | undefined;
+    let normal: THREE.Vector3;
+    let placementPlane: THREE.Plane | undefined;
+    if (workPlane.kind === 'object') {
+      const target = workPlane.objectId ? this.objects.get(workPlane.objectId)?.group : undefined;
+      if (!target?.visible) {return undefined;}
+      target.updateMatrixWorld(true);
+      const hit = this.raycaster.intersectObject(target, true).find((intersection) => intersection.object.name !== 'industrial-floor' && !intersection.object.name.startsWith('connection-port:'));
+      if (!hit) {return undefined;}
+      point = hit.point.clone();
+      normal = hit.face ? hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize() : new THREE.Vector3(0, 1, 0);
+      placementPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point);
+    } else {
+      placementPlane = workPlaneEquation(workPlane);
+      normal = placementPlane?.normal.clone() ?? new THREE.Vector3(0, 1, 0);
+      point = placementPlane ? this.raycaster.ray.intersectPlane(placementPlane, new THREE.Vector3()) ?? undefined : undefined;
+    }
+    if (!point || normal.lengthSq() < 1e-12) {return undefined;}
     const step = snapStep ?? this.placement.snapStep;
-    const position = step && step > 0 ? snapPosition({ x: point.x, y: 0, z: point.z }, step) : { x: point.x, y: 0, z: point.z };
-    this.placement.group.position.set(position.x, position.y, position.z);
+    if (step && step > 0) {
+      const snapped = snapPosition({ x: point.x, y: point.y, z: point.z }, step);
+      const snappedVector = new THREE.Vector3(snapped.x, snapped.y, snapped.z);
+      point.copy(snappedVector).addScaledVector(normal, -placementPlane!.distanceToPoint(snappedVector));
+    }
+    this.placement.group.position.set(0, 0, 0);
+    this.placement.group.rotation.set(this.placement.document.rotation.x, this.placement.document.rotation.y, this.placement.document.rotation.z);
     this.placement.group.updateMatrixWorld(true);
     const bounds = new THREE.Box3().setFromObject(this.placement.group);
-    if (!bounds.isEmpty()) {position.y -= bounds.min.y;}
+    if (!bounds.isEmpty()) {
+      const anchor = placeBoundsOnSurface(
+        { min: { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z }, max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z } },
+        { x: point.x, y: point.y, z: point.z }, { x: normal.x, y: normal.y, z: normal.z },
+      );
+      point.set(anchor.x, anchor.y, anchor.z);
+    }
+    const position = { x: point.x, y: point.y, z: point.z };
     this.placement.document.position = position;
     this.placement.group.position.set(position.x, position.y, position.z);
-    return { ...this.placement.document, position: { ...position } };
+    this.applyPortSnap(this.placement.document, this.placement.group);
+    return { ...this.placement.document, position: { ...this.placement.document.position }, rotation: { ...this.placement.document.rotation } };
   }
 
   updatePlacementTransform(position: SceneObjectDocument['position'], rotation: SceneObjectDocument['rotation']): void {
@@ -446,6 +574,7 @@ export class SceneEngine {
     this.placement.document.rotation = { ...rotation };
     this.placement.group.position.set(position.x, position.y, position.z);
     this.placement.group.rotation.set(rotation.x, rotation.y, rotation.z);
+    this.placement.group.scale.set(this.placement.document.scale.x, this.placement.document.scale.y, this.placement.document.scale.z);
   }
 
   confirmPlacement(): SceneObjectDocument | undefined {
@@ -455,11 +584,27 @@ export class SceneEngine {
     return document;
   }
 
+  getPlacementOverlaps(): string[] {
+    if (!this.placement) {return [];}
+    this.placement.group.updateMatrixWorld(true);
+    const previewBounds = new THREE.Box3().setFromObject(this.placement.group);
+    if (previewBounds.isEmpty()) {return [];}
+    const matches: string[] = [];
+    this.objects.forEach(({ document, group }, id) => {
+      if (!group.visible || id === this.placement?.document.id) {return;}
+      group.updateMatrixWorld(true);
+      if (previewBounds.intersectsBox(new THREE.Box3().setFromObject(group))) {matches.push(document.name);}
+    });
+    return matches;
+  }
+
   cancelPlacement(): void {
     if (!this.placement) {return;}
     this.scene.remove(this.placement.group);
     disposeSceneResources(this.placement.group);
     this.placement = undefined;
+    this.previousPortSnapKey = undefined;
+    this.callbacks.onPortSnap?.(undefined);
     this.orbit.enabled = this.editMode && !this.areaSelectionEnabled && !this.transformDragging;
   }
 
@@ -475,33 +620,140 @@ export class SceneEngine {
     this.orbit.enabled = !enabled && !this.placement && !this.transformDragging;
   }
 
+  setAreaSelectionMode(mode: 'center' | 'intersect' | 'contain'): void {this.areaSelectionMode = mode;}
+
+  setPipeToolActive(enabled: boolean): void {
+    this.pipeToolActive = enabled;
+    if (enabled) {this.transform.detach(); this.cancelAreaSelection();}
+    else {this.selectMany(this.selectedIds, this.selectedId);}
+  }
+
   setEditMode(enabled: boolean): void {
     this.editMode = enabled;
     if (!enabled) {this.cancelPlacement(); this.setAreaSelectionEnabled(false);}
     this.objects.forEach(({ group }) => group.traverse((object) => { if (object.name.startsWith('connection-port:')) {object.visible = enabled;} }));
-    if (!enabled) {this.transform.detach();}
+    if (!enabled) {this.transform.detach(); this.selectMany([], undefined);}
     else {this.selectMany(this.selectedIds, this.selectedId);}
   }
 
   setProjection(projection: 'perspective' | 'orthographic'): void {
+    if ((projection === 'orthographic') === (this.camera instanceof THREE.OrthographicCamera)) {return;}
     const current = this.camera;
     const width = this.renderer.domElement.clientWidth || 1;
     const height = this.renderer.domElement.clientHeight || 1;
+    const distance = Math.max(0.1, current.position.distanceTo(this.orbit.target));
+    const frustumHeight = current instanceof THREE.OrthographicCamera
+      ? current.top * 2 / Math.max(0.1, current.zoom)
+      : 2 * distance * Math.tan(THREE.MathUtils.degToRad(current.fov / 2));
+    this.orthoFrustum = Math.max(0.05, frustumHeight / 2);
     const replacement = projection === 'orthographic'
-      ? new THREE.OrthographicCamera(-9 * width / height, 9 * width / height, 9, -9, 0.1, 500)
-      : new THREE.PerspectiveCamera(48, width / height, 0.1, 500);
+      ? new THREE.OrthographicCamera(-this.orthoFrustum * width / height, this.orthoFrustum * width / height, this.orthoFrustum, -this.orthoFrustum, 0.1, 1000)
+      : new THREE.PerspectiveCamera(48, width / height, 0.1, 1000);
     replacement.position.copy(current.position);
-    replacement.quaternion.copy(current.quaternion);
+    replacement.up.copy(current.up);
+    replacement.lookAt(this.orbit.target);
+    if (projection === 'perspective' && replacement instanceof THREE.PerspectiveCamera) {
+      const perspectiveDistance = this.orthoFrustum / Math.tan(THREE.MathUtils.degToRad(replacement.fov / 2));
+      replacement.position.copy(this.orbit.target).add(current.position.clone().sub(this.orbit.target).normalize().multiplyScalar(perspectiveDistance));
+    }
     this.orbit.object = replacement;
     this.transform.camera = replacement;
     this.camera = replacement;
     this.orbit.update();
+    this.emitCamera(true);
   }
 
   setHelpers(showGrid: boolean, showAxes: boolean): void {
     this.grid.visible = showGrid;
     this.axes.visible = showAxes;
   }
+
+  setEnvironment(environment: SceneEnvironment): void {
+    this.scene.background = environment.transparentBackground ? null : new THREE.Color(environment.backgroundColor);
+    this.renderer.setClearColor(environment.backgroundColor, environment.transparentBackground ? 0 : 1);
+    this.floor.visible = environment.floorVisible;
+    (this.floor.material as THREE.MeshStandardMaterial).color.set(environment.floorColor);
+    this.ambientLight.intensity = environment.ambientIntensity;
+    this.keyLight.intensity = environment.directionalIntensity;
+    this.keyLight.position.set(environment.directionalPosition.x, environment.directionalPosition.y, environment.directionalPosition.z);
+    this.scene.fog = environment.fogEnabled ? new THREE.Fog(environment.fogColor, environment.fogNear, environment.fogFar) : null;
+  }
+
+  setGridSettings(visible: boolean, size = this.gridSize, spacing = this.gridSpacing): void {
+    const safeSize = THREE.MathUtils.clamp(Number.isFinite(size) ? size : this.gridSize, 1, 1000);
+    const safeSpacing = THREE.MathUtils.clamp(Number.isFinite(spacing) ? spacing : this.gridSpacing, 0.05, safeSize);
+    if (safeSize !== this.gridSize || safeSpacing !== this.gridSpacing) {
+      this.scene.remove(this.grid);
+      this.grid.geometry.dispose();
+      (Array.isArray(this.grid.material) ? this.grid.material : [this.grid.material]).forEach((material) => material.dispose());
+      this.gridSize = safeSize;
+      this.gridSpacing = safeSpacing;
+      this.grid = new THREE.GridHelper(safeSize, Math.max(1, Math.round(safeSize / safeSpacing)), '#4d6477', '#2a3d4d');
+      this.grid.position.y = -0.04;
+      this.scene.add(this.grid);
+    }
+    this.grid.visible = visible;
+  }
+
+  setPortSnapOptions(enabled: boolean, radius: number): void {
+    this.portSnapEnabled = enabled;
+    this.portSnapRadius = THREE.MathUtils.clamp(Number.isFinite(radius) ? radius : 0.35, 0.05, 10);
+    if (!enabled) {this.previousPortSnapKey = undefined; this.callbacks.onPortSnap?.(undefined);}
+  }
+
+  private applyPortSnap(document: SceneObjectDocument, group: THREE.Group): void {
+    if (!this.portSnapEnabled) {return;}
+    const scene: SceneDocument = {
+      schemaVersion: 4, id: 'transient-snap', name: 'transient-snap',
+      camera: { projection: 'perspective', position: { x: 0, y: 0, z: 1 }, target: { x: 0, y: 0, z: 0 } },
+      showGrid: false, showAxes: false, shadowsEnabled: false,
+      objects: [...Array.from(this.objects.values()).map((entry) => entry.document).filter((item) => item.id !== document.id), document],
+      groups: this.structure.groups, layers: this.structure.layers,
+    };
+    const candidates = findPipePortCandidates(scene, document.id, this.portSnapRadius);
+    const candidate = chooseStablePortCandidate(candidates, this.previousPortSnapKey);
+    this.previousPortSnapKey = candidate?.key;
+    if (!candidate) {this.callbacks.onPortSnap?.(undefined); return;}
+    document.position = { ...candidate.alignment.position };
+    document.rotation = { ...candidate.alignment.rotation };
+    group.position.set(document.position.x, document.position.y, document.position.z);
+    group.rotation.set(document.rotation.x, document.rotation.y, document.rotation.z);
+    this.callbacks.onPortSnap?.({ sourcePortId: candidate.sourcePortId, targetObjectId: candidate.targetObjectId, targetPortId: candidate.targetPortId, compatibility: candidate.compatibility });
+  }
+
+  setStandardView(view: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'isometric'): void {
+    const directions: Record<typeof view, THREE.Vector3> = {
+      top: new THREE.Vector3(0, 1, 0), bottom: new THREE.Vector3(0, -1, 0), front: new THREE.Vector3(0, 0, 1),
+      back: new THREE.Vector3(0, 0, -1), left: new THREE.Vector3(-1, 0, 0), right: new THREE.Vector3(1, 0, 0),
+      isometric: new THREE.Vector3(1, 0.8, 1).normalize(),
+    };
+    const target = this.orbit.target.clone();
+    const distance = Math.max(8, this.camera.position.distanceTo(target));
+    this.camera.up.set(0, 1, 0);
+    if (view === 'top') {this.camera.up.set(0, 0, -1);}
+    if (view === 'bottom') {this.camera.up.set(0, 0, 1);}
+    this.camera.position.copy(target).addScaledVector(directions[view], distance);
+    this.camera.lookAt(target);
+    this.orbit.update();
+    this.emitCamera(true);
+  }
+
+  getCameraView(id: string, name: string): SceneCameraView {
+    return { id, name, projection: this.camera instanceof THREE.OrthographicCamera ? 'orthographic' : 'perspective', position: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z }, target: { x: this.orbit.target.x, y: this.orbit.target.y, z: this.orbit.target.z }, zoom: this.camera.zoom };
+  }
+
+  restoreCameraView(view: SceneCameraView): void {
+    this.setProjection(view.projection);
+    this.camera.position.set(view.position.x, view.position.y, view.position.z);
+    this.camera.zoom = view.zoom ?? 1;
+    this.camera.updateProjectionMatrix();
+    this.orbit.target.set(view.target.x, view.target.y, view.target.z);
+    this.camera.lookAt(this.orbit.target);
+    this.orbit.update();
+    this.emitCamera(true);
+  }
+
+  frameScene(): void { this.frameSelection(Array.from(this.objects.keys())); }
 
   getOverlayPosition(id: string): { x: number; y: number; visible: boolean } | undefined {
     const entry = this.objects.get(id);
@@ -829,7 +1081,8 @@ export class SceneEngine {
   }
 
   private selectFromPointer(event: PointerEvent): void {
-    if (this.transformDragging || this.placement || this.areaSelectionEnabled || event.button !== 0) {return;}
+    if (!this.editMode) {return;}
+    if (this.transformDragging || this.placement || this.areaSelectionEnabled || this.pipeToolActive || event.button !== 0) {return;}
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
@@ -847,10 +1100,13 @@ export class SceneEngine {
     if (this.selectionPivot) {this.emitMultiTransform(); return;}
     const entry = this.selectedId ? this.objects.get(this.selectedId) : undefined;
     if (!entry) {return;}
-    const { x, y, z } = entry.group.position;
-    const rotation = { x: entry.group.rotation.x, y: entry.group.rotation.y, z: entry.group.rotation.z };
     entry.group.scale.set(clampScale(entry.group.scale.x), clampScale(entry.group.scale.y), clampScale(entry.group.scale.z));
     const scale = { x: entry.group.scale.x, y: entry.group.scale.y, z: entry.group.scale.z };
+    entry.document.position = { x: entry.group.position.x, y: entry.group.position.y, z: entry.group.position.z };
+    entry.document.rotation = { x: entry.group.rotation.x, y: entry.group.rotation.y, z: entry.group.rotation.z };
+    this.applyPortSnap(entry.document, entry.group);
+    const { x, y, z } = entry.group.position;
+    const rotation = { x: entry.group.rotation.x, y: entry.group.rotation.y, z: entry.group.rotation.z };
     entry.document.position = { x, y, z };
     if (entry.document.type === 'sheet') {entry.group.userData.animationBaseX = x;}
     entry.document.rotation = rotation;
@@ -910,10 +1166,23 @@ export class SceneEngine {
     this.objects.forEach(({ document, group }) => {
       if (!group.visible) {return;}
       group.updateMatrixWorld(true);
-      const center = new THREE.Box3().setFromObject(group).getCenter(new THREE.Vector3()).project(this.camera);
-      const x = (center.x + 1) * rect.width / 2;
-      const y = (1 - center.y) * rect.height / 2;
-      if (center.z >= -1 && center.z <= 1 && x >= left && x <= right && y >= top && y <= bottom) {found.push(document.id);}
+      const world = new THREE.Box3().setFromObject(group);
+      const projected = [
+        new THREE.Vector3(world.min.x, world.min.y, world.min.z), new THREE.Vector3(world.min.x, world.min.y, world.max.z),
+        new THREE.Vector3(world.min.x, world.max.y, world.min.z), new THREE.Vector3(world.min.x, world.max.y, world.max.z),
+        new THREE.Vector3(world.max.x, world.min.y, world.min.z), new THREE.Vector3(world.max.x, world.min.y, world.max.z),
+        new THREE.Vector3(world.max.x, world.max.y, world.min.z), new THREE.Vector3(world.max.x, world.max.y, world.max.z),
+      ].map((point) => point.project(this.camera)).filter((point) => point.z >= -1 && point.z <= 1)
+        .map((point) => ({ x: (point.x + 1) * rect.width / 2, y: (1 - point.y) * rect.height / 2 }));
+      if (!projected.length) {return;}
+      const bounds = { left: Math.min(...projected.map((point) => point.x)), right: Math.max(...projected.map((point) => point.x)), top: Math.min(...projected.map((point) => point.y)), bottom: Math.max(...projected.map((point) => point.y)) };
+      const center = { x: (bounds.left + bounds.right) / 2, y: (bounds.top + bounds.bottom) / 2 };
+      const selected = this.areaSelectionMode === 'center'
+        ? center.x >= left && center.x <= right && center.y >= top && center.y <= bottom
+        : this.areaSelectionMode === 'intersect'
+          ? bounds.left <= right && bounds.right >= left && bounds.top <= bottom && bounds.bottom >= top
+          : bounds.left >= left && bounds.right <= right && bounds.top >= top && bounds.bottom <= bottom;
+      if (selected) {found.push(document.id);}
     });
     const additive = event.ctrlKey || event.metaKey || event.shiftKey;
     const selected = additive ? [...new Set([...this.selectedIds, ...found])] : found;
@@ -933,6 +1202,8 @@ export class SceneEngine {
     this.callbacks.onCamera(
       { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
       { x: this.orbit.target.x, y: this.orbit.target.y, z: this.orbit.target.z },
+      this.camera instanceof THREE.OrthographicCamera ? 'orthographic' : 'perspective',
+      this.camera.zoom,
     );
   };
 
@@ -946,11 +1217,10 @@ export class SceneEngine {
     }
     if (this.camera instanceof THREE.PerspectiveCamera) {this.camera.aspect = width / height;}
     else {
-      const frustum = 9;
-      this.camera.left = -frustum * width / height;
-      this.camera.right = frustum * width / height;
-      this.camera.top = frustum;
-      this.camera.bottom = -frustum;
+      this.camera.left = -this.orthoFrustum * width / height;
+      this.camera.right = this.orthoFrustum * width / height;
+      this.camera.top = this.orthoFrustum;
+      this.camera.bottom = -this.orthoFrustum;
     }
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(Math.max(1, width), Math.max(1, height), false);

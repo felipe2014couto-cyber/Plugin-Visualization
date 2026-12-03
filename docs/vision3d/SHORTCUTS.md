@@ -18,3 +18,6 @@
 | Escape | Cancelar prévia/seleção por área ou limpar seleção |
 
 Atalhos não são interceptados quando o foco está em input, textarea, select ou elemento editável. Os comandos importantes também estão disponíveis na barra de ferramentas e nos painéis.
+# Ferramentas 4C
+
+Escape cancela a prévia de transformação ou construção de tubulação antes de limpar a seleção. O modo visualização ignora atalhos estruturais de seleção, exclusão, duplicação e transformação; use a barra para alternar de volta à edição. A ferramenta de rota também pode ser cancelada pelo botão no inspetor. Ver `VIEW_MODE.md`.

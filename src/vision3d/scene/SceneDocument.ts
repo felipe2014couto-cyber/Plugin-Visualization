@@ -1,7 +1,7 @@
 import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import type { EquipmentMaterialId } from '../equipment/MaterialLibrary';
 
-export const VISION3D_SCHEMA_VERSION = 3 as const;
+export const VISION3D_SCHEMA_VERSION = 4 as const;
 
 export type EquipmentType = 'motor' | 'coil' | 'roller' | 'conveyor' | 'furnace' | 'sheet' | 'centrifugalPump' | 'verticalPump' | 'butterflyValve' | 'gateValve' | 'ballValve' | 'straightPipe' | 'elbow90' | 'tee' | 'flange' | 'verticalTank' | 'horizontalTank' | 'rectangularReservoir' | 'silo' | 'industrialFan' | 'coolingTower' | 'heatExchanger' | 'hydraulicCylinder' | 'beltConveyor' | 'bridgeCrane' | 'hoist' | 'fourHighMill' | 'uncoiler' | 'recoiler' | 'signalTower';
 export type DataQuality = 'good' | 'bad' | 'uncertain' | 'unknown';
@@ -71,6 +71,7 @@ export interface SceneGroupDocument {
   parentId?: string;
   visible: boolean;
   locked: boolean;
+  pivot?: Vector3Value;
 }
 
 export interface SceneLayerDocument {
@@ -93,6 +94,54 @@ export interface SceneConnection {
   label?: string;
 }
 
+export interface ScenePipeRoute {
+  id: string;
+  name: string;
+  points: Vector3Value[];
+  diameter: number;
+  color: string;
+  opacity: number;
+  material: 'steel' | 'stainless' | 'copper' | 'polymer';
+  routing: 'manual' | 'orthogonal' | 'suggested';
+  from?: SceneConnectionEndpoint;
+  to?: SceneConnectionEndpoint;
+  fluidType?: string;
+  flowDirection?: 1 | -1;
+  flowSpeed?: number;
+  flowVisible?: boolean;
+}
+
+export interface SceneWorkPlane {
+  kind: 'horizontal' | 'vertical-xy' | 'vertical-yz' | 'object';
+  height: number;
+  objectId?: string;
+}
+
+export interface SceneEnvironment {
+  backgroundColor: string;
+  transparentBackground: boolean;
+  floorVisible: boolean;
+  floorColor: string;
+  ambientIntensity: number;
+  directionalIntensity: number;
+  directionalPosition: Vector3Value;
+  gridSize: number;
+  gridSpacing: number;
+  fogEnabled: boolean;
+  fogColor: string;
+  fogNear: number;
+  fogFar: number;
+}
+
+export interface SceneCameraView {
+  id: string;
+  name: string;
+  projection: 'perspective' | 'orthographic';
+  position: Vector3Value;
+  target: Vector3Value;
+  zoom?: number;
+}
+
 export interface SceneDocument {
   schemaVersion: typeof VISION3D_SCHEMA_VERSION;
   id: string;
@@ -101,6 +150,7 @@ export interface SceneDocument {
     projection: 'perspective' | 'orthographic';
     position: Vector3Value;
     target: Vector3Value;
+    zoom?: number;
   };
   showGrid: boolean;
   showAxes: boolean;
@@ -113,7 +163,19 @@ export interface SceneDocument {
   connections?: SceneConnection[];
   groups: SceneGroupDocument[];
   layers: SceneLayerDocument[];
+  pipes?: ScenePipeRoute[];
+  workPlane?: SceneWorkPlane;
+  environment?: SceneEnvironment;
+  cameraViews?: SceneCameraView[];
 }
+
+export const DEFAULT_SCENE_ENVIRONMENT: SceneEnvironment = {
+  backgroundColor: '#101a23', transparentBackground: false, floorVisible: true, floorColor: '#29343d',
+  ambientIntensity: 2.2, directionalIntensity: 3.1, directionalPosition: { x: -6, y: 12, z: 8 }, gridSize: 32, gridSpacing: 1,
+  fogEnabled: true, fogColor: '#101a23', fogNear: 25, fogFar: 75,
+};
+
+export const DEFAULT_SCENE_WORK_PLANE: SceneWorkPlane = { kind: 'horizontal', height: 0 };
 
 export function createSceneObject(type: EquipmentType, index: number): SceneObjectDocument {
   const label: Record<EquipmentType, string> = {
@@ -180,7 +242,7 @@ export function createDefaultScene(): SceneDocument {
     schemaVersion: VISION3D_SCHEMA_VERSION,
     id: 'steel-line-demo',
     name: 'Linha Industrial 3D — Demonstração',
-    camera: { projection: 'perspective', position: { x: 8, y: 7, z: 10 }, target: { x: 0, y: 0.7, z: 0 } },
+    camera: { projection: 'perspective', position: { x: 8, y: 7, z: 10 }, target: { x: 0, y: 0.7, z: 0 }, zoom: 1 },
     showGrid: true,
     showAxes: true,
     shadowsEnabled: false,
@@ -191,6 +253,7 @@ export function createDefaultScene(): SceneDocument {
     objects,
     groups: [],
     layers: [{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }],
+    pipes: [], workPlane: { ...DEFAULT_SCENE_WORK_PLANE }, environment: { ...DEFAULT_SCENE_ENVIRONMENT, directionalPosition: { ...DEFAULT_SCENE_ENVIRONMENT.directionalPosition } }, cameraViews: [],
   };
 }
 
@@ -204,5 +267,6 @@ export function createEmptyScene(): SceneDocument {
     objects: [],
     groups: [],
     layers: [{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }],
+    pipes: [], workPlane: { ...DEFAULT_SCENE_WORK_PLANE }, environment: { ...DEFAULT_SCENE_ENVIRONMENT, directionalPosition: { ...DEFAULT_SCENE_ENVIRONMENT.directionalPosition } }, cameraViews: [],
   };
 }
