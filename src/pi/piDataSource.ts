@@ -390,8 +390,25 @@ export function resolvePiDataSource(
 }
 
 function capabilityMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.replace(/https?:\/\/\S+/gi, '[URL]').replace(/(authorization|cookie|token|password)\s*[:=]\s*\S+/gi, '$1=[redacted]');
+  const readMessage = (value: unknown, depth = 0): string => {
+    if (depth > 3 || value === null || value === undefined) {return '';}
+    if (typeof value === 'string') {return value;}
+    if (value instanceof Error) {return value.message;}
+    if (typeof value !== 'object' || Array.isArray(value)) {return '';}
+    const record = value as Record<string, unknown>;
+    for (const key of ['message', 'statusText', 'error', 'data', 'response']) {
+      const candidate = record[key];
+      if (typeof candidate === 'string' && candidate.trim()) {return candidate;}
+      const nested = readMessage(candidate, depth + 1);
+      if (nested) {return nested;}
+    }
+    return '';
+  };
+  const message = readMessage(error) || 'Resposta de erro sem detalhes fornecidos pelo datasource.';
+  return message.replace(/https?:\/\/\S+/gi, '[URL]')
+    .replace(/(authorization|cookie|token|password|secret|credential)\s*[:=]\s*[^\s,;]+/gi, '$1=[redigido]')
+    .replace(/\b(Bearer|Basic)\s+[^\s,;]+/gi, '$1 [redigido]')
+    .slice(0, 240);
 }
 
 function capabilityStatus(error: unknown): PiCapabilityStatus {

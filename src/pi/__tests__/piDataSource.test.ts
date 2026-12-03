@@ -379,6 +379,26 @@ describe('PI data source integration', () => {
     await expect(checkPiConnection(denied)).resolves.not.toMatchObject({ diagnostic: expect.stringContaining('secret') });
   });
 
+  it('formata objetos de resposta e remove credenciais/URLs do diagnóstico', async () => {
+    const dataSourceSrv = makeDataSourceSrv({
+      dataSources: [makeDataSource({ isDefault: true })],
+      testDatasource: async () => Promise.reject({ status: 503, response: { data: { message: 'Falha token=abc123 em https://pi.internal/path' } } }),
+    });
+    const result = await checkPiConnection(dataSourceSrv);
+    expect(result).toMatchObject({ status: 'error' });
+    expect(JSON.stringify(result)).toContain('token=[redigido]');
+    expect(JSON.stringify(result)).toContain('[URL]');
+    expect(JSON.stringify(result)).not.toContain('abc123');
+    expect(JSON.stringify(result)).not.toContain('pi.internal');
+  });
+
+  it('não exibe [object Object] para erro desconhecido', async () => {
+    const dataSourceSrv = makeDataSourceSrv({ dataSources: [makeDataSource({ isDefault: true })], testDatasource: async () => Promise.reject({ status: 500 }) });
+    const result = await checkPiConnection(dataSourceSrv);
+    expect(JSON.stringify(result)).not.toContain('[object Object]');
+    expect(JSON.stringify(result)).toContain('sem detalhes fornecidos pelo datasource');
+  });
+
   it('pesquisa PI Points pelo contrato metricFindQuery e preserva a identidade', async () => {
     const metricFindQuery = jest.fn()
       .mockResolvedValueOnce([{ text: 'pims', WebId: 'server-webid' }])
