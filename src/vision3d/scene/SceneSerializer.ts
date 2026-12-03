@@ -1,4 +1,4 @@
-import { VISION3D_SCHEMA_VERSION, type EquipmentType, type SceneBinding, type SceneConnection, type SceneDocument, type SceneObjectDocument, type SceneBindingProperty } from './SceneDocument';
+import { VISION3D_SCHEMA_VERSION, type EquipmentType, type SceneBinding, type SceneConnection, type SceneDocument, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type SceneBindingProperty } from './SceneDocument';
 import { COMMON_BINDING_PROPERTIES, EQUIPMENT_DEFINITIONS, EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
 import { isEquipmentMaterialId } from '../equipment/MaterialLibrary';
@@ -56,8 +56,41 @@ function isSceneObject(value: unknown): value is SceneObjectDocument {
     && typeof value.color === 'string' && /^#[0-9a-f]{6}$/i.test(value.color)
     && (value.materialPreset === undefined || isEquipmentMaterialId(value.materialPreset))
     && typeof value.visible === 'boolean'
+    && (value.groupId === undefined || isText(value.groupId))
+    && (value.layerId === undefined || isText(value.layerId))
+    && (value.locked === undefined || typeof value.locked === 'boolean')
     && (value.parameters === undefined || isEquipmentParameters(value.type as EquipmentType, value.parameters))
     && Array.isArray(value.bindings) && value.bindings.length <= 50 && value.bindings.every((binding) => isBinding(binding) && isPropertyAllowed(value.type as EquipmentType, binding.property));
+}
+
+function isGroup(value: unknown): value is SceneGroupDocument {
+  return isRecord(value) && isText(value.id) && value.id.length > 0 && isText(value.name)
+    && (value.parentId === undefined || isText(value.parentId))
+    && typeof value.visible === 'boolean' && typeof value.locked === 'boolean';
+}
+
+function isLayer(value: unknown): value is SceneLayerDocument {
+  return isRecord(value) && isText(value.id) && value.id.length > 0 && isText(value.name)
+    && typeof value.visible === 'boolean' && typeof value.locked === 'boolean';
+}
+
+function validateStructure(groups: SceneGroupDocument[], layers: SceneLayerDocument[], objects: SceneObjectDocument[]): boolean {
+  if (groups.length > 500 || layers.length < 1 || layers.length > 100) {return false;}
+  const groupIds = new Set(groups.map((group) => group.id));
+  const layerIds = new Set(layers.map((layer) => layer.id));
+  if (groupIds.size !== groups.length || layerIds.size !== layers.length) {return false;}
+  const byGroupId = new Map(groups.map((group) => [group.id, group]));
+  if (groups.some((group) => group.parentId !== undefined && (group.parentId === group.id || !groupIds.has(group.parentId)))) {return false;}
+  for (const group of groups) {
+    const visited = new Set<string>();
+    let current: SceneGroupDocument | undefined = group;
+    while (current) {
+      if (visited.has(current.id)) {return false;}
+      visited.add(current.id);
+      current = current.parentId ? byGroupId.get(current.parentId) : undefined;
+    }
+  }
+  return objects.every((object) => (!object.groupId || groupIds.has(object.groupId)) && (!object.layerId || layerIds.has(object.layerId)));
 }
 
 function isPropertyAllowed(type: EquipmentType, property: SceneBindingProperty): boolean {
@@ -115,6 +148,11 @@ export function validateSceneDocument(value: unknown): value is SceneDocument {
   if (value.pollingIntervalMs !== undefined && (typeof value.pollingIntervalMs !== 'number' || !Number.isFinite(value.pollingIntervalMs) || value.pollingIntervalMs < 1000)) {return false;}
   if (value.showLabels !== undefined && typeof value.showLabels !== 'boolean') {return false;}
   if (!Array.isArray(value.objects) || value.objects.length > MAX_OBJECTS || !value.objects.every(isSceneObject)) {return false;}
+  if (value.groups !== undefined && (!Array.isArray(value.groups) || !value.groups.every(isGroup))) {return false;}
+  if (value.layers !== undefined && (!Array.isArray(value.layers) || !value.layers.every(isLayer))) {return false;}
+  const groups = (value.groups ?? []) as SceneGroupDocument[];
+  const layers = (value.layers ?? [{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }]) as SceneLayerDocument[];
+  if (!validateStructure(groups, layers, value.objects as SceneObjectDocument[])) {return false;}
   if (value.connections !== undefined && !validateConnections(value.connections, value.objects as SceneObjectDocument[])) {return false;}
   const ids = value.objects.map((object) => (object as SceneObjectDocument).id);
   return new Set(ids).size === ids.length;
@@ -133,13 +171,27 @@ export function deserializeScene(json: string): SceneDocument {
   } catch {
     throw new Error('O arquivo não contém JSON válido.');
   }
-  if (isRecord(parsed) && parsed.schemaVersion === 1) {
+  if (isRecord(parsed) && (parsed.schemaVersion === 1 || parsed.schemaVersion === 2)) {
+    const oldObjects = Array.isArray(parsed.objects) ? parsed.objects.map((object) => isRecord(object) ? { ...object, layerId: 'layer-equipment' } : object) : parsed.objects;
     const migrated = {
       ...parsed,
       schemaVersion: VISION3D_SCHEMA_VERSION,
-      dataMode: 'simulation',
-      showLabels: true,
-      connections: [],
+      dataMode: parsed.dataMode ?? 'simulation',
+      showLabels: parsed.showLabels ?? true,
+      connections: parsed.connections ?? [],
+      objects: oldObjects,
+      groups: [],
+      layers: [{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }],
+    };
+    if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
+    return migrated;
+  }
+  if (isRecord(parsed) && parsed.schemaVersion === VISION3D_SCHEMA_VERSION) {
+    const migrated = {
+      ...parsed,
+      groups: parsed.groups ?? [],
+      layers: parsed.layers ?? [{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }],
+      objects: Array.isArray(parsed.objects) ? parsed.objects.map((object) => isRecord(object) && object.layerId === undefined ? { ...object, layerId: 'layer-equipment' } : object) : parsed.objects,
     };
     if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
     return migrated;

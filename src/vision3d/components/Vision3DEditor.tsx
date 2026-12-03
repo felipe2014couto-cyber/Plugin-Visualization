@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineMetrics, SceneEngine, TransformMode } from '../engine/SceneEngine';
 import type { GraphicsQualityProfile } from '../engine/GraphicsQuality';
+import { SceneHistory } from '../scene/SceneHistory';
+import { descendantObjectIds, duplicateSceneObjects, groupObjects, isObjectLocked, moveObjectsToLayer, normalizeSceneStructure, setGroupState, setLayerState, toggleObjectSelection, ungroupScene } from '../scene/SceneStructure';
 import { createDefaultScene, createEmptyScene, createSceneObject, type EquipmentType, type SceneBinding, type SceneBindingProperty, type SceneConnection, type SceneDocument, type SceneObjectDocument } from '../scene/SceneDocument';
 import { deserializeScene, serializeScene, validateSceneDocument } from '../scene/SceneSerializer';
 import { createMockSceneSamples } from '../data/MockDataProvider';
@@ -76,9 +78,16 @@ export function Vision3DEditor({ theme }: Props) {
   const engineRef = useRef<SceneEngine>();
   const importRef = useRef<HTMLInputElement>(null);
   const [scene, setScene] = useState<SceneDocument>(initialScene);
+  const sceneRef = useRef(scene);
+  const historyRef = useRef<SceneHistory>();
+  const idSequenceRef = useRef(0);
+  if (!historyRef.current) {historyRef.current = new SceneHistory(normalizeSceneStructure(scene));}
   const [qualityProfile, setQualityProfile] = useState<GraphicsQualityProfile>(initialQuality);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [copyBindingsOnDuplicate, setCopyBindingsOnDuplicate] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const [metrics, setMetrics] = useState<EngineMetrics>({ fps: 0, frameTimeMs: 0, objectCount: 0, drawCalls: 0, triangles: 0, geometries: 0, materials: 0 });
   const [simulation, setSimulation] = useState({ playing: true, speed: 1, temperature: 840, failed: false, level: 50, flowRate: 20, valveOpening: 40, pistonExtension: 0.45, fanSpeed: 0.8, pressure: 6, bridgePosition: 0, trolleyPosition: 0, hookHeight: 0.5, loadWeight: 0, signalState: 'green', badQuality: false, disconnected: false });
   const dataMode = scene.dataMode ?? 'simulation';
@@ -112,7 +121,13 @@ export function Vision3DEditor({ theme }: Props) {
   const [compact, setCompact] = useState(() => window.innerWidth < 900);
   const [showLibraryPanel, setShowLibraryPanel] = useState(false);
   const [showInspectorPanel, setShowInspectorPanel] = useState(false);
+  const [leftPanelWidth, setLeftPanelWidth] = useState(230);
+  const [rightPanelWidth, setRightPanelWidth] = useState(300);
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
   const selected = scene.objects.find((object) => object.id === selectedId);
+  const canUndo = historyRef.current?.canUndo ?? false;
+  const canRedo = historyRef.current?.canRedo ?? false;
   const samples = useMemo(() => createMockSceneSamples(scene.objects, { ...simulation, timeSeconds: Date.now() / 1000, lineSpeed: simulation.speed * 42 }), [simulation, scene.objects]);
   const sceneBindings = useMemo(() => scene.objects.flatMap((object) => object.bindings), [scene.objects]);
   const bindingSignature = useMemo(() => JSON.stringify(sceneBindings), [sceneBindings]);
@@ -217,14 +232,126 @@ export function Vision3DEditor({ theme }: Props) {
     return () => observer.disconnect();
   }, []);
 
-  const patchSceneObject = useCallback((id: string, patch: Partial<SceneObjectDocument>) => {
-    setScene((current) => {
-      const next = { ...current, objects: current.objects.map((object) => object.id === id ? { ...object, ...patch } : object) };
-      const updated = next.objects.find((object) => object.id === id);
-      if (updated) {engineRef.current?.update(updated);}
-      return next;
-    });
+  const commitDocument = useCallback((next: SceneDocument, recordHistory = true) => {
+    const normalized = normalizeSceneStructure(next);
+    sceneRef.current = normalized;
+    if (recordHistory) {historyRef.current?.push(normalized);}
+    setScene(normalized);
+    return normalized;
   }, []);
+
+  useEffect(() => { sceneRef.current = scene; }, [scene]);
+
+  const patchSceneObject = useCallback((id: string, patch: Partial<SceneObjectDocument>, recordHistory = true) => {
+    const current = sceneRef.current;
+    const target = current.objects.find((object) => object.id === id);
+    const unlockSelf = target?.locked === true && patch.locked === false && !isObjectLocked(current, { ...target, locked: false });
+    if (!target || (isObjectLocked(current, target) && !unlockSelf)) {setMessage('O objeto está bloqueado e não pode ser alterado.'); return;}
+    const updated = { ...target, ...patch };
+    const next = { ...current, objects: current.objects.map((object) => object.id === id ? updated : object) };
+    commitDocument(next, recordHistory);
+    engineRef.current?.update(updated);
+  }, [commitDocument]);
+
+  const undo = useCallback(() => {
+    const snapshot = historyRef.current?.undo();
+    if (!snapshot) {return;}
+    const next = { ...snapshot, camera: sceneRef.current.camera };
+    commitDocument(next, false);
+    engineRef.current?.setScene(next);
+    setSelectedId(undefined); setSelectedIds([]);
+  }, [commitDocument]);
+
+  const redo = useCallback(() => {
+    const snapshot = historyRef.current?.redo();
+    if (!snapshot) {return;}
+    const next = { ...snapshot, camera: sceneRef.current.camera };
+    commitDocument(next, false);
+    engineRef.current?.setScene(next);
+    setSelectedId(undefined); setSelectedIds([]);
+  }, [commitDocument]);
+
+  const commitStructure = useCallback((next: SceneDocument) => {
+    if (next === sceneRef.current) {return;}
+    const committed = commitDocument(next);
+    engineRef.current?.setSceneStructure(committed.groups, committed.layers, committed.objects);
+  }, [commitDocument]);
+
+  const setSelection = useCallback((ids: string[], primaryId?: string) => {
+    const valid = ids.filter((id) => sceneRef.current.objects.some((object) => object.id === id));
+    setSelectedIds(valid);
+    const primary = primaryId && valid.includes(primaryId) ? primaryId : valid[0];
+    setSelectedId(primary);
+    engineRef.current?.selectMany(valid, primary);
+  }, []);
+
+  const replaceScene = useCallback((next: SceneDocument) => {
+    const normalized = normalizeSceneStructure(next);
+    sceneRef.current = normalized;
+    historyRef.current = new SceneHistory(normalized);
+    setScene(normalized);
+    setSelection([], undefined);
+    engineRef.current?.setScene(normalized);
+  }, [setSelection]);
+
+
+  const deleteObjects = useCallback((ids: string[]) => {
+    const current = sceneRef.current;
+    const deletable = new Set(current.objects.filter((object) => ids.includes(object.id) && !isObjectLocked(current, object)).map((object) => object.id));
+    if (!deletable.size) {return;}
+    const next = {
+      ...current,
+      objects: current.objects.filter((object) => !deletable.has(object.id)),
+      connections: (current.connections ?? []).filter((connection) => !deletable.has(connection.from.objectId) && !deletable.has(connection.to.objectId)),
+    };
+    deletable.forEach((id) => engineRef.current?.remove(id));
+    commitDocument(next);
+    setSelection(selectedIds.filter((id) => !deletable.has(id)));
+  }, [commitDocument, selectedIds, setSelection]);
+
+  const duplicateSelection = useCallback((ids = selectedIds) => {
+    const current = sceneRef.current;
+    const result = duplicateSceneObjects(current, ids, copyBindingsOnDuplicate, (base) => `${base}-copy-${Date.now().toString(36)}-${idSequenceRef.current++}`);
+    if (!result.duplicatedIds.length) {return;}
+    commitDocument(result.scene);
+    result.scene.objects.filter((object) => result.duplicatedIds.includes(object.id)).forEach((object) => engineRef.current?.add(object));
+    setSelection(result.duplicatedIds, result.duplicatedIds[0]);
+  }, [commitDocument, copyBindingsOnDuplicate, selectedIds, setSelection]);
+
+  const groupSelection = useCallback(() => {
+    const current = sceneRef.current;
+    const next = groupObjects(current, selectedIds, `group-${Date.now().toString(36)}-${idSequenceRef.current++}`, `Grupo ${current.groups.length + 1}`);
+    if (next === current) {return;}
+    commitStructure(next);
+  }, [commitStructure, selectedIds]);
+
+  const ungroupSelection = useCallback(() => {
+    const current = sceneRef.current;
+    const groupIds = new Set(current.objects.filter((object) => selectedIds.includes(object.id) && object.groupId).map((object) => object.groupId!));
+    let next = current;
+    groupIds.forEach((id) => {next = ungroupScene(next, id);});
+    if (next !== current) {commitStructure(next);}
+  }, [commitStructure, selectedIds]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) {return;}
+      const command = event.ctrlKey || event.metaKey;
+      if (command && event.key.toLowerCase() === 'z') {event.preventDefault(); event.shiftKey ? redo() : undo();}
+      else if (command && event.key.toLowerCase() === 'y') {event.preventDefault(); redo();}
+      else if (command && event.key.toLowerCase() === 'd') {event.preventDefault(); duplicateSelection();}
+      else if (command && event.key.toLowerCase() === 'g') {event.preventDefault(); event.shiftKey ? ungroupSelection() : groupSelection();}
+      else if (event.key === 'Delete' || event.key === 'Backspace') {deleteObjects(selectedIds);}
+      else if (event.key === 'Escape') {setSelection([]);}
+      else if (event.key.toLowerCase() === 'w') {setMode('translate');}
+      else if (event.key.toLowerCase() === 'e') {setMode('rotate');}
+      else if (event.key.toLowerCase() === 'r') {setMode('scale');}
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deleteObjects, duplicateSelection, groupSelection, redo, selectedIds, setSelection, ungroupSelection, undo]);
+
 
   useEffect(() => {
     let disposed = false;
@@ -234,13 +361,26 @@ export function Vision3DEditor({ theme }: Props) {
       if (disposed || !canvasRef.current) {return;}
       try {
         const engine = Engine.create(canvasRef.current, scene, {
-          onSelect: setSelectedId,
+          onSelect: (id) => {setSelectedId(id); setSelectedIds(id ? [id] : []);},
+          onSelectionChange: (ids, primaryId) => {setSelectedIds(ids); setSelectedId(primaryId);},
           onTransform: (id, position, rotation, scale) => {
-            setScene((current) => ({
-              ...current,
-              objects: current.objects.map((object) => object.id === id ? { ...object, position, rotation, scale } : object),
-            }));
+            const next = {
+              ...sceneRef.current,
+              objects: sceneRef.current.objects.map((object) => object.id === id ? { ...object, position, rotation, scale } : object),
+            };
+            sceneRef.current = next;
+            setScene(next);
           },
+          onTransformBatch: (transforms) => {
+            const updates = new Map(transforms.map((item) => [item.id, item]));
+            const next = { ...sceneRef.current, objects: sceneRef.current.objects.map((object) => {
+              const transform = updates.get(object.id);
+              return transform ? { ...object, position: transform.position, rotation: transform.rotation, scale: transform.scale } : object;
+            }) };
+            sceneRef.current = next;
+            setScene(next);
+          },
+          onTransformEnd: () => {historyRef.current?.push(sceneRef.current);},
           onMetrics: setMetrics,
           onCamera: (position, target) => setScene((current) => ({ ...current, camera: { ...current.camera, position, target } })),
         });
@@ -286,9 +426,10 @@ export function Vision3DEditor({ theme }: Props) {
   useEffect(() => { engineRef.current?.setSimulation(dataMode === 'simulation' ? simulation.speed : 0, dataMode === 'simulation' ? simulation.temperature : undefined, dataMode === 'historical' ? false : dataMode === 'online' || simulation.playing, dataMode === 'simulation' ? samples : onlineSamples); }, [simulation, samples, dataMode, onlineSamples]);
 
   const addEquipment = (type: EquipmentType) => {
-    const nextObject = createSceneObject(type, scene.objects.filter((object) => object.type === type).length + 1);
-    const nextScene = { ...scene, objects: [...scene.objects, nextObject] };
-    setScene(nextScene);
+    const current = sceneRef.current;
+    const nextObject = createSceneObject(type, current.objects.filter((object) => object.type === type).length + 1);
+    const nextScene = { ...current, objects: [...current.objects, nextObject] };
+    commitDocument(nextScene);
     engineRef.current?.add(nextObject);
     setSelectedId(nextObject.id);
     engineRef.current?.select(nextObject.id);
@@ -298,19 +439,10 @@ export function Vision3DEditor({ theme }: Props) {
     if (selected) {patchSceneObject(selected.id, patch);}
   };
 
-  const duplicateSelected = () => {
-    if (!selected) {return;}
-    const copy = { ...selected, id: `${selected.type}-${Date.now().toString(36)}`, name: `${selected.name} cópia`, position: { ...selected.position, x: selected.position.x + 0.7 } };
-    setScene((current) => ({ ...current, objects: [...current.objects, copy] }));
-    engineRef.current?.add(copy);
-    engineRef.current?.select(copy.id);
-  };
+  const duplicateSelected = () => duplicateSelection(selectedIds.length ? selectedIds : selected ? [selected.id] : []);
 
   const deleteSelected = () => {
-    if (!selected) {return;}
-    engineRef.current?.remove(selected.id);
-    setScene((current) => ({ ...current, objects: current.objects.filter((object) => object.id !== selected.id), connections: (current.connections ?? []).filter((connection) => connection.from.objectId !== selected.id && connection.to.objectId !== selected.id) }));
-    setSelectedId(undefined);
+    if (selected) {deleteObjects(selectedIds.length ? selectedIds : [selected.id]);}
   };
 
   const exportScene = () => {
@@ -331,9 +463,7 @@ export function Vision3DEditor({ theme }: Props) {
     try {
       if (file.size > 5_000_000) {throw new Error('O arquivo excede o limite de 5 MB.');}
       const imported = deserializeScene(await file.text());
-      setScene(imported);
-      setSelectedId(undefined);
-      engineRef.current?.setScene(imported);
+      replaceScene(imported);
       setMessage('Cena importada e validada.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Não foi possível importar a cena.');
@@ -424,7 +554,7 @@ export function Vision3DEditor({ theme }: Props) {
     };
     const nextConnections = [...(scene.connections ?? []).filter((item) => item.id !== editingConnectionId), connection];
     if (!validateSceneDocument({ ...scene, connections: nextConnections })) {setMessage('Conexão duplicada ou referência inválida.'); return;}
-    setScene((current) => ({ ...current, connections: nextConnections }));
+    commitDocument({ ...sceneRef.current, connections: nextConnections });
     setEditingConnectionId(undefined); setConnectionFrom(''); setConnectionTo('');
     setMessage(compatibility.status === 'adapter-required' ? 'Conexão salva; os diâmetros exigem adaptador. Nenhum valor físico é propagado.' : 'Conexão salva. Nenhum valor físico é propagado.');
   };
@@ -460,7 +590,7 @@ export function Vision3DEditor({ theme }: Props) {
     setConnectionTo(JSON.stringify([connection.to.objectId, connection.to.portId]));
   };
   const removeConnection = (id: string) => {
-    setScene((current) => ({ ...current, connections: (current.connections ?? []).filter((connection) => connection.id !== id) }));
+    commitDocument({ ...sceneRef.current, connections: (sceneRef.current.connections ?? []).filter((connection) => connection.id !== id) });
     if (editingConnectionId === id) {setEditingConnectionId(undefined); setConnectionFrom(''); setConnectionTo('');}
   };
 
@@ -490,7 +620,7 @@ export function Vision3DEditor({ theme }: Props) {
     shell: { display: 'flex', flexDirection: 'column' as const, width: '100%', height: '100%', minHeight: 0, color: dark ? '#dce5ec' : '#1d2b36', background: dark ? '#111a22' : '#f2f5f7', fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12 },
     toolbar: { display: 'flex', alignItems: 'center', gap: 7, minHeight: 48, padding: '0 12px', borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#192630' : '#ffffff', flexWrap: 'wrap' as const },
     button: { border: `1px solid ${dark ? '#3b5363' : '#bdcbd4'}`, borderRadius: 5, padding: '6px 9px', background: dark ? '#223543' : '#fff', color: 'inherit', cursor: 'pointer' },
-    body: { position: 'relative' as const, display: 'grid', gridTemplateColumns: compact ? 'minmax(0, 1fr)' : editMode ? '188px minmax(0, 1fr) 270px' : '0 minmax(0, 1fr) 0', flex: 1, minHeight: 0 },
+    body: { position: 'relative' as const, display: 'grid', gridTemplateColumns: compact ? 'minmax(0, 1fr)' : editMode ? `${leftCollapsed ? 0 : leftPanelWidth}px minmax(0, 1fr) ${rightCollapsed ? 0 : rightPanelWidth}px` : '0 minmax(0, 1fr) 0', flex: 1, minHeight: 0 },
     panel: { minWidth: 0, overflow: 'auto' as const, padding: 12, borderRight: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#17232c' : '#fff' },
     rightPanel: { minWidth: 0, overflow: 'auto' as const, padding: 12, borderLeft: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#17232c' : '#fff' },
     canvas: { position: 'relative' as const, minWidth: 0, minHeight: 0, overflow: 'hidden', background: '#101a23' },
@@ -506,7 +636,9 @@ export function Vision3DEditor({ theme }: Props) {
       <div ref={shellRef} style={ui.shell} data-testid="vision3d-editor">
       <div style={ui.toolbar}>
         <strong style={{ marginRight: 8, color: dark ? '#e4edf3' : '#293c48', fontSize: 14 }}>Visão 3D</strong>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Cenário demonstrativo<select aria-label="Cenário demonstrativo" style={{ ...ui.input, width: 180 }} value={selectedExampleId} onChange={(event) => {const next = createSceneExample(event.currentTarget.value as SceneExampleId); setScene(next); setSelectedId(undefined); engineRef.current?.setScene(next);}}>{SCENE_EXAMPLES.map((example) => <option key={example.id} value={example.id}>{example.label}</option>)}</select></label>
+        {!compact && leftCollapsed && <button type="button" style={ui.button} aria-label="Expandir painel esquerdo" onClick={() => setLeftCollapsed(false)}>› Biblioteca</button>}
+        {!compact && rightCollapsed && <button type="button" style={ui.button} aria-label="Expandir painel direito" onClick={() => setRightCollapsed(false)}>‹ Inspetor</button>}
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Cenário demonstrativo<select aria-label="Cenário demonstrativo" style={{ ...ui.input, width: 180 }} value={selectedExampleId} onChange={(event) => {const next = createSceneExample(event.currentTarget.value as SceneExampleId); replaceScene(next);}}>{SCENE_EXAMPLES.map((example) => <option key={example.id} value={example.id}>{example.label}</option>)}</select></label>
         <input aria-label="Nome da cena" style={{ ...ui.input, width: 190 }} maxLength={120} value={scene.name} onChange={(event) => setScene((current) => ({ ...current, name: event.currentTarget.value }))} />
         <button type="button" style={{ ...ui.button, color: editMode ? '#cde6f5' : '#a4e2bc' }} aria-pressed={!editMode} onClick={() => setEditMode((current) => !current)}>{editMode ? 'Modo edição' : 'Modo visualização'}</button>
         {(['simulation', 'online', 'historical'] as const).map((nextMode) => <button key={nextMode} type="button" style={{ ...ui.button, borderColor: dataMode === nextMode ? '#67a8ca' : undefined }} aria-pressed={dataMode === nextMode} onClick={() => setDataMode(nextMode)}>{nextMode === 'simulation' ? 'Simulação' : nextMode === 'online' ? 'Online' : 'Histórico'}</button>)}
@@ -515,10 +647,16 @@ export function Vision3DEditor({ theme }: Props) {
         <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Gráficos<select aria-label="Perfil gráfico" style={{ ...ui.input, width: 130 }} value={qualityProfile} onChange={(event) => setQualityProfile(event.currentTarget.value as GraphicsQualityProfile)}><option value="automatic">Automático</option><option value="economy">Econômico</option><option value="balanced">Balanceado</option><option value="high">Alta qualidade</option></select></label>
         <button type="button" style={ui.button} aria-expanded={showDiagnostics} onClick={() => setShowDiagnostics((current) => !current)}>Diagnóstico</button>
         {compact && editMode && <><button type="button" style={ui.button} aria-expanded={showLibraryPanel} onClick={() => setShowLibraryPanel((current) => !current)}>Biblioteca</button><button type="button" style={ui.button} aria-expanded={showInspectorPanel} onClick={() => setShowInspectorPanel((current) => !current)}>Inspeção</button></>}
-        <button type="button" style={ui.button} onClick={() => { const empty = createEmptyScene(); setScene(empty); setSelectedId(undefined); engineRef.current?.setScene(empty); }}>Nova cena</button>
+        <button type="button" style={ui.button} onClick={() => { replaceScene(createEmptyScene()); }}>Nova cena</button>
         <button type="button" style={ui.button} onClick={() => importRef.current?.click()}>Importar JSON</button>
         <button type="button" style={ui.button} onClick={exportScene}>Exportar JSON</button>
         <button type="button" style={ui.button} onClick={saveScene}>Salvar local</button>
+        <button type="button" style={{ ...ui.button, opacity: canUndo ? 1 : 0.5 }} disabled={!canUndo} onClick={undo}>Desfazer</button>
+        <button type="button" style={{ ...ui.button, opacity: canRedo ? 1 : 0.5 }} disabled={!canRedo} onClick={redo}>Refazer</button>
+        <button type="button" style={ui.button} onClick={() => setSelection(scene.objects.map((object) => object.id))}>Selecionar todos</button>
+        <button type="button" style={ui.button} onClick={() => setSelection([])}>Limpar seleção</button>
+        <button type="button" style={ui.button} disabled={selectedIds.length < 2} onClick={groupSelection}>Agrupar</button>
+        <button type="button" style={ui.button} disabled={!scene.groups.some((group) => selectedIds.some((id) => scene.objects.find((object) => object.id === id)?.groupId === group.id))} onClick={ungroupSelection}>Desagrupar</button>
         <span style={{ flex: 1 }} />
         <button type="button" style={ui.button} onClick={() => engineRef.current?.centerCamera()}>Centralizar câmera</button>
         <button type="button" style={ui.button} onClick={() => engineRef.current?.resetCamera()}>Reset câmera</button>
@@ -532,14 +670,19 @@ export function Vision3DEditor({ theme }: Props) {
       </div>
       {showDiagnostics && <section aria-label="Diagnóstico da Visão 3D" style={{ padding: 10, borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#101a22' : '#fff' }}><div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}><strong>Renderer:</strong> {metrics.renderer ?? 'detectando'} <span>Perfil: {qualityProfile}</span><span>Objetos visíveis: {metrics.visibleObjectCount ?? 0}/{metrics.objectCount}</span><span>FPS {metrics.fps}</span><span>Frame {metrics.frameTimeMs.toFixed(1)} ms</span><span>Draw calls {metrics.drawCalls}</span><span>Triângulos {metrics.triangles}</span><span>Geometrias {metrics.geometries}</span><span>Materiais {metrics.materials}</span>{metrics.heapBytes !== undefined && <span>Heap {(metrics.heapBytes / 1048576).toFixed(1)} MiB</span>}{metrics.firstRenderMs !== undefined && <span>Primeiro frame {metrics.firstRenderMs.toFixed(0)} ms</span>}<button type="button" style={ui.button} onClick={() => void copyDiagnostics()}>Copiar relatório sanitizado</button></div><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 140, overflow: 'auto', marginBottom: 0 }}>{JSON.stringify({ metrics, profile: qualityProfile }, null, 2)}</pre></section>}
       <div style={ui.body}>
-        <aside style={{ ...ui.panel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, left: 0, zIndex: 3, width: compact ? 'min(220px, 75vw)' : 188, display: editMode && (!compact || showLibraryPanel) ? 'block' : 'none' }} aria-label="Biblioteca e hierarquia">
-          <h2 style={ui.title}>Equipamentos</h2>
+        <aside style={{ ...ui.panel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, left: 0, zIndex: 3, width: compact ? 'min(220px, 75vw)' : leftPanelWidth, display: editMode && !leftCollapsed && (!compact || showLibraryPanel) ? 'block' : 'none' }} aria-label="Biblioteca e hierarquia">
+          {!compact && <label style={ui.field}>Largura do painel · {leftPanelWidth}px<input aria-label="Largura do painel esquerdo" type="range" min="180" max="380" step="10" value={leftPanelWidth} onChange={(event) => setLeftPanelWidth(Number(event.currentTarget.value))} /></label>}
+          <h2 style={{ ...ui.title, display: 'flex', alignItems: 'center' }}><span style={{ flex: 1 }}>Equipamentos</span>{!compact && <button type="button" style={ui.button} aria-label="Recolher painel esquerdo" onClick={() => setLeftCollapsed(true)}>‹</button>}</h2>
           <label style={ui.field}>Pesquisar equipamentos<input aria-label="Pesquisar equipamentos" value={equipmentSearch} onChange={(event) => setEquipmentSearch(event.currentTarget.value)} style={ui.input} placeholder="Nome ou descrição" /></label>
           <label style={ui.field}>Categoria<select aria-label="Categoria de equipamentos" style={ui.input} value={equipmentCategory} onChange={(event) => setEquipmentCategory(event.currentTarget.value as EquipmentCategory | 'all')}><option value="all">Todas</option>{EQUIPMENT_CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}</select></label>
           <button type="button" aria-pressed={showFavorites} style={ui.rowButton} onClick={() => setShowFavorites((current) => !current)}>★ Favoritos</button>
           {filteredEquipment.map((item) => <div key={item.type} style={{ marginBottom: 5, borderBottom: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}` }}><button type="button" style={ui.rowButton} title={item.description} onClick={() => addEquipment(item.type)}><EquipmentThumbnail type={item.type} color={item.color} /><span aria-hidden="true">＋</span><span><strong>{item.label}</strong><small style={{ display: 'block', opacity: 0.72 }}>{item.animations.join(' · ') || 'Estático'}{item.ports?.length ? ` · ${item.ports.length} portas` : ''}</small></span></button><button type="button" aria-label={`${favorites.includes(item.type) ? 'Remover dos' : 'Adicionar aos'} favoritos: ${item.label}`} style={{ ...ui.button, margin: '0 0 6px 8px', padding: '2px 6px' }} onClick={() => toggleFavorite(item.type)}>{favorites.includes(item.type) ? '★' : '☆'}</button></div>)}
           <h2 style={{ ...ui.title, marginTop: 20 }}>Hierarquia</h2>
-          {scene.objects.map((object) => <button key={object.id} type="button" style={{ ...ui.rowButton, background: object.id === selectedId ? (dark ? '#294457' : '#e7f1f7') : 'transparent', borderColor: object.id === selectedId ? (dark ? '#47718a' : '#a7c4d5') : 'transparent' }} aria-pressed={object.id === selectedId} onClick={() => { setSelectedId(object.id); engineRef.current?.select(object.id); }}>{object.visible ? '◈' : '○'} {object.name}</button>)}
+          <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}><strong style={{ flex: 1 }}>Camadas</strong><button type="button" style={ui.button} onClick={() => {const id = `layer-${Date.now().toString(36)}`; commitStructure({ ...sceneRef.current, layers: [...sceneRef.current.layers, { id, name: `Camada ${sceneRef.current.layers.length + 1}`, visible: true, locked: false }] });}}>＋</button></div>
+          {scene.layers.map((layer) => <div key={layer.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><button type="button" style={{ ...ui.rowButton, flex: 1 }} title="Clique duplo para renomear" onDoubleClick={() => {const name = window.prompt('Nome da camada', layer.name); if (name?.trim()) {commitStructure({ ...sceneRef.current, layers: sceneRef.current.layers.map((item) => item.id === layer.id ? { ...item, name: name.trim().slice(0, 80) } : item) });}}} onClick={() => setSelection(scene.objects.filter((object) => object.layerId === layer.id).map((object) => object.id))}>▤ {layer.name}</button><button type="button" aria-label={`${layer.visible ? 'Ocultar' : 'Mostrar'} camada ${layer.name}`} style={ui.button} onClick={() => commitStructure(setLayerState(sceneRef.current, layer.id, { visible: !layer.visible }))}>{layer.visible ? '◉' : '○'}</button><button type="button" aria-label={`${layer.locked ? 'Desbloquear' : 'Bloquear'} camada ${layer.name}`} style={ui.button} onClick={() => commitStructure(setLayerState(sceneRef.current, layer.id, { locked: !layer.locked }))}>{layer.locked ? '🔒' : '🔓'}</button><button type="button" aria-label={`Mover seleção para ${layer.name}`} style={ui.button} onClick={() => commitStructure(moveObjectsToLayer(sceneRef.current, selectedIds, layer.id))}>⇥</button></div>)}
+          <label style={{ ...ui.rowButton, padding: 0 }}><input type="checkbox" checked={copyBindingsOnDuplicate} onChange={(event) => setCopyBindingsOnDuplicate(event.currentTarget.checked)} /> Copiar vínculos ao duplicar</label><div style={{ display: 'flex', gap: 5, alignItems: 'center', marginTop: 10 }}><strong style={{ flex: 1 }}>Grupos</strong><span>{scene.groups.length}</span></div>
+          {scene.groups.map((group) => <div key={group.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><button type="button" aria-label={`${collapsedGroups.includes(group.id) ? 'Expandir' : 'Recolher'} grupo ${group.name}`} aria-expanded={!collapsedGroups.includes(group.id)} style={ui.button} onClick={() => setCollapsedGroups((current) => current.includes(group.id) ? current.filter((id) => id !== group.id) : [...current, group.id])}>{collapsedGroups.includes(group.id) ? '▸' : '▾'}</button><button type="button" style={{ ...ui.rowButton, flex: 1 }} title="Clique duplo para renomear" onDoubleClick={() => {const name = window.prompt('Nome do grupo', group.name); if (name?.trim()) {commitStructure({ ...sceneRef.current, groups: sceneRef.current.groups.map((item) => item.id === group.id ? { ...item, name: name.trim().slice(0, 80) } : item) });}}} onClick={() => setSelection(descendantObjectIds(scene, group.id))}>▸ {group.name}</button><button type="button" aria-label={`${group.visible ? 'Ocultar' : 'Mostrar'} grupo ${group.name}`} style={ui.button} onClick={() => commitStructure(setGroupState(sceneRef.current, group.id, { visible: !group.visible }))}>{group.visible ? '◉' : '○'}</button><button type="button" aria-label={`${group.locked ? 'Desbloquear' : 'Bloquear'} grupo ${group.name}`} style={ui.button} onClick={() => commitStructure(setGroupState(sceneRef.current, group.id, { locked: !group.locked }))}>{group.locked ? '🔒' : '🔓'}</button></div>)}
+          {scene.objects.filter((object) => {let id = object.groupId; while (id) {if (collapsedGroups.includes(id)) {return false;} id = scene.groups.find((group) => group.id === id)?.parentId;} return true;}).map((object) => <div key={object.id} style={{ display: 'flex', gap: 3, alignItems: 'center' }}><button type="button" style={{ ...ui.rowButton, flex: 1, paddingLeft: object.groupId ? 20 : 8, background: selectedIds.includes(object.id) ? (dark ? '#294457' : '#e7f1f7') : 'transparent', borderColor: selectedIds.includes(object.id) ? (dark ? '#47718a' : '#a7c4d5') : 'transparent' }} aria-pressed={selectedIds.includes(object.id)} onClick={(event) => {const next = toggleObjectSelection(selectedIds, object.id, event.ctrlKey || event.metaKey || event.shiftKey); setSelection(next, object.id);}}>{object.visible ? '◈' : '○'} {object.name}</button><button type="button" aria-label={`${object.locked ? 'Desbloquear' : 'Bloquear'} ${object.name}`} style={ui.button} onClick={() => patchSceneObject(object.id, { locked: !object.locked })}>{object.locked ? '🔒' : '🔓'}</button></div>)}
         </aside>
         <section style={ui.canvas} aria-label="Viewport 3D">
           <div ref={canvasRef} style={{ position: 'absolute', inset: 0 }} />
@@ -557,8 +700,9 @@ export function Vision3DEditor({ theme }: Props) {
             {(['translate', 'rotate', 'scale'] as TransformMode[]).map((transformMode) => <button key={transformMode} type="button" aria-pressed={mode === transformMode} style={{ ...ui.button, padding: '5px 8px', color: mode === transformMode ? '#fff' : '#c4d0d8', background: mode === transformMode ? '#315a73' : 'transparent' }} onClick={() => setMode(transformMode)}>{transformMode === 'translate' ? 'Mover' : transformMode === 'rotate' ? 'Rotacionar' : 'Escalar'}</button>)}
           </div>}
         </section>
-        <aside style={{ ...ui.rightPanel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, right: 0, zIndex: 3, width: compact ? 'min(280px, 78vw)' : 270, display: (editMode || selected) && (!compact || showInspectorPanel || !editMode) ? 'block' : 'none' }} aria-label="Propriedades e simulação">
-          <h2 style={ui.title}>Inspeção</h2>
+        <aside style={{ ...ui.rightPanel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, right: 0, zIndex: 3, width: compact ? 'min(280px, 78vw)' : rightPanelWidth, display: (editMode || selected) && (!compact || showInspectorPanel || !editMode) ? 'block' : 'none' }} aria-label="Propriedades e simulação">
+          {!compact && <label style={ui.field}>Largura do inspetor · {rightPanelWidth}px<input aria-label="Largura do painel direito" type="range" min="220" max="440" step="10" value={rightPanelWidth} onChange={(event) => setRightPanelWidth(Number(event.currentTarget.value))} /></label>}
+          <h2 style={{ ...ui.title, display: 'flex', alignItems: 'center' }}><span style={{ flex: 1 }}>Inspeção</span>{!compact && <button type="button" style={ui.button} aria-label="Recolher painel direito" onClick={() => setRightCollapsed(true)}>›</button>}</h2>
           {editMode && <section aria-label="Editor de conexões" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}` }}>
             <h3 style={ui.title}>Conexões ({(scene.connections ?? []).length})</h3>
             <label style={ui.field}>Porta inicial<select aria-label="Porta inicial" style={ui.input} value={connectionFrom} onChange={(event) => setConnectionFrom(event.currentTarget.value)}><option value="">Selecione equipamento e porta</option>{connectionPortOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
@@ -615,7 +759,7 @@ export function Vision3DEditor({ theme }: Props) {
           <div style={{ display: 'flex', gap: 6 }}><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: true }))}>Simular falha</button><button type="button" style={ui.button} onClick={() => setSimulation((current) => ({ ...current, failed: false }))}>Normalizar</button></div></>}
         </aside>
       </div>
-      <footer style={ui.status}><span>Objetos: {metrics.objectCount}</span><span style={{ marginLeft: 12 }}>Bindings: {sceneBindings.length}</span><span style={{ marginLeft: 12 }}>Tags únicas: {new Set(sceneBindings.filter((binding) => binding.source).map((binding) => `${binding.source?.dataSourceUid}/${binding.source?.serverPath}/${binding.source?.pointName}`)).size}</span><span style={{ marginLeft: 12 }}>Válidos: {validSampleCount}</span><span style={{ marginLeft: 12 }}>Qualidade desconhecida: {unknownQualityCount}</span><span style={{ marginLeft: 12 }}>Inválidos: {invalidSampleCount}</span><span style={{ marginLeft: 12 }}>Desatualizados: {staleSampleCount}</span><span style={{ marginLeft: 12 }}>Origem: {dataMode === 'simulation' ? 'fictícia' : 'PI/Grafana'}</span><span style={{ marginLeft: 12 }}>Atualização: {lastSampleUpdate ? new Date(lastSampleUpdate).toLocaleTimeString() : '—'}</span><span style={{ marginLeft: 12 }}>FPS: {metrics.fps}</span><span style={{ marginLeft: 12 }}>Frame: {metrics.frameTimeMs.toFixed(1)} ms</span>{metrics.firstRenderMs !== undefined && <span style={{ marginLeft: 12 }}>1º frame: {metrics.firstRenderMs.toFixed(0)} ms</span>}<span style={{ marginLeft: 12 }}>Draw calls: {metrics.drawCalls}</span><span style={{ marginLeft: 12 }}>Triângulos: {metrics.triangles}</span><span style={{ marginLeft: 12 }}>Geometrias: {metrics.geometries}</span><span style={{ marginLeft: 12 }}>Materiais: {metrics.materials}</span>{metrics.heapBytes !== undefined && <span style={{ marginLeft: 12 }}>Heap JS: {(metrics.heapBytes / 1024 / 1024).toFixed(1)} MiB</span>}<span style={{ marginLeft: 12 }}>{dataError || message || 'Editor visual • Three.js/WebGL'}</span></footer>
+      <footer style={ui.status}><span>Objetos: {metrics.objectCount}</span><span style={{ marginLeft: 12 }}>Selecionados: {selectedIds.length}</span>{selected && <span style={{ marginLeft: 12 }}>XYZ: {selected.position.x.toFixed(2)}, {selected.position.y.toFixed(2)}, {selected.position.z.toFixed(2)}</span>}<span style={{ marginLeft: 12 }}>Bindings: {sceneBindings.length}</span><span style={{ marginLeft: 12 }}>Tags únicas: {new Set(sceneBindings.filter((binding) => binding.source).map((binding) => `${binding.source?.dataSourceUid}/${binding.source?.serverPath}/${binding.source?.pointName}`)).size}</span><span style={{ marginLeft: 12 }}>Válidos: {validSampleCount}</span><span style={{ marginLeft: 12 }}>Qualidade desconhecida: {unknownQualityCount}</span><span style={{ marginLeft: 12 }}>Inválidos: {invalidSampleCount}</span><span style={{ marginLeft: 12 }}>Desatualizados: {staleSampleCount}</span><span style={{ marginLeft: 12 }}>Origem: {dataMode === 'simulation' ? 'fictícia' : 'PI/Grafana'}</span><span style={{ marginLeft: 12 }}>Atualização: {lastSampleUpdate ? new Date(lastSampleUpdate).toLocaleTimeString() : '—'}</span><span style={{ marginLeft: 12 }}>FPS: {metrics.fps}</span><span style={{ marginLeft: 12 }}>Frame: {metrics.frameTimeMs.toFixed(1)} ms</span>{metrics.firstRenderMs !== undefined && <span style={{ marginLeft: 12 }}>1º frame: {metrics.firstRenderMs.toFixed(0)} ms</span>}<span style={{ marginLeft: 12 }}>Draw calls: {metrics.drawCalls}</span><span style={{ marginLeft: 12 }}>Triângulos: {metrics.triangles}</span><span style={{ marginLeft: 12 }}>Geometrias: {metrics.geometries}</span><span style={{ marginLeft: 12 }}>Materiais: {metrics.materials}</span>{metrics.heapBytes !== undefined && <span style={{ marginLeft: 12 }}>Heap JS: {(metrics.heapBytes / 1024 / 1024).toFixed(1)} MiB</span>}<span style={{ marginLeft: 12 }}>{dataError || message || 'Editor visual • Three.js/WebGL'}</span></footer>
     </div>
   );
 }

@@ -26,9 +26,24 @@ describe('vision3d scene documents', () => {
     const current = createDefaultScene();
     const { dataMode: _dataMode, pollingIntervalMs: _polling, showLabels: _labels, historicalAt: _historicalAt, ...phaseOne } = current;
     const migrated = deserializeScene(JSON.stringify({ ...phaseOne, schemaVersion: 1 }));
-    expect(migrated.schemaVersion).toBe(2);
+    expect(migrated.schemaVersion).toBe(3);
     expect(migrated.dataMode).toBe('simulation');
     expect(migrated.objects).toEqual(current.objects);
+  });
+
+  it('migrates schema v2 groups/layers defaults and preserves saved connections', () => {
+    const current = createEmptyScene();
+    const pump = createSceneObject('centrifugalPump', 1);
+    const pipe = createSceneObject('straightPipe', 1);
+    pump.id = 'pump-v2'; pipe.id = 'pipe-v2';
+    current.objects = [pump, pipe];
+    current.connections = [{ id: 'connection-v2', from: { objectId: pump.id, portId: 'outlet' }, to: { objectId: pipe.id, portId: 'inlet' } }];
+    const legacy = { ...current, schemaVersion: 2, groups: undefined, layers: undefined, objects: current.objects.map(({ layerId: _layer, ...object }) => object) };
+    const migrated = deserializeScene(JSON.stringify(legacy));
+    expect(migrated.schemaVersion).toBe(3);
+    expect(migrated.connections).toEqual(current.connections);
+    expect(migrated.layers).toEqual([{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }]);
+    expect(migrated.objects.every((object) => object.layerId === 'layer-equipment')).toBe(true);
   });
 
   it('rejects unsafe or malformed imported documents and oversized files', () => {

@@ -1,7 +1,7 @@
 import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import type { EquipmentMaterialId } from '../equipment/MaterialLibrary';
 
-export const VISION3D_SCHEMA_VERSION = 2 as const;
+export const VISION3D_SCHEMA_VERSION = 3 as const;
 
 export type EquipmentType = 'motor' | 'coil' | 'roller' | 'conveyor' | 'furnace' | 'sheet' | 'centrifugalPump' | 'verticalPump' | 'butterflyValve' | 'gateValve' | 'ballValve' | 'straightPipe' | 'elbow90' | 'tee' | 'flange' | 'verticalTank' | 'horizontalTank' | 'rectangularReservoir' | 'silo' | 'industrialFan' | 'coolingTower' | 'heatExchanger' | 'hydraulicCylinder' | 'beltConveyor' | 'bridgeCrane' | 'hoist' | 'fourHighMill' | 'uncoiler' | 'recoiler' | 'signalTower';
 export type DataQuality = 'good' | 'bad' | 'uncertain' | 'unknown';
@@ -60,6 +60,24 @@ export interface SceneObjectDocument {
   bindings: SceneBinding[];
   /** Ilustrative, bounded equipment-specific values; never industrial control setpoints. */
   parameters?: Record<string, number | string | boolean>;
+  groupId?: string;
+  layerId?: string;
+  locked?: boolean;
+}
+
+export interface SceneGroupDocument {
+  id: string;
+  name: string;
+  parentId?: string;
+  visible: boolean;
+  locked: boolean;
+}
+
+export interface SceneLayerDocument {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked: boolean;
 }
 
 export interface SceneConnectionEndpoint {
@@ -93,6 +111,8 @@ export interface SceneDocument {
   showLabels?: boolean;
   objects: SceneObjectDocument[];
   connections?: SceneConnection[];
+  groups: SceneGroupDocument[];
+  layers: SceneLayerDocument[];
 }
 
 export function createSceneObject(type: EquipmentType, index: number): SceneObjectDocument {
@@ -133,6 +153,7 @@ export function createSceneObject(type: EquipmentType, index: number): SceneObje
     color: color[type],
     materialPreset: 'painted-steel',
     visible: true,
+    layerId: 'layer-equipment',
     bindings,
     parameters,
   };
@@ -168,6 +189,8 @@ export function createDefaultScene(): SceneDocument {
     showLabels: true,
     connections: [],
     objects,
+    groups: [],
+    layers: [{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }],
   };
 }
 
@@ -179,5 +202,7 @@ export function createEmptyScene(): SceneDocument {
     name: 'Nova cena 3D',
     connections: [],
     objects: [],
+    groups: [],
+    layers: [{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }],
   };
 }

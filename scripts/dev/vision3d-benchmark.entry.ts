@@ -59,6 +59,11 @@ function percentile(values: number[], fraction: number): number | null {
   return sorted[Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1)];
 }
 
+function disposalMetrics(engine: SceneEngine): Record<string, unknown> {
+  const instrumented = engine as SceneEngine & { getDisposeTimings?: () => Record<string, unknown> };
+  return instrumented.getDisposeTimings?.() ?? {};
+}
+
 async function runOpenCloseCycles(count: number, warmupMs: number, cycles: number, seed: number): Promise<Array<Record<string, unknown>>> {
   const container = document.getElementById('viewport');
   if (!container) {throw new Error('Benchmark viewport is missing.');}
@@ -73,7 +78,7 @@ async function runOpenCloseCycles(count: number, warmupMs: number, cycles: numbe
     const heapBeforeBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? null;
     const disposeStarted = performance.now();
     engine.dispose();
-    const disposeTimings = engine.getDisposeTimings();
+    const disposeTimings = disposalMetrics(engine);
     engine = undefined;
     const teardownMs = performance.now() - disposeStarted;
     const gcStarted = performance.now();
@@ -132,7 +137,7 @@ async function run(count: number, warmupMs: number, sampleMs: number, seed: numb
   const heapBeforeDispose = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? null;
   const disposeStarted = performance.now();
   engine.dispose();
-  const disposeTimings = engine.getDisposeTimings();
+  const disposeTimings = disposalMetrics(engine);
   engine = undefined;
   const teardownMs = performance.now() - disposeStarted;
   const gcStarted = performance.now();

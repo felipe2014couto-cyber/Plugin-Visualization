@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { createEquipmentMesh, isolateEquipmentMaterials, updateEquipmentAlarm, updateEquipmentAnimation, updateEquipmentParameters } from '../equipment/EquipmentFactory';
-import type { DataSample, SceneDocument, SceneObjectDocument } from '../scene/SceneDocument';
+import type { DataSample, SceneDocument, SceneGroupDocument, SceneLayerDocument, SceneObjectDocument } from '../scene/SceneDocument';
+import { isObjectEffectivelyVisible, isObjectLocked, toggleObjectSelection } from '../scene/SceneStructure';
 import { resolveBindingSample } from '../bindings/BindingEngine';
 import { disposeSceneResources } from './ResourceManager';
 import { GRAPHICS_QUALITY_PROFILES, type GraphicsQualityProfile } from './GraphicsQuality';
@@ -26,7 +27,11 @@ export interface EngineMetrics {
 
 export interface SceneEngineCallbacks {
   onSelect: (id: string | undefined) => void;
+  onSelectionChange?: (ids: string[], primaryId: string | undefined) => void;
   onTransform: (id: string, position: SceneObjectDocument['position'], rotation: SceneObjectDocument['rotation'], scale: SceneObjectDocument['scale']) => void;
+  onTransformBatch?: (transforms: Array<{ id: string; position: SceneObjectDocument['position']; rotation: SceneObjectDocument['rotation']; scale: SceneObjectDocument['scale'] }>) => void;
+  onTransformStart?: () => void;
+  onTransformEnd?: () => void;
   onMetrics: (metrics: EngineMetrics) => void;
   onCamera: (position: SceneDocument['camera']['position'], target: SceneDocument['camera']['target']) => void;
 }
@@ -52,6 +57,7 @@ export class SceneEngine {
   private readonly orbit: OrbitControls;
   private readonly transform: TransformControls;
   private readonly objects = new Map<string, EngineObject>();
+  private structure: Pick<SceneDocument, 'groups' | 'layers'>;
   private readonly bindingValues = new Map<string, Map<SceneObjectDocument['bindings'][number]['property'], number | boolean | string>>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -61,7 +67,16 @@ export class SceneEngine {
   private readonly axes: THREE.AxesHelper;
   private readonly callbacks: SceneEngineCallbacks;
   private selectedId?: string;
+  private selectedIds: string[] = [];
   private selectionOutline?: THREE.BoxHelper;
+  private multiSelectionOutline?: THREE.Box3Helper;
+  private selectionPivot?: THREE.Group;
+  private multiTransformBaseline?: Map<string, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>;
+  private readonly pivotStartInverse = new THREE.Matrix4();
+  private readonly multiDelta = new THREE.Matrix4();
+  private readonly baselineMatrix = new THREE.Matrix4();
+  private readonly transformedMatrix = new THREE.Matrix4();
+  private readonly transformedEuler = new THREE.Euler();
   private frameId = 0;
   private lastFrame = 0;
   private fpsFrames = 0;
@@ -101,6 +116,7 @@ export class SceneEngine {
   private constructor(container: HTMLElement, sceneDocument: SceneDocument, callbacks: SceneEngineCallbacks) {
     this.host = container;
     this.callbacks = callbacks;
+    this.structure = { groups: sceneDocument.groups ?? [], layers: sceneDocument.layers ?? [] };
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
     if (sceneDocument.camera.projection === 'orthographic') {
@@ -161,6 +177,11 @@ export class SceneEngine {
       this.orbit.enabled = !this.transformDragging;
     });
     this.transform.addEventListener('objectChange', () => this.emitTransform());
+    this.transform.addEventListener('mouseDown', () => { this.beginMultiTransform(); this.callbacks.onTransformStart?.(); });
+    this.transform.addEventListener('mouseUp', () => {
+      this.multiTransformBaseline = undefined;
+      this.callbacks.onTransformEnd?.();
+    });
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
     document.addEventListener('visibilitychange', this.onVisibility);
@@ -213,6 +234,11 @@ export class SceneEngine {
       const selected = this.objects.get(this.selectedId)?.group;
       if (selected) {this.selectionOutline.update(selected);}
     }
+    if (this.multiSelectionOutline) {
+      const bounds = new THREE.Box3();
+      this.selectedIds.forEach((id) => { const group = this.objects.get(id)?.group; if (group?.visible) {bounds.expandByObject(group);} });
+      if (!bounds.isEmpty()) {this.multiSelectionOutline.box.copy(bounds); this.multiSelectionOutline.updateMatrixWorld(true);}
+    }
     this.renderer.render(this.scene, this.camera);
     if (this.firstRenderMs === undefined) {this.firstRenderMs = time - this.createdAt;}
     this.fpsFrames += 1;
@@ -255,6 +281,7 @@ export class SceneEngine {
   };
 
   setScene(document: SceneDocument): void {
+    this.structure = { groups: document.groups ?? [], layers: document.layers ?? [] };
     this.select(undefined);
     this.objects.forEach(({ group }) => {
       this.scene.remove(group);
@@ -276,6 +303,7 @@ export class SceneEngine {
     const group = createEquipmentMesh(document);
     group.traverse((object) => { object.userData.objectId = document.id; });
     group.traverse((object) => { if (object.name.startsWith('connection-port:')) {object.visible = this.editMode;} });
+    group.visible = isObjectEffectivelyVisible({ ...this.structure, objects: [document] } as SceneDocument, document);
     this.objects.set(document.id, { document, group });
     this.bindingValues.set(document.id, new Map());
     this.scene.add(group);
@@ -291,7 +319,7 @@ export class SceneEngine {
         this.bindingValues.delete(document.id);
       }
       this.add(document);
-      if (this.selectedId === document.id) {this.select(document.id);}
+      if (this.selectedIds.includes(document.id)) {this.selectMany(this.selectedIds, this.selectedId);}
       return;
     }
     current.document = document;
@@ -300,7 +328,7 @@ export class SceneEngine {
     current.group.position.set(document.position.x, document.position.y, document.position.z);
     current.group.rotation.set(document.rotation.x, document.rotation.y, document.rotation.z);
     updateEquipmentParameters(current.group, document);
-    current.group.visible = document.visible;
+    current.group.visible = isObjectEffectivelyVisible({ ...this.structure, objects: [document] } as SceneDocument, document);
     if (document.type === 'sheet') {current.group.userData.animationBaseX = document.position.x;}
   }
 
@@ -311,7 +339,22 @@ export class SceneEngine {
     disposeSceneResources(current.group);
     this.objects.delete(id);
     this.bindingValues.delete(id);
-    if (this.selectedId === id) {this.select(undefined);}
+    if (this.selectedIds.includes(id)) {this.selectMany(this.selectedIds.filter((item) => item !== id));}
+  }
+
+  setSceneStructure(groups: SceneGroupDocument[], layers: SceneLayerDocument[], documents?: SceneObjectDocument[]): void {
+    this.structure = { groups, layers };
+    const byId = new Map(documents?.map((document) => [document.id, document]) ?? []);
+    this.objects.forEach(({ document, group }) => {
+      const updated = byId.get(document.id);
+      if (updated) {this.objects.get(document.id)!.document = updated;}
+      const current = updated ?? document;
+      group.visible = isObjectEffectivelyVisible({ ...this.structure, objects: [current] } as SceneDocument, current);
+    });
+    if (this.selectedIds.every((id) => {
+      const entry = this.objects.get(id);
+      return !entry || isObjectLocked({ ...this.structure, objects: [entry.document] } as SceneDocument, entry.document);
+    })) {this.transform.detach();}
   }
 
   setTransformMode(mode: TransformMode): void {
@@ -322,7 +365,7 @@ export class SceneEngine {
     this.editMode = enabled;
     this.objects.forEach(({ group }) => group.traverse((object) => { if (object.name.startsWith('connection-port:')) {object.visible = enabled;} }));
     if (!enabled) {this.transform.detach();}
-    else {this.select(this.selectedId);}
+    else {this.selectMany(this.selectedIds, this.selectedId);}
   }
 
   setProjection(projection: 'perspective' | 'orthographic'): void {
@@ -479,26 +522,99 @@ export class SceneEngine {
   }
 
   select(id: string | undefined): void {
+    this.selectMany(id ? [id] : [], id);
+  }
+
+  selectMany(ids: string[], primaryId?: string): void {
     if (this.selectionOutline) {
       this.scene.remove(this.selectionOutline);
       this.selectionOutline.geometry.dispose();
       (this.selectionOutline.material as THREE.Material).dispose();
       this.selectionOutline = undefined;
     }
-    this.selectedId = id;
-    const group = id ? this.objects.get(id)?.group : undefined;
-    if (group && this.editMode) {
-      this.transform.attach(group);
-      this.selectionOutline = new THREE.BoxHelper(group, '#f2ab42');
-      this.scene.add(this.selectionOutline);
-    } else {
-      this.transform.detach();
-      if (group) {
-        this.selectionOutline = new THREE.BoxHelper(group, '#f2ab42');
-        this.scene.add(this.selectionOutline);
-      }
+    if (this.multiSelectionOutline) {
+      this.scene.remove(this.multiSelectionOutline);
+      this.multiSelectionOutline.geometry.dispose();
+      (this.multiSelectionOutline.material as THREE.Material).dispose();
+      this.multiSelectionOutline = undefined;
     }
-    this.callbacks.onSelect(id);
+    if (this.selectionPivot) {
+      this.transform.detach();
+      this.scene.remove(this.selectionPivot);
+      this.selectionPivot = undefined;
+    }
+    this.multiTransformBaseline = undefined;
+    this.selectedIds = [...new Set(ids)].filter((id) => this.objects.has(id));
+    this.selectedId = primaryId && this.selectedIds.includes(primaryId) ? primaryId : this.selectedIds[0];
+    const primary = this.selectedId ? this.objects.get(this.selectedId) : undefined;
+    if (this.selectedIds.length > 1) {
+      const editable = this.selectedIds.filter((id) => {
+        const item = this.objects.get(id)!;
+        return !isObjectLocked({ ...this.structure, objects: [item.document] } as SceneDocument, item.document);
+      });
+      if (editable.length > 1) {
+        const bounds = new THREE.Box3();
+        editable.forEach((id) => bounds.expandByObject(this.objects.get(id)!.group));
+        const pivot = new THREE.Group();
+        pivot.name = 'multi-selection-transform-pivot';
+        bounds.getCenter(pivot.position);
+        this.selectionPivot = pivot;
+        this.scene.add(pivot);
+        if (this.editMode) {this.transform.attach(pivot);}
+        this.multiSelectionOutline = new THREE.Box3Helper(bounds, '#f2ab42');
+        this.scene.add(this.multiSelectionOutline);
+      }
+    } else if (primary) {
+      const locked = isObjectLocked({ ...this.structure, objects: [primary.document] } as SceneDocument, primary.document);
+      if (this.editMode && !locked) {this.transform.attach(primary.group);}
+      this.selectionOutline = new THREE.BoxHelper(primary.group, '#f2ab42');
+      this.scene.add(this.selectionOutline);
+    }
+    if (!this.editMode || (primary && isObjectLocked({ ...this.structure, objects: [primary.document] } as SceneDocument, primary.document))) {this.transform.detach();}
+    this.callbacks.onSelect(this.selectedId);
+    this.callbacks.onSelectionChange?.([...this.selectedIds], this.selectedId);
+  }
+
+  private beginMultiTransform(): void {
+    if (!this.selectionPivot || this.selectedIds.length < 2) {return;}
+    this.selectionPivot.updateMatrix();
+    this.pivotStartInverse.copy(this.selectionPivot.matrix).invert();
+    this.multiTransformBaseline = new Map();
+    this.selectedIds.forEach((id) => {
+      const entry = this.objects.get(id);
+      if (!entry || isObjectLocked({ ...this.structure, objects: [entry.document] } as SceneDocument, entry.document)) {return;}
+      this.multiTransformBaseline!.set(id, {
+        position: entry.group.position.clone(),
+        quaternion: entry.group.quaternion.clone(),
+        scale: entry.group.scale.clone(),
+      });
+    });
+  }
+
+  private emitMultiTransform(): void {
+    if (!this.selectionPivot) {return;}
+    if (!this.multiTransformBaseline) {this.beginMultiTransform();}
+    if (!this.multiTransformBaseline) {return;}
+    this.selectionPivot.updateMatrix();
+    this.multiDelta.multiplyMatrices(this.selectionPivot.matrix, this.pivotStartInverse);
+    const transforms: Array<{ id: string; position: SceneObjectDocument['position']; rotation: SceneObjectDocument['rotation']; scale: SceneObjectDocument['scale'] }> = [];
+    this.multiTransformBaseline.forEach((baseline, id) => {
+      const entry = this.objects.get(id);
+      if (!entry) {return;}
+      this.baselineMatrix.compose(baseline.position, baseline.quaternion, baseline.scale);
+      this.transformedMatrix.multiplyMatrices(this.multiDelta, this.baselineMatrix);
+      this.transformedMatrix.decompose(entry.group.position, entry.group.quaternion, entry.group.scale);
+      this.transformedEuler.setFromQuaternion(entry.group.quaternion, 'XYZ');
+      const position = { x: entry.group.position.x, y: entry.group.position.y, z: entry.group.position.z };
+      const rotation = { x: this.transformedEuler.x, y: this.transformedEuler.y, z: this.transformedEuler.z };
+      const scale = { x: entry.group.scale.x, y: entry.group.scale.y, z: entry.group.scale.z };
+      entry.document.position = position;
+      entry.document.rotation = rotation;
+      entry.document.scale = scale;
+      if (entry.document.type === 'sheet') {entry.group.userData.animationBaseX = position.x;}
+      transforms.push({ id, position, rotation, scale });
+    });
+    this.callbacks.onTransformBatch?.(transforms);
   }
 
   resetCamera(): void {
@@ -567,10 +683,16 @@ export class SceneEngine {
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects(Array.from(this.objects.values()).map((item) => item.group), true);
     const selected = hits[0]?.object.userData.objectId as string | undefined;
-    this.select(selected);
+    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+      const next = toggleObjectSelection(this.selectedIds, selected, true);
+      this.selectMany(next, selected && next.includes(selected) ? selected : this.selectedId);
+    } else {
+      this.select(selected);
+    }
   }
 
   private emitTransform(): void {
+    if (this.selectionPivot) {this.emitMultiTransform(); return;}
     const entry = this.selectedId ? this.objects.get(this.selectedId) : undefined;
     if (!entry) {return;}
     const { x, y, z } = entry.group.position;

@@ -18,6 +18,14 @@ Na barra da Visão 3D, os perfis gráficos Automático, Econômico, Balanceado e
 
 Para homologar localmente, `docker-compose.yaml` usa Grafana 12; o manifesto declara suporte a partir de 9.3.16. `npm run server` exige Docker disponível e um build prévio (`npm run build`). A execução do Grafana local deve usar apenas datasource/fixtures de desenvolvimento. Os testes Jest cobrem schema, normalização, bindings e cancelamento; eles não homologam conexão PI real nem WebGL do Grafana.
 
+## Ferramentas de edição 3D
+
+Na Fase 4A, a hierarquia permite selecionar vários objetos com Ctrl/Shift, selecionar todos, limpar, agrupar/desagrupar, duplicar e excluir. Selecione múltiplos objetos e use o gizmo para uma transformação conjunta. O painel esquerdo permite criar camadas, selecionar seus objetos e alternar visibilidade/bloqueio; duplo clique em nome de camada ou grupo permite renomear. Grupos podem ser ocultos ou bloqueados. Sliders no topo dos painéis ajustam suas larguras.
+
+Atalhos: W move, E rotaciona, R escala, Delete/Backspace exclui, Ctrl+D duplica, Ctrl+G agrupa, Ctrl+Shift+G desagrupa, Ctrl+Z desfaz, Ctrl+Shift+Z ou Ctrl+Y refaz e Escape limpa seleção. Os atalhos são ignorados quando o foco está em input, textarea, select ou conteúdo editável.
+
+Desfazer/refazer mantém até 30 snapshots ou 20 MB (o limite menor), incluindo a cena serializada. Transformações do gizmo geram uma entrada ao concluir o gesto. O histórico não captura polling ou amostras PI. Drag and drop, clipboard, snap, alinhamento/distribuição e seleção por retângulo ainda pertencem à Fase 4B.
+
 Ao adicionar um equipamento, atualize `EquipmentType`, `createSceneObject`, `EquipmentFactory` e os testes. Geometrias e materiais imutáveis são liberados por referência; isole todo material alterado por binding/animação. Instancing atual só vale para partes repetidas internas a um equipamento.
 # Validação da biblioteca
 

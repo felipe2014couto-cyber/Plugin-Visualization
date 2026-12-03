@@ -4,7 +4,7 @@
 
 ## Fluxo
 
-1. `SceneSerializer` valida importação/exportação contra schema versão 2, migra cenas da versão 1 sem descartar objetos/bindings, valida referências de portas/conexões, limita a 500 objetos e 5 MB. `connections` é opcional para preservar documentos v2 anteriores.
+1. `SceneSerializer` valida importação/exportação contra schema versão 3, migra explicitamente documentos v1 e v2, valida referências de grupos/camadas/portas/conexões e limita a 500 objetos e 5 MB. Cenas antigas recebem a camada padrão `layer-equipment`; grupos começam vazios. IDs, bindings, transformações e conexões são preservados.
 2. `SceneEngine` cria um renderer para o elemento host, câmera, luzes, helpers, controles e objetos.
 3. `EquipmentFactory` monta equipamentos editáveis individualmente. Geometrias primitivas idênticas e materiais base são compartilhados em cache com contagem de referências. Presets geram variantes imutáveis compartilhadas; materiais que recebem cor/estado/animação mutável são clonados por equipamento antes da alteração. `ResourceManager` libera uma referência por malha e destrói o recurso quando o último dono sai.
 4. `MockDataProvider` fornece amostras locais; `GrafanaDataAdapter` reutiliza `getPiPointsCurrentValues` e `getPiTrendsHistoryForRange` de `src/pi/piDataSource.ts`, resolvendo o datasource/permissões no Grafana existente. `DataNormalizer` conserva tipo, qualidade desconhecida e ausência.
@@ -35,4 +35,6 @@ Ligações são metadados da cena e linhas visuais entre portas projetadas. Não
 
 `equipment/EquipmentRegistry.ts` centraliza os 30 tipos, categorias, limites configuráveis, propriedades vinculáveis, animações e portas. O inspetor e a pesquisa da biblioteca são gerados a partir deste registro. `MaterialLibrary.ts` fornece presets de acabamento independentes da cor base. `EquipmentFactory.ts` cria geometrias procedurais em famílias reutilizadas, e o `SceneEngine` atualiza os atributos vinculados sem consultas de dados no frame gráfico. Materiais e geometrias permanecem próprios de cada equipamento para permitir descarte isolado.
 
-As propriedades de equipamento são campos declarativos de `SceneBindingProperty` e são checadas pelo BindingEngine e serializer. A versão do schema continua 2: `parameters`, `materialPreset` e `connections` são opcionais para preservar cenas anteriores; os novos tipos passam a ser aceitos no schema atual. Nenhuma expressão executável ou referência a objetos internos do Three.js é aceita pelo documento.
+As propriedades de equipamento são campos declarativos de `SceneBindingProperty` e são checadas pelo BindingEngine e serializer. Schema 3 adiciona `groupId`, `layerId` e `locked` aos equipamentos, além de arrays `groups` e `layers`. Grupos armazenam hierarquia e estado de visibilidade/bloqueio; as transformações dos equipamentos permanecem em coordenadas mundiais, inclusive ao agrupar/desagrupar. Nenhuma expressão executável ou referência a objetos internos do Three.js é aceita pelo documento.
+
+`SceneHistory` armazena snapshots JSON limitados por 30 entradas e 20 MB, e exclui estado de renderer e amostras PI. O motor mantém seleção múltipla com pivô temporário; o pivô não é persistido. Mudanças de gizmo são capturadas no fim do gesto, enquanto as atualizações de polling não entram no histórico.
