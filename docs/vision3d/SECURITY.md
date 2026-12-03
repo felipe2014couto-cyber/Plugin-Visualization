@@ -7,6 +7,7 @@
 - Importar não executa código e o plugin não introduz bypass de autorização; bindings só aceitam propriedades/transformações enumeradas.
 - A busca de tag segue o datasource PI resolvido e as permissões da sessão Grafana. O JSON guarda UID/metadados identificadores, nunca credenciais.
 - Simulação, Online e Histórico são modos mutuamente exclusivos. Falha Online produz indisponibilidade, sem fallback fictício ou transmissão externa.
+- O painel Monaco da Fase 5A não executa nem persiste o conteúdo editado e não recebe dados PI/SIP. Execução fica desabilitada enquanto sandbox, CSP, mensagens e cancelamento não forem homologados em Chromium real; detalhes em `PROGRAMMING_SECURITY.md`.
 
 Pendente: homologação da fonte PI de desenvolvimento e revisão formal de segurança operacional; publicação/compartilhamento 3D e persistência backend também são fases futuras.
 # Limites da Fase 3

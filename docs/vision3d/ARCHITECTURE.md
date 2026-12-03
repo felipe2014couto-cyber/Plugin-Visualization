@@ -22,7 +22,7 @@ Instancing já é usado dentro de equipamentos nos rolos do transportador, aleta
 
 `automatic` começa em resolução reduzida e ajusta o pixel ratio em resposta ao FPS medido; `economy`, `balanced` e `high` usam pixel ratio/limites de FPS e sombras definidos em `GRAPHICS_QUALITY_PROFILES`. Antialiasing permanece habilitado na criação do renderer e não é alternado em tempo de execução. A preferência fica no localStorage, independente do documento exportado e dos dados consultados.
 
-Não há `eval`, iframe ou carregamento de código customizado. Importação de cena trata texto como dados e rejeita propriedades fora do contrato.
+O editor 3D não executa código customizado: o painel Monaco é carregado sob demanda e seu botão de execução permanece desativado até validação de um executor isolado em Chromium. Nenhum `eval`, iframe de execução ou código fornecido pelo usuário participa do motor principal. Importação de cena trata texto como dados e rejeita propriedades fora do contrato. O editor tradicional `src/programming/` possui prévia HTML distinta e não é conectado ao runtime 3D.
 
 ## Persistência
 

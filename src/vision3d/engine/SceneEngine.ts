@@ -272,7 +272,9 @@ export class SceneEngine {
       if (!bounds.isEmpty()) {this.multiSelectionOutline.box.copy(bounds); this.multiSelectionOutline.updateMatrixWorld(true);}
     }
     this.renderer.render(this.scene, this.camera);
-    if (this.firstRenderMs === undefined) {this.firstRenderMs = time - this.createdAt;}
+    // RAF timestamps share performance.now()'s monotonic origin in browsers,
+    // but using the same clock explicitly also keeps tests and embedded hosts consistent.
+    if (this.firstRenderMs === undefined) {this.firstRenderMs = Math.max(0, performance.now() - this.createdAt);}
     this.fpsFrames += 1;
     if (time - this.fpsStartedAt >= 1000) {
       const materials = new Set<THREE.Material>();

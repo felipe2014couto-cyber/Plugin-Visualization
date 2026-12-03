@@ -19,6 +19,8 @@ import { calculatePortAlignment, type PortAlignmentResult } from '../equipment/P
 import { alignByBounds, distributeByBounds, duplicateSceneObjectsAt, type EditAxis } from '../scene/SceneEditingTools';
 import { getScenePivot, transformSceneObjects, type SceneTransformOperation } from '../scene/ScenePrecisionTools';
 
+const Programming3DPanel = React.lazy(() => import('../programming/Programming3DPanel').then((module) => ({ default: module.Programming3DPanel })));
+
 const STORAGE_KEY = 'pims-vision-3d-scene-v1';
 const QUALITY_STORAGE_KEY = 'pims-vision-3d-quality-v1';
 const EDITING_STORAGE_KEY = 'pims-vision-3d-editing-v1';
@@ -101,6 +103,7 @@ export function Vision3DEditor({ theme }: Props) {
   if (!historyRef.current) {historyRef.current = new SceneHistory(normalizeSceneStructure(scene));}
   const [qualityProfile, setQualityProfile] = useState<GraphicsQualityProfile>(initialQuality);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [showProgramming, setShowProgramming] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [copyBindingsOnDuplicate, setCopyBindingsOnDuplicate] = useState(false);
@@ -959,7 +962,7 @@ export function Vision3DEditor({ theme }: Props) {
   }, [simulation.playing, simulation.failed]);
 
   const ui = {
-    shell: { display: 'flex', flexDirection: 'column' as const, width: '100%', height: '100%', minHeight: 0, color: dark ? '#dce5ec' : '#1d2b36', background: dark ? '#111a22' : '#f2f5f7', fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12 },
+    shell: { position: 'relative' as const, display: 'flex', flexDirection: 'column' as const, width: '100%', height: '100%', minHeight: 0, color: dark ? '#dce5ec' : '#1d2b36', background: dark ? '#111a22' : '#f2f5f7', fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12 },
     toolbar: { display: 'flex', alignItems: 'center', gap: 7, minHeight: 48, padding: '0 12px', borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#192630' : '#ffffff', flexWrap: 'wrap' as const },
     button: { border: `1px solid ${dark ? '#3b5363' : '#bdcbd4'}`, borderRadius: 5, padding: '6px 9px', background: dark ? '#223543' : '#fff', color: 'inherit', cursor: 'pointer' },
     body: { position: 'relative' as const, display: 'grid', gridTemplateColumns: compact ? 'minmax(0, 1fr)' : editMode ? `${leftCollapsed ? 0 : leftPanelWidth}px minmax(0, 1fr) ${rightCollapsed ? 0 : rightPanelWidth}px` : '0 minmax(0, 1fr) 0', flex: 1, minHeight: 0 },
@@ -988,6 +991,7 @@ export function Vision3DEditor({ theme }: Props) {
         <input aria-label="Nome da cena" style={{ ...ui.input, width: 190 }} maxLength={120} value={scene.name} onChange={(event) => setScene((current) => ({ ...current, name: event.currentTarget.value }))} />
         </>}
         <button type="button" style={{ ...ui.button, color: editMode ? '#cde6f5' : '#a4e2bc' }} aria-pressed={!editMode} onClick={() => setEditMode((current) => !current)}>{editMode ? 'Modo edição' : 'Modo visualização'}</button>
+        <button type="button" style={ui.button} aria-expanded={showProgramming} onClick={() => setShowProgramming((current) => !current)}>Programação</button>
         {(['simulation', 'online', 'historical'] as const).map((nextMode) => <button key={nextMode} type="button" style={{ ...ui.button, borderColor: dataMode === nextMode ? '#67a8ca' : undefined }} aria-pressed={dataMode === nextMode} onClick={() => setDataMode(nextMode)}>{nextMode === 'simulation' ? 'Simulação' : nextMode === 'online' ? 'Online' : 'Histórico'}</button>)}
         {dataMode === 'online' && <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Atualização <select aria-label="Frequência de atualização" style={ui.input} value={scene.pollingIntervalMs ?? 10_000} onChange={(event) => setScene((current) => ({ ...current, pollingIntervalMs: Number(event.currentTarget.value) }))}><option value={5000}>5 s</option><option value={10000}>10 s</option><option value={30000}>30 s</option><option value={60000}>60 s</option></select></label>}
         {dataMode === 'historical' && <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>Instante <input aria-label="Instante histórico" type="datetime-local" style={ui.input} value={historicalAt} onChange={(event) => { setHistoricalAt(event.currentTarget.value); setScene((current) => ({ ...current, historicalAt: Date.parse(event.currentTarget.value) })); }} /></label>}
@@ -1201,6 +1205,7 @@ export function Vision3DEditor({ theme }: Props) {
         </aside>
       </div>
       <footer style={ui.status}><span>Objetos: {metrics.objectCount}</span><span style={{ marginLeft: 12 }}>Selecionados: {selectedIds.length}</span>{selected && <span style={{ marginLeft: 12 }}>XYZ: {selected.position.x.toFixed(2)}, {selected.position.y.toFixed(2)}, {selected.position.z.toFixed(2)}</span>}<span style={{ marginLeft: 12 }}>Bindings: {sceneBindings.length}</span><span style={{ marginLeft: 12 }}>Tags únicas: {new Set(sceneBindings.filter((binding) => binding.source).map((binding) => `${binding.source?.dataSourceUid}/${binding.source?.serverPath}/${binding.source?.pointName}`)).size}</span><span style={{ marginLeft: 12 }}>Válidos: {validSampleCount}</span><span style={{ marginLeft: 12 }}>Qualidade desconhecida: {unknownQualityCount}</span><span style={{ marginLeft: 12 }}>Inválidos: {invalidSampleCount}</span><span style={{ marginLeft: 12 }}>Desatualizados: {staleSampleCount}</span><span style={{ marginLeft: 12 }}>Origem: {dataMode === 'simulation' ? 'fictícia' : 'PI/Grafana'}</span><span style={{ marginLeft: 12 }}>Atualização: {lastSampleUpdate ? new Date(lastSampleUpdate).toLocaleTimeString() : '—'}</span><span style={{ marginLeft: 12 }}>FPS: {metrics.fps}</span><span style={{ marginLeft: 12 }}>Frame: {metrics.frameTimeMs.toFixed(1)} ms</span>{metrics.firstRenderMs !== undefined && <span style={{ marginLeft: 12 }}>1º frame: {metrics.firstRenderMs.toFixed(0)} ms</span>}<span style={{ marginLeft: 12 }}>Draw calls: {metrics.drawCalls}</span><span style={{ marginLeft: 12 }}>Triângulos: {metrics.triangles}</span><span style={{ marginLeft: 12 }}>Geometrias: {metrics.geometries}</span><span style={{ marginLeft: 12 }}>Materiais: {metrics.materials}</span>{metrics.heapBytes !== undefined && <span style={{ marginLeft: 12 }}>Heap JS: {(metrics.heapBytes / 1024 / 1024).toFixed(1)} MiB</span>}<span style={{ marginLeft: 12 }}>{dataError || message || 'Editor visual • Three.js/WebGL'}</span></footer>
+      {showProgramming && <React.Suspense fallback={<div role="status" style={{ position: 'absolute', inset: 8, zIndex: 8, padding: 16, background: dark ? '#111b24' : '#fff' }}>Carregando editor de programação…</div>}><Programming3DPanel theme={theme} onClose={() => setShowProgramming(false)} /></React.Suspense>}
     </div>
   );
 }
