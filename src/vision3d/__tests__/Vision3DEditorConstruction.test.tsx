@@ -111,10 +111,11 @@ describe('Vision3DEditor construction interactions', () => {
     fireEvent.keyDown(window, { key: 'e' });
     fireEvent.keyDown(window, { key: 'Delete' });
     expect(mockEngine.setTransformMode).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText('Vistas'));
+    fireEvent.click(screen.getByText('Câmera'));
     fireEvent.change(screen.getByLabelText('Nome do ponto de vista'), { target: { value: 'Vista de teste' } });
     fireEvent.click(screen.getByRole('button', { name: 'Salvar vista atual' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Editor visual' }));
+    fireEvent.click(screen.getByText('Arquivo'));
     fireEvent.click(screen.getByRole('button', { name: 'Salvar local' }));
     expect(JSON.parse(localStorage.getItem('pims-vision-3d-scene-v1')!).cameraViews[0].name).toBe('Vista de teste');
   });
@@ -130,6 +131,7 @@ describe('Vision3DEditor construction interactions', () => {
     expect(screen.getByText(/2 ponto\(s\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Finalizar livre' }));
     expect(mockEngine.setPipes).toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Arquivo'));
     fireEvent.click(screen.getByRole('button', { name: 'Salvar local' }));
     const saved = JSON.parse(localStorage.getItem('pims-vision-3d-scene-v1') ?? '{}') as { pipes?: Array<{ points: unknown[] }> };
     expect(saved.pipes).toHaveLength(1);

@@ -14,6 +14,8 @@ Quando a Visão 3D fica inativa, o polling e atualizações visuais são interro
 
 O rail global é ocultado em apresentação/kiosk. A preferência de etiquetas é local à sessão e começa em Somente seleção. Diagnósticos detalhados são recolhidos por padrão.
 
+O editor visual organiza as ações em menus compactos (Arquivo, Editar, Inserir, Transformar, Conexões, Câmera e Ambiente). As ferramentas de edição ficam em um rail vertical no canvas, com controles contextuais para a ferramenta ativa. A biblioteca usa miniaturas em grade, e os painéis laterais podem ser redimensionados por divisores ou recolhidos; larguras são persistidas localmente. O inspetor recolhe propriedades avançadas e abre por contexto de seleção, conexões ou tubulação.
+
 ## Limitações atuais
 
-O redesign visual permanece parcial: a faixa principal ainda contém várias ações, larguras ainda usam controles deslizantes, e a biblioteca não está organizada em grade. Validar aparência em navegador e Grafana antes de declarar homologação visual.
+O layout foi implementado, mas a homologação visual nas cinco resoluções e nos dois temas ainda depende de uma sessão autenticada no Grafana. O servidor local responde com redirecionamento para `/login`; as capturas finais e a inspeção de interação no navegador autenticado permanecem pendentes.
