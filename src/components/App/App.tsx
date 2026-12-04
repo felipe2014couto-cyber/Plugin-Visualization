@@ -1685,11 +1685,13 @@ export function App() {
           </div>
         </main>
       </div>
-      <TimeRangeBar
-        selection={timeSelection}
-        onChange={setTimeSelection}
-        presentationMode={presentationMode}
-      />
+      <div style={{ display: activeModule === 'vision3d' ? 'none' : undefined }} aria-hidden={activeModule === 'vision3d'}>
+        <TimeRangeBar
+          selection={timeSelection}
+          onChange={setTimeSelection}
+          presentationMode={presentationMode}
+        />
+      </div>
       <PiChatPopover open={piChatOpen} onClose={() => setPiChatOpen(false)} />
     </div>
   );

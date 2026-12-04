@@ -75,6 +75,26 @@ describe('Vision3DEditor construction interactions', () => {
     expect(mockEngine.add).toHaveBeenCalledTimes(1);
   });
 
+  it('uses a compact two-column library and a contextual empty-scene inspector', async () => {
+    render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    expect(screen.getByTestId('vision3d-equipment-grid')).toHaveStyle({ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 88px), 1fr))' });
+    expect(screen.getByLabelText('Categoria de equipamentos')).toHaveStyle({ colorScheme: 'dark' });
+    expect(screen.getByTestId('vision3d-scene-summary')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Editor de conexões' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Editor de tubulações' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Velocidade da linha')).not.toBeInTheDocument();
+  });
+
+  it('does not present transform gizmo controls as active without a selection', async () => {
+    render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    const tools = within(screen.getByRole('toolbar', { name: 'Ferramentas do canvas 3D' }));
+    fireEvent.click(tools.getByRole('button', { name: 'Mover' }));
+    expect(tools.getByRole('button', { name: 'Mover' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(screen.getByTestId('vision3d-context-toolbar')).queryByLabelText('Incremento de posição')).not.toBeInTheDocument();
+  });
+
   it('cancels an uncommitted preview without adding a scene object', async () => {
     render(<Vision3DEditor theme="dark" />);
     await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());

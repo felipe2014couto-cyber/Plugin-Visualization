@@ -904,6 +904,9 @@ export class SceneEngine {
   }
 
   selectMany(ids: string[], primaryId?: string): void {
+    // A prior single selection can leave TransformControls attached when the new
+    // selection is empty. Always detach before computing and attaching the next one.
+    this.transform.detach();
     if (this.selectionOutline) {
       this.scene.remove(this.selectionOutline);
       this.selectionOutline.geometry.dispose();
@@ -917,7 +920,6 @@ export class SceneEngine {
       this.multiSelectionOutline = undefined;
     }
     if (this.selectionPivot) {
-      this.transform.detach();
       this.scene.remove(this.selectionPivot);
       this.selectionPivot = undefined;
     }
