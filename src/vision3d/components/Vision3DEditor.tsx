@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineMetrics, SceneEngine, TransformMode } from '../engine/SceneEngine';
+import type { RuntimePatch } from '../programming/ProgrammingRuntime';
 import type { GraphicsQualityProfile } from '../engine/GraphicsQuality';
 import { SceneHistory } from '../scene/SceneHistory';
 import { descendantObjectIds, groupObjects, isObjectLocked, moveObjectsToLayer, normalizeSceneStructure, setGroupState, setLayerState, toggleObjectSelection, ungroupScene } from '../scene/SceneStructure';
@@ -327,13 +328,22 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     return () => observer.disconnect();
   }, []);
 
+  const stopRuntime = useCallback(() => {
+    engineRef.current?.clearRuntimeOverrides();
+  }, []);
+
+  const applyRuntimePatch = useCallback((id: string, patch: RuntimePatch) => {
+    engineRef.current?.applyRuntimeOverride(id, patch);
+  }, []);
+
   const commitDocument = useCallback((next: SceneDocument, recordHistory = true) => {
+    stopRuntime();
     const normalized = normalizeSceneStructure(next);
     sceneRef.current = normalized;
     if (recordHistory) {historyRef.current?.push(normalized);}
     setScene(normalized);
     return normalized;
-  }, []);
+  }, [stopRuntime]);
 
   useEffect(() => { sceneRef.current = scene; }, [scene]);
 
@@ -1271,7 +1281,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
         </aside>
       </div>
       <footer style={{ ...ui.status, display: 'flex', alignItems: 'center', gap: 12, overflow: 'hidden', whiteSpace: 'nowrap' }}><span>{editMode ? (showProgramming ? 'Programação 3D' : 'Editor visual') : 'Visualização operacional'}</span><span>{dataMode === 'simulation' ? 'Simulação fictícia' : dataMode === 'online' ? 'Online · somente leitura' : 'Histórico · somente leitura'}</span><span>{metrics.objectCount} objetos</span><span>{selectedIds.length} selecionados</span><span>FPS {metrics.fps}</span><span>{dataError || message || 'Three.js/WebGL'}</span><button type="button" style={{ ...ui.button, marginLeft: 'auto', padding: '3px 7px' }} aria-expanded={showDiagnostics} onClick={() => setShowDiagnostics((current) => !current)}>Diagnóstico</button></footer>
-      {hasOpenedProgramming && <React.Suspense fallback={<div role="status" style={{ position: 'absolute', inset: 8, zIndex: 8, padding: 16, background: dark ? '#111b24' : '#fff' }}>Carregando editor de programação…</div>}><Programming3DPanel theme={theme} isVisible={showProgramming} onClose={() => setShowProgramming(false)} /></React.Suspense>}
+      {hasOpenedProgramming && <React.Suspense fallback={<div role="status" style={{ position: 'absolute', inset: 8, zIndex: 8, padding: 16, background: dark ? '#111b24' : '#fff' }}>Carregando editor de programação…</div>}><Programming3DPanel theme={theme} isVisible={showProgramming && active} runtimeEnabled={dataMode === 'simulation'} objects={scene.objects} onRuntimePatch={applyRuntimePatch} onRuntimeStop={stopRuntime} onClose={() => {stopRuntime(); setShowProgramming(false);}} /></React.Suspense>}
     </div>
   );
 }

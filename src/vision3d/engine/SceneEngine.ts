@@ -9,6 +9,7 @@ import { chooseStablePortCandidate, findPipePortCandidates, placeBoundsOnSurface
 import { resolveBindingSample } from '../bindings/BindingEngine';
 import { disposeSceneResources } from './ResourceManager';
 import { GRAPHICS_QUALITY_PROFILES, type GraphicsQualityProfile } from './GraphicsQuality';
+import type { RuntimePatch } from '../programming/ProgrammingRuntime';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 const clampScale = (value: number): number => Math.max(0.05, Math.min(100, value));
@@ -68,6 +69,9 @@ export class SceneEngine {
   private previousPortSnapKey?: string;
   private structure: Pick<SceneDocument, 'groups' | 'layers'>;
   private readonly bindingValues = new Map<string, Map<SceneObjectDocument['bindings'][number]['property'], number | boolean | string>>();
+  private readonly runtimeOverrides = new Map<string, RuntimePatch>();
+  private readonly runtimeScaleFactors = new Map<string, THREE.Vector3>();
+  private readonly runtimeColorSnapshots = new Map<string, Array<{ material: THREE.Material & { color?: THREE.Color }; color: THREE.Color }>>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly resizeObserver: ResizeObserver;
@@ -237,6 +241,7 @@ export class SceneEngine {
     if (this.lastFrame !== 0) {this.frameTimeTotal += time - this.lastFrame;}
     this.lastFrame = time;
     this.orbit.update();
+    this.restoreAllRuntimeColors();
     for (const { document: objectDocument, group } of this.objects.values()) {
       let speed = this.simulationPlaying ? this.simulationSpeed : 0;
       let temperature = this.simulationTemperature;
@@ -263,6 +268,7 @@ export class SceneEngine {
       updateEquipmentAnimation(group, objectDocument.type, delta * (this.simulationPlaying ? 1 : 0), speed, temperature);
       this.bindingValues.set(objectDocument.id, lastValues);
     }
+    this.applyRuntimeOverrides();
     if (this.selectionOutline && this.selectedId) {
       const selected = this.objects.get(this.selectedId)?.group;
       if (selected) {this.selectionOutline.update(selected);}
@@ -316,6 +322,7 @@ export class SceneEngine {
   };
 
   setScene(document: SceneDocument): void {
+    this.clearRuntimeOverrides();
     this.cancelPlacement();
     this.cancelAreaSelection();
     this.structure = { groups: document.groups ?? [], layers: document.layers ?? [] };
@@ -352,6 +359,7 @@ export class SceneEngine {
   }
 
   update(document: SceneObjectDocument): void {
+    this.clearRuntimeOverride(document.id);
     const current = this.objects.get(document.id);
     if (!current || current.document.type !== document.type || current.document.color !== document.color) {
       if (current) {
@@ -376,6 +384,7 @@ export class SceneEngine {
   }
 
   remove(id: string): void {
+    this.clearRuntimeOverride(id);
     const current = this.objects.get(id);
     if (!current) {return;}
     this.scene.remove(current.group);
@@ -383,6 +392,90 @@ export class SceneEngine {
     this.objects.delete(id);
     this.bindingValues.delete(id);
     if (this.selectedIds.includes(id)) {this.selectMany(this.selectedIds.filter((item) => item !== id));}
+  }
+
+  applyRuntimeOverride(id: string, patch: RuntimePatch): void {
+    const entry = this.objects.get(id);
+    if (!entry) {return;}
+    this.restoreRuntimeColors(id);
+    const current = this.runtimeOverrides.get(id) ?? {};
+    const next = { ...current, ...patch };
+    this.runtimeOverrides.set(id, next);
+    if (patch.scale && !this.runtimeScaleFactors.has(id)) {
+      const base = entry.document.scale;
+      this.runtimeScaleFactors.set(id, new THREE.Vector3(
+        entry.group.scale.x / base.x,
+        entry.group.scale.y / base.y,
+        entry.group.scale.z / base.z,
+      ));
+    }
+    this.applyRuntimeOverrideToGroup(id, entry, next);
+  }
+
+  clearRuntimeOverride(id: string): void {
+    const entry = this.objects.get(id);
+    this.restoreRuntimeColors(id);
+    this.runtimeOverrides.delete(id);
+    const scaleFactor = this.runtimeScaleFactors.get(id);
+    this.runtimeScaleFactors.delete(id);
+    if (!entry) {return;}
+    entry.group.name = entry.document.name;
+    entry.group.position.set(entry.document.position.x, entry.document.position.y, entry.document.position.z);
+    entry.group.rotation.set(entry.document.rotation.x, entry.document.rotation.y, entry.document.rotation.z);
+    if (scaleFactor) {entry.group.scale.set(scaleFactor.x * entry.document.scale.x, scaleFactor.y * entry.document.scale.y, scaleFactor.z * entry.document.scale.z);}
+    entry.group.visible = isObjectEffectivelyVisible({ ...this.structure, objects: [entry.document] } as SceneDocument, entry.document);
+    // Restore the latest valid binding outputs immediately. Their cache remains
+    // intact, so replaying them here avoids an extra poll or cache invalidation.
+    this.bindingValues.get(id)?.forEach((value, property) => this.applyBoundProperty(entry.group, property, value));
+  }
+
+  clearRuntimeOverrides(): void {
+    for (const id of this.runtimeOverrides.keys()) {this.clearRuntimeOverride(id);}
+  }
+
+  private applyRuntimeOverrides(): void {
+    this.runtimeOverrides.forEach((patch, id) => {
+      const entry = this.objects.get(id);
+      if (entry) {this.applyRuntimeOverrideToGroup(id, entry, patch);}
+    });
+  }
+
+  private applyRuntimeOverrideToGroup(id: string, entry: EngineObject, patch: RuntimePatch): void {
+    const { group, document } = entry;
+    if (patch.name !== undefined) {group.name = patch.name;}
+    if (patch.position) {group.position.set(patch.position.x, patch.position.y, patch.position.z);}
+    if (patch.rotation) {group.rotation.set(patch.rotation.x, patch.rotation.y, patch.rotation.z);}
+    if (patch.scale) {
+      const factor = this.runtimeScaleFactors.get(id);
+      if (factor) {group.scale.set(factor.x * patch.scale.x, factor.y * patch.scale.y, factor.z * patch.scale.z);}
+    }
+    if (patch.visible !== undefined) {
+      group.visible = patch.visible && isObjectEffectivelyVisible({ ...this.structure, objects: [document] } as SceneDocument, document);
+    }
+    if (patch.color) {
+      const overrideColor = patch.color;
+      const snapshots: Array<{ material: THREE.Material & { color?: THREE.Color }; color: THREE.Color }> = [];
+      group.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (!mesh.isMesh) {return;}
+        (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => {
+          const colorMaterial = material as THREE.Material & { color?: THREE.Color };
+          if (!colorMaterial.color) {return;}
+          snapshots.push({ material: colorMaterial, color: colorMaterial.color.clone() });
+          colorMaterial.color.set(overrideColor);
+        });
+      });
+      if (snapshots.length) {this.runtimeColorSnapshots.set(id, snapshots);}
+    }
+  }
+
+  private restoreRuntimeColors(id: string): void {
+    this.runtimeColorSnapshots.get(id)?.forEach(({ material, color }) => material.color?.copy(color));
+    this.runtimeColorSnapshots.delete(id);
+  }
+
+  private restoreAllRuntimeColors(): void {
+    for (const id of this.runtimeColorSnapshots.keys()) {this.restoreRuntimeColors(id);}
   }
 
   setPipes(routes: ScenePipeRoute[]): void {
@@ -1050,6 +1143,7 @@ export class SceneEngine {
 
   dispose(): void {
     if (!this.running) {return;}
+    this.clearRuntimeOverrides();
     const disposeStarted = performance.now();
     this.running = false;
     this.cancelPlacement();

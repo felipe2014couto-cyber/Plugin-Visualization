@@ -22,7 +22,7 @@ Instancing já é usado dentro de equipamentos nos rolos do transportador, aleta
 
 `automatic` começa em resolução reduzida e ajusta o pixel ratio em resposta ao FPS medido; `economy`, `balanced` e `high` usam pixel ratio/limites de FPS e sombras definidos em `GRAPHICS_QUALITY_PROFILES`. Antialiasing permanece habilitado na criação do renderer e não é alternado em tempo de execução. A preferência fica no localStorage, independente do documento exportado e dos dados consultados.
 
-O editor 3D não executa código customizado: o painel Monaco é carregado sob demanda e seu botão de execução permanece desativado até validação de um executor isolado em Chromium. Nenhum `eval`, iframe de execução ou código fornecido pelo usuário participa do motor principal. Importação de cena trata texto como dados e rejeita propriedades fora do contrato. O editor tradicional `src/programming/` possui prévia HTML distinta e não é conectado ao runtime 3D.
+O painel de código 3D é carregado sob demanda. Sua aba JavaScript aceita somente a DSL JSON v1 validada em `src/vision3d/programming/ProgrammingRuntime.ts`; o texto não é executado como JavaScript e os comandos allowlisted alteram uma camada visual temporária do `SceneEngine`, disponível somente em Simulação fictícia. A camada não muda o documento nem os bindings; tem precedência visual enquanto ativa e é removida ao parar, navegar, fechar, trocar cena ou editar manualmente. HTML/CSS ficam inertes. Nenhum `eval`, Worker ou iframe de execução participa do runtime 3D. JavaScript arbitrário continua desativado. O parser foi exercitado num harness Chromium 141, sem homologação visual da tela autenticada do Grafana. O editor tradicional `src/programming/` e sua prévia HTML permanecem separados.
 
 ## Persistência
 

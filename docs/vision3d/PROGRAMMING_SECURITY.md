@@ -1,17 +1,19 @@
 # Segurança da programação 3D
 
-## Situação atual
+## Fronteira efetiva nesta fase
 
-Não existe executor 3D nesta entrega e os controles de executar/parar ficam desabilitados. Essa restrição é intencional: a sessão não disponibilizou Chromium ou Playwright para testar isolamento, CSP, cancelamento de loops bloqueantes, requisições externas, navegação, mensagens malformadas e limites de recursos em navegador real.
+O painel não executa o texto JavaScript. A aba usa o parser JSON nativo para ler uma DSL declarativa e passa comandos tipados por uma allowlist ao host. Esse caminho evita criar um contexto que receba sessão Grafana, DOM, rede, storage, PI/SIP ou referências Three.js. `JSON.parse` não interpreta funções, loops nem propriedades executáveis.
 
-O painel não injeta o conteúdo no DOM da cena, não cria iframe, não recebe dados PI/SIP, não acessa o datasource e não concede instâncias Three.js ao código editado. A validação atual verifica somente o tamanho máximo de cada aba (64.000 caracteres); não é um parser nem uma fronteira de segurança.
+O validador rejeita chaves extras, operações desconhecidas, IDs que não existem na cena, cores inválidas, vetores não finitos ou fora da faixa e campos com tipos/tamanhos incorretos. A lista completa é validada antes da primeira alteração. Limites: 32.000 caracteres, 50 comandos, 160 caracteres por texto, no máximo três animações de 100 ms a 10 s. As animações são interpoladas por `requestAnimationFrame` do host; não existe callback ou timer fornecido pelo usuário.
 
-## Critérios para habilitar execução
+Os overrides são uma camada visual temporária do `SceneEngine`, sem mudar o estado React serializado, documento, histórico, bindings ou armazenamento. Só podem ser executados em Simulação fictícia. Enquanto ativos, têm precedência visual sobre bindings e animações; as amostras continuam atualizadas no fluxo existente e voltam a prevalecer ao parar o overlay. Uma edição manual encerra o overlay antes de atualizar o objeto. Parar cancela frames e restaura a cena corrente. A mudança de cena, fechamento do painel ou saída do módulo também limpa os overrides. Não há API de escrita PI, comandos industriais, polling adicional ou consulta de bindings pelo runtime.
 
-Antes de ativar execução arbitrária, implementar e validar em Chromium um executor isolado e descartável, com CSP efetiva, sem `allow-same-origin`, sem rede e sem acesso ao DOM principal. Cada mensagem deve validar origem opaca junto com `event.source`, nonce de sessão, versão, tipo, tamanho, estrutura e limites de frequência. O host deve aceitar apenas comandos declarativos allowlisted e argumentos limitados. O executor precisa ser cancelável mesmo diante de loop infinito e deve ser destruído ao parar, ao atingir limite ou ao ocorrer erro.
+## Limitações e caminho futuro
 
-Não fornecer tokens, cookies, credenciais, bindings sem autorização, escrita PI, instâncias Grafana/Three.js, navegação ou comandos industriais. Um iframe isolado/CSP isolada não é prova suficiente de segurança.
+HTML e CSS são mantidos como rascunho inerte, sem aplicação ao DOM principal ou a um iframe. Não existe executor de JavaScript arbitrário, Worker ou iframe de execução nesta fase. A DSL limita a superfície de capacidade e não depende de uma fronteira sandbox para restringir código, mas a interface precisa ser homologada em Chromium antes da aceitação visual final.
 
-## Homologação necessária
+JavaScript arbitrário só pode ser reconsiderado depois de um executor com origem opaca, CSP efetiva, canal exclusivo, validação integral e capacidade demonstrada de interromper loops bloqueantes. Worker de mesma origem isolado ou iframe sozinho não basta. Importações e exemplos nunca são executados automaticamente; autorização futura terá de ser vinculada ao hash da revisão do conteúdo.
 
-Usar Chromium real para verificar DOM/cookies do host inacessíveis, rede bloqueada, navegação bloqueada, mensagens falsas/oversized rejeitadas, quantidade/timers limitada, loop infinito encerrável, importação sem execução automática e desmontagem sem retenção de recursos. Registrar que os testes de interface são de harness ou da instalação Grafana; não confundir os dois ambientes.
+## Evidência automatizada
+
+`ProgrammingRuntime.test.ts` verifica parser estrito, chaves/comandos allowlisted, referências, vetores, cores, limites e interpolação. `Programming3DPanel.test.tsx` verifica aplicação/restauração do runtime e preservação do rascunho. Um harness executou o parser compilado no Chromium 141 em `about:blank`: DSL válida aceita; JavaScript com loop/fetch, comando desconhecido, ID ausente e JSON inválido rejeitados; sem mutação e sem pedidos de rede. O harness também confirmou que o documento opaco não consegue ler cookies nem localStorage. Isso não valida acesso ao Grafana autenticado nem testa um executor de código arbitrário, pois esse executor não existe.
