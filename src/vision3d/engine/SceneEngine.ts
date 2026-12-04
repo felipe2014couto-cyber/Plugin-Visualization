@@ -71,7 +71,8 @@ export class SceneEngine {
   private readonly bindingValues = new Map<string, Map<SceneObjectDocument['bindings'][number]['property'], number | boolean | string>>();
   private readonly runtimeOverrides = new Map<string, RuntimePatch>();
   private readonly runtimeScaleFactors = new Map<string, THREE.Vector3>();
-  private readonly runtimeColorSnapshots = new Map<string, Array<{ material: THREE.Material & { color?: THREE.Color }; color: THREE.Color }>>();
+  private readonly runtimeMaterialSnapshots = new Map<string, Array<{ material: THREE.Material & { color?: THREE.Color; opacity: number; transparent: boolean; depthWrite: boolean }; color?: THREE.Color; opacity: number; transparent: boolean; depthWrite: boolean }>>();
+  private readonly runtimeLabelSnapshots = new Map<string, unknown>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly resizeObserver: ResizeObserver;
@@ -241,7 +242,7 @@ export class SceneEngine {
     if (this.lastFrame !== 0) {this.frameTimeTotal += time - this.lastFrame;}
     this.lastFrame = time;
     this.orbit.update();
-    this.restoreAllRuntimeColors();
+    this.restoreAllRuntimeMaterials();
     for (const { document: objectDocument, group } of this.objects.values()) {
       let speed = this.simulationPlaying ? this.simulationSpeed : 0;
       let temperature = this.simulationTemperature;
@@ -397,10 +398,11 @@ export class SceneEngine {
   applyRuntimeOverride(id: string, patch: RuntimePatch): void {
     const entry = this.objects.get(id);
     if (!entry) {return;}
-    this.restoreRuntimeColors(id);
+    this.restoreRuntimeMaterials(id);
     const current = this.runtimeOverrides.get(id) ?? {};
     const next = { ...current, ...patch };
     this.runtimeOverrides.set(id, next);
+    if (patch.label !== undefined && !this.runtimeLabelSnapshots.has(id)) {this.runtimeLabelSnapshots.set(id, entry.group.userData.operatingLabel);}
     if (patch.scale && !this.runtimeScaleFactors.has(id)) {
       const base = entry.document.scale;
       this.runtimeScaleFactors.set(id, new THREE.Vector3(
@@ -414,11 +416,15 @@ export class SceneEngine {
 
   clearRuntimeOverride(id: string): void {
     const entry = this.objects.get(id);
-    this.restoreRuntimeColors(id);
+    this.restoreRuntimeMaterials(id);
     this.runtimeOverrides.delete(id);
     const scaleFactor = this.runtimeScaleFactors.get(id);
     this.runtimeScaleFactors.delete(id);
     if (!entry) {return;}
+    const originalLabel = this.runtimeLabelSnapshots.get(id);
+    this.runtimeLabelSnapshots.delete(id);
+    if (originalLabel === undefined) {delete entry.group.userData.operatingLabel;}
+    else {entry.group.userData.operatingLabel = originalLabel;}
     entry.group.name = entry.document.name;
     entry.group.position.set(entry.document.position.x, entry.document.position.y, entry.document.position.z);
     entry.group.rotation.set(entry.document.rotation.x, entry.document.rotation.y, entry.document.rotation.z);
@@ -443,6 +449,7 @@ export class SceneEngine {
   private applyRuntimeOverrideToGroup(id: string, entry: EngineObject, patch: RuntimePatch): void {
     const { group, document } = entry;
     if (patch.name !== undefined) {group.name = patch.name;}
+    if (patch.label !== undefined) {group.userData.operatingLabel = patch.label;}
     if (patch.position) {group.position.set(patch.position.x, patch.position.y, patch.position.z);}
     if (patch.rotation) {group.rotation.set(patch.rotation.x, patch.rotation.y, patch.rotation.z);}
     if (patch.scale) {
@@ -452,30 +459,36 @@ export class SceneEngine {
     if (patch.visible !== undefined) {
       group.visible = patch.visible && isObjectEffectivelyVisible({ ...this.structure, objects: [document] } as SceneDocument, document);
     }
-    if (patch.color) {
+    if (patch.color || patch.opacity !== undefined) {
       const overrideColor = patch.color;
-      const snapshots: Array<{ material: THREE.Material & { color?: THREE.Color }; color: THREE.Color }> = [];
+      const snapshots: Array<{ material: THREE.Material & { color?: THREE.Color; opacity: number; transparent: boolean; depthWrite: boolean }; color?: THREE.Color; opacity: number; transparent: boolean; depthWrite: boolean }> = [];
       group.traverse((object) => {
         const mesh = object as THREE.Mesh;
         if (!mesh.isMesh) {return;}
         (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => {
-          const colorMaterial = material as THREE.Material & { color?: THREE.Color };
-          if (!colorMaterial.color) {return;}
-          snapshots.push({ material: colorMaterial, color: colorMaterial.color.clone() });
-          colorMaterial.color.set(overrideColor);
+          const visualMaterial = material as THREE.Material & { color?: THREE.Color; opacity: number; transparent: boolean; depthWrite: boolean };
+          snapshots.push({ material: visualMaterial, ...(visualMaterial.color ? { color: visualMaterial.color.clone() } : {}), opacity: visualMaterial.opacity, transparent: visualMaterial.transparent, depthWrite: visualMaterial.depthWrite });
+          if (overrideColor && visualMaterial.color) {visualMaterial.color.set(overrideColor);}
+          if (patch.opacity !== undefined) {visualMaterial.opacity = patch.opacity; visualMaterial.transparent = patch.opacity < 1; visualMaterial.depthWrite = patch.opacity === 1; visualMaterial.needsUpdate = true;}
         });
       });
-      if (snapshots.length) {this.runtimeColorSnapshots.set(id, snapshots);}
+      if (snapshots.length) {this.runtimeMaterialSnapshots.set(id, snapshots);}
     }
   }
 
-  private restoreRuntimeColors(id: string): void {
-    this.runtimeColorSnapshots.get(id)?.forEach(({ material, color }) => material.color?.copy(color));
-    this.runtimeColorSnapshots.delete(id);
+  private restoreRuntimeMaterials(id: string): void {
+    this.runtimeMaterialSnapshots.get(id)?.forEach(({ material, color, opacity, transparent, depthWrite }) => {
+      if (color) {material.color?.copy(color);}
+      material.opacity = opacity;
+      material.transparent = transparent;
+      material.depthWrite = depthWrite;
+      material.needsUpdate = true;
+    });
+    this.runtimeMaterialSnapshots.delete(id);
   }
 
-  private restoreAllRuntimeColors(): void {
-    for (const id of this.runtimeColorSnapshots.keys()) {this.restoreRuntimeColors(id);}
+  private restoreAllRuntimeMaterials(): void {
+    for (const id of this.runtimeMaterialSnapshots.keys()) {this.restoreRuntimeMaterials(id);}
   }
 
   setPipes(routes: ScenePipeRoute[]): void {
@@ -808,7 +821,7 @@ export class SceneEngine {
   private applyPortSnap(document: SceneObjectDocument, group: THREE.Group): void {
     if (!this.portSnapEnabled) {return;}
     const scene: SceneDocument = {
-      schemaVersion: 4, id: 'transient-snap', name: 'transient-snap',
+      schemaVersion: 5, id: 'transient-snap', name: 'transient-snap',
       camera: { projection: 'perspective', position: { x: 0, y: 0, z: 1 }, target: { x: 0, y: 0, z: 0 } },
       showGrid: false, showAxes: false, shadowsEnabled: false,
       objects: [...Array.from(this.objects.values()).map((entry) => entry.document).filter((item) => item.id !== document.id), document],

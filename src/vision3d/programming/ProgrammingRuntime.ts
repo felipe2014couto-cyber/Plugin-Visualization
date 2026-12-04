@@ -1,18 +1,14 @@
 import type { SceneObjectDocument, Vector3Value } from '../scene/SceneDocument';
+import { PROGRAMMING_LIMITS } from './ProgrammingWorkerProtocol';
+export { PROGRAMMING_LIMITS } from './ProgrammingWorkerProtocol';
 
-export const PROGRAMMING_LIMITS = {
-  sourceChars: 32_000,
-  commands: 50,
-  logs: 100,
-  textChars: 160,
-  animationMs: 10_000,
-} as const;
-
-export type RuntimePatch = Partial<Pick<SceneObjectDocument, 'name' | 'position' | 'rotation' | 'scale' | 'color' | 'visible'>>;
+export type RuntimePatch = Partial<Pick<SceneObjectDocument, 'name' | 'position' | 'rotation' | 'scale' | 'color' | 'visible'>> & { opacity?: number; label?: string };
 export type RuntimeCommand =
   | { op: 'inspect'; id: string }
   | { op: 'set'; id: string; property: 'name'; value: string }
+  | { op: 'set'; id: string; property: 'label'; value: string }
   | { op: 'set'; id: string; property: 'color'; value: string }
+  | { op: 'set'; id: string; property: 'opacity'; value: number }
   | { op: 'set'; id: string; property: 'visible'; value: boolean }
   | { op: 'set'; id: string; property: 'position' | 'rotation' | 'scale'; value: Vector3Value }
   | { op: 'animate'; id: string; property: 'position' | 'rotation' | 'scale'; to: Vector3Value; durationMs: number }
@@ -32,7 +28,7 @@ function validateVector(value: unknown, property: 'position' | 'rotation' | 'sca
   return VECTOR_KEYS.every((axis) => (value[axis] as number) >= min && (value[axis] as number) <= max);
 }
 
-export function parseProgrammingRuntime(source: string, objects: readonly SceneObjectDocument[]): RuntimeCommand[] {
+export function parseProgrammingRuntime(source: string, objects: ReadonlyArray<Pick<SceneObjectDocument, 'id'>>): RuntimeCommand[] {
   if (source.length > PROGRAMMING_LIMITS.sourceChars) {throw new Error(`O programa excede ${PROGRAMMING_LIMITS.sourceChars} caracteres.`);}
   let parsed: unknown;
   try { parsed = JSON.parse(source); } catch { throw new Error('Use o formato declarativo JSON; JavaScript arbitrário não é executado.'); }
@@ -67,9 +63,15 @@ export function parseProgrammingRuntime(source: string, objects: readonly SceneO
         case 'name':
           if (!ownKeysAre(candidate, ['op', 'id', 'property', 'value']) || typeof candidate.value !== 'string' || !candidate.value.trim() || candidate.value.length > PROGRAMMING_LIMITS.textChars) {fail();}
           commands.push({ op: 'set', id: candidate.id, property: 'name', value: candidate.value.trim() }); break;
+        case 'label':
+          if (!ownKeysAre(candidate, ['op', 'id', 'property', 'value']) || typeof candidate.value !== 'string' || !candidate.value.trim() || candidate.value.length > PROGRAMMING_LIMITS.textChars) {fail();}
+          commands.push({ op: 'set', id: candidate.id, property: 'label', value: candidate.value.trim() }); break;
         case 'color':
           if (!ownKeysAre(candidate, ['op', 'id', 'property', 'value']) || typeof candidate.value !== 'string' || !/^#[0-9a-f]{6}$/i.test(candidate.value)) {fail();}
           commands.push({ op: 'set', id: candidate.id, property: 'color', value: candidate.value }); break;
+        case 'opacity':
+          if (!ownKeysAre(candidate, ['op', 'id', 'property', 'value']) || typeof candidate.value !== 'number' || !Number.isFinite(candidate.value) || candidate.value < 0 || candidate.value > 1) {fail();}
+          commands.push({ op: 'set', id: candidate.id, property: 'opacity', value: candidate.value }); break;
         case 'visible':
           if (!ownKeysAre(candidate, ['op', 'id', 'property', 'value']) || typeof candidate.value !== 'boolean') {fail();}
           commands.push({ op: 'set', id: candidate.id, property: 'visible', value: candidate.value }); break;
