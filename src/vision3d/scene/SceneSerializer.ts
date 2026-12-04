@@ -1,4 +1,4 @@
-import { DEFAULT_SCENE_ENVIRONMENT, DEFAULT_SCENE_WORK_PLANE, VISION3D_SCHEMA_VERSION, type EquipmentType, type SceneBinding, type SceneConnection, type SceneDocument, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type SceneBindingProperty, type ScenePipeRoute } from './SceneDocument';
+import { DEFAULT_SCENE_ENVIRONMENT, DEFAULT_SCENE_WORK_PLANE, VISION3D_SCHEMA_VERSION, type EquipmentType, type SceneBinding, type SceneConnection, type SceneDocument, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type SceneBindingProperty, type ScenePipeRoute, type SceneProgrammingDraft } from './SceneDocument';
 import { COMMON_BINDING_PROPERTIES, EQUIPMENT_DEFINITIONS, EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
 import { isEquipmentMaterialId } from '../equipment/MaterialLibrary';
@@ -7,6 +7,8 @@ const EQUIPMENT_TYPES: EquipmentType[] = EQUIPMENT_DEFINITIONS.map((definition) 
 const BINDING_PROPERTIES: SceneBindingProperty[] = [...new Set(EQUIPMENT_DEFINITIONS.flatMap((definition) => definition.bindings))];
 const MAX_OBJECTS = 500;
 const MAX_TEXT = 120;
+const MAX_PROGRAMMING_HTML_CSS = 64_000;
+const MAX_PROGRAMMING_CODE = 32_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -14,6 +16,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isText(value: unknown): value is string {
   return typeof value === 'string' && value.length <= MAX_TEXT;
+}
+
+function isProgrammingDraft(value: unknown): value is SceneProgrammingDraft {
+  return isRecord(value)
+    && value.version === 1 && value.apiVersion === 1
+    && (value.mode === 'javascript' || value.mode === 'declarative')
+    && typeof value.html === 'string' && value.html.length <= MAX_PROGRAMMING_HTML_CSS
+    && typeof value.css === 'string' && value.css.length <= MAX_PROGRAMMING_HTML_CSS
+    && typeof value.javascript === 'string' && value.javascript.length <= MAX_PROGRAMMING_CODE
+    && typeof value.declarative === 'string' && value.declarative.length <= MAX_PROGRAMMING_CODE;
 }
 
 function isVector(value: unknown): value is { x: number; y: number; z: number } {
@@ -205,6 +217,7 @@ export function validateSceneDocument(value: unknown): value is SceneDocument {
   if (value.historicalAt !== undefined && (typeof value.historicalAt !== 'number' || !Number.isFinite(value.historicalAt))) {return false;}
   if (value.pollingIntervalMs !== undefined && (typeof value.pollingIntervalMs !== 'number' || !Number.isFinite(value.pollingIntervalMs) || value.pollingIntervalMs < 1000)) {return false;}
   if (value.showLabels !== undefined && typeof value.showLabels !== 'boolean') {return false;}
+  if (value.programming !== undefined && !isProgrammingDraft(value.programming)) {return false;}
   if (!Array.isArray(value.objects) || value.objects.length > MAX_OBJECTS || !value.objects.every(isSceneObject)) {return false;}
   if (value.groups !== undefined && (!Array.isArray(value.groups) || !value.groups.every(isGroup))) {return false;}
   if (value.layers !== undefined && (!Array.isArray(value.layers) || !value.layers.every(isLayer))) {return false;}
@@ -250,9 +263,10 @@ export function deserializeScene(json: string): SceneDocument {
     if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
     return migrated;
   }
-  if (isRecord(parsed) && parsed.schemaVersion === VISION3D_SCHEMA_VERSION) {
+  if (isRecord(parsed) && (parsed.schemaVersion === 4 || parsed.schemaVersion === VISION3D_SCHEMA_VERSION)) {
     const migrated = {
       ...parsed,
+      schemaVersion: VISION3D_SCHEMA_VERSION,
       groups: parsed.groups ?? [],
       layers: parsed.layers ?? [{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }],
       pipes: parsed.pipes ?? [],

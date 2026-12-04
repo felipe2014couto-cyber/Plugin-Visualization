@@ -1,7 +1,17 @@
 import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import type { EquipmentMaterialId } from '../equipment/MaterialLibrary';
 
-export const VISION3D_SCHEMA_VERSION = 4 as const;
+export const VISION3D_SCHEMA_VERSION = 5 as const;
+
+export interface SceneProgrammingDraft {
+  version: 1;
+  apiVersion: 1;
+  mode: 'javascript' | 'declarative';
+  html: string;
+  css: string;
+  javascript: string;
+  declarative: string;
+}
 
 export type EquipmentType = 'motor' | 'coil' | 'roller' | 'conveyor' | 'furnace' | 'sheet' | 'centrifugalPump' | 'verticalPump' | 'butterflyValve' | 'gateValve' | 'ballValve' | 'straightPipe' | 'elbow90' | 'tee' | 'flange' | 'verticalTank' | 'horizontalTank' | 'rectangularReservoir' | 'silo' | 'industrialFan' | 'coolingTower' | 'heatExchanger' | 'hydraulicCylinder' | 'beltConveyor' | 'bridgeCrane' | 'hoist' | 'fourHighMill' | 'uncoiler' | 'recoiler' | 'signalTower';
 export type DataQuality = 'good' | 'bad' | 'uncertain' | 'unknown';
@@ -167,6 +177,8 @@ export interface SceneDocument {
   workPlane?: SceneWorkPlane;
   environment?: SceneEnvironment;
   cameraViews?: SceneCameraView[];
+  /** Saved code is inert data. Importing or opening a scene never executes it. */
+  programming?: SceneProgrammingDraft;
 }
 
 export const DEFAULT_SCENE_ENVIRONMENT: SceneEnvironment = {
