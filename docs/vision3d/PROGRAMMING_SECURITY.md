@@ -1,19 +1,22 @@
 # Segurança da programação 3D
 
-## Fronteira efetiva nesta fase
+## Fronteira e limites atuais
 
-O painel não executa o texto JavaScript. A aba usa o parser JSON nativo para ler uma DSL declarativa e passa comandos tipados por uma allowlist ao host. Esse caminho evita criar um contexto que receba sessão Grafana, DOM, rede, storage, PI/SIP ou referências Three.js. `JSON.parse` não interpreta funções, loops nem propriedades executáveis.
+JavaScript controlado roda no QuickJS/WASM dentro de Web Worker dedicado. O ambiente QuickJS não recebe `window`, DOM, Grafana, cookies, storage, rede, APIs PI/SIP ou instâncias Three.js. A ponte serializa somente métodos allowlisted e snapshots limitados; comandos só são aplicados após nova validação no parser declarativo. O Worker é criado apenas em execução/validação explícita.
 
-O validador rejeita chaves extras, operações desconhecidas, IDs que não existem na cena, cores inválidas, vetores não finitos ou fora da faixa e campos com tipos/tamanhos incorretos. A lista completa é validada antes da primeira alteração. Limites: 32.000 caracteres, 50 comandos, 160 caracteres por texto, no máximo três animações de 100 ms a 10 s. As animações são interpoladas por `requestAnimationFrame` do host; não existe callback ou timer fornecido pelo usuário.
+O QuickJS impõe 12 MiB de memória, stack de 512 KiB, interrupção em até 4 s, código até 32.000 caracteres, 50 comandos, três animações e até 100 logs. O host mantém watchdog de 5,5 s e termina o Worker; erro/Parar/troca de módulo limpam overrides. O host continua responsivo porque a interpretação ocorre fora da thread principal. Mensagens e argumentos passam por limites de forma e tamanho. A execução é somente em Simulação fictícia.
 
-Os overrides são uma camada visual temporária do `SceneEngine`, sem mudar o estado React serializado, documento, histórico, bindings ou armazenamento. Só podem ser executados em Simulação fictícia. Enquanto ativos, têm precedência visual sobre bindings e animações; as amostras continuam atualizadas no fluxo existente e voltam a prevalecer ao parar o overlay. Uma edição manual encerra o overlay antes de atualizar o objeto. Parar cancela frames e restaura a cena corrente. A mudança de cena, fechamento do painel ou saída do módulo também limpa os overrides. Não há API de escrita PI, comandos industriais, polling adicional ou consulta de bindings pelo runtime.
-
-## Limitações e caminho futuro
-
-HTML e CSS são mantidos como rascunho inerte, sem aplicação ao DOM principal ou a um iframe. Não existe executor de JavaScript arbitrário, Worker ou iframe de execução nesta fase. A DSL limita a superfície de capacidade e não depende de uma fronteira sandbox para restringir código, mas a interface precisa ser homologada em Chromium antes da aceitação visual final.
-
-JavaScript arbitrário só pode ser reconsiderado depois de um executor com origem opaca, CSP efetiva, canal exclusivo, validação integral e capacidade demonstrada de interromper loops bloqueantes. Worker de mesma origem isolado ou iframe sozinho não basta. Importações e exemplos nunca são executados automaticamente; autorização futura terá de ser vinculada ao hash da revisão do conteúdo.
+Todos os setters alteram apenas a camada temporária do SceneEngine. Ao parar, limpar ou errar, transforms, materiais, etiquetas e visibilidade originais são restaurados e os últimos valores de binding em cache reaplicados. Sem polling adicional, mutação do documento/histórico ou escrita PI. HTML/CSS seguem inertes.
 
 ## Evidência automatizada
 
-`ProgrammingRuntime.test.ts` verifica parser estrito, chaves/comandos allowlisted, referências, vetores, cores, limites e interpolação. `Programming3DPanel.test.tsx` verifica aplicação/restauração do runtime e preservação do rascunho. Um harness executou o parser compilado no Chromium 141 em `about:blank`: DSL válida aceita; JavaScript com loop/fetch, comando desconhecido, ID ausente e JSON inválido rejeitados; sem mutação e sem pedidos de rede. O harness também confirmou que o documento opaco não consegue ler cookies nem localStorage. Isso não valida acesso ao Grafana autenticado nem testa um executor de código arbitrário, pois esse executor não existe.
+`ProgrammingRuntime.test.ts`, `Programming3DPanel.test.tsx` e `SceneSerializer.test.ts` cobrem parser, overrides, rascunhos e migração. Um harness standalone no Chromium real carregou os bundles webpack do Worker e o WASM local. Confirmou execução de setter validado, globals privilegiados indisponíveis e interrupção de `while(true){}` enquanto a thread principal avançava. Isso não equivale a homologar o plugin dentro de uma sessão Grafana autenticada; a política CSP nessa sessão não foi validada.
+
+## Alternativas avaliadas
+
+- **QuickJS/WASM + Worker terminável:** escolhido; provê linguagem real, limites de memória/stack e callback de interrupção, e o host pode terminar o Worker bloqueado. O bundle seleciona somente variante release sync (WASM de 491 KiB no bundle de teste não minificado); o código não recebe funções de navegador.
+- **AST/Babel interpretado:** seria um subconjunto muito pequeno e caro de manter para loops, funções e semântica JS; pode ser alternativa futura para restringir a gramática, mas o parser Babel sozinho não é sandbox.
+- **Interpretador JS isolado em Worker sem WASM:** separa a thread, mas sem mecanismo confiável de interrupção/limite de heap no Worker fica menos adequado para loops e alocação hostis.
+- **`eval`/`new Function` no Grafana ou Worker genérico:** rejeitado; dá acesso mais próximo ao contexto privilegiado e não possui limites de memória por runtime. Um Worker de mesma origem, por si só, não é considerado fronteira de segurança.
+
+QuickJS é distribuído sob MIT. O isolamento reduz os recursos disponíveis, mas qualquer mudança da ponte/API precisa repetir os testes de segurança em Chromium.

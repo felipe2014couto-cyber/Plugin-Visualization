@@ -1,9 +1,44 @@
-# Exemplos da programação 3D
+# Exemplos de programação 3D
 
-Os botões no painel carregam exemplos editáveis na DSL JSON v1. Eles não executam ao carregar. O usuário precisa revisar o conteúdo e clicar em **Executar DSL**; **Parar** cancela animações e restaura propriedades.
+Todos são dados fictícios. Carregar um exemplo apenas altera o rascunho; revise e clique **Executar** no modo Simulação.
 
-- **Motor:** altera a cor e o nome de um motor existente e registra uma mensagem fictícia. A velocidade de rotação de processo ainda não é controlada pela DSL.
-- **Tanque:** altera a cor e o nome de um tanque existente para indicar um nível fictício de 65%. Não cria um medidor geométrico, calcula nível nem aciona dados industriais.
-- **Rolos:** anima a transformação do objeto rolo uma vez durante 2,5 segundos. Isso demonstra a animação declarativa finita; não simula a rotação individual do eixo ou um processo.
+## Motor
 
-Os exemplos escolhem um objeto existente compatível e usam seu ID da cena aberta. Se não houver motor/tanque/rolo daquele tipo, adicione-o primeiro no editor visual e retorne ao código. Não há integração PI nesta DSL.
+```js
+const motor = scene.getObjects().find((object) => object.type === "motor");
+if (motor) {
+  scene.setColor(motor.id, "#22c55e");
+  scene.animate(motor.id, { property: "rotation", axis: "y", from: 0, to: 360, duration: 2500 });
+  console.log(`Motor demonstrativo: ${motor.name}`);
+}
+```
+
+## Tanque com condição fictícia
+
+```js
+const tank = scene.getObjects().find((object) => object.type.includes("Tank"));
+const simulatedLevel = 65;
+if (tank && simulatedLevel > 50) {
+  scene.setColor(tank.id, "#38bdf8");
+  scene.setOpacity(tank.id, 0.85);
+} else if (tank) {
+  scene.setColor(tank.id, "#f59e0b");
+}
+```
+
+## Rolos
+
+```js
+const rollers = scene.getObjects().filter((object) => object.type === "roller").slice(0, 3);
+for (let index = 0; index < rollers.length; index += 1) {
+  scene.animate(rollers[index].id, { property: "rotation", axis: "x", from: 0, to: 360, duration: 3000 + index * 200 });
+}
+```
+
+## Demonstração do watchdog
+
+```js
+while (true) {}
+```
+
+Execute somente para confirmar que o watchdog encerra o Worker. O botão **Parar** também o termina. Esta página não reivindica aprovação do teste Chromium enquanto a execução integrada não tiver sido rodada.

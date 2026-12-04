@@ -17,3 +17,11 @@ Pendências: validação autorizada de bindings PI reais, medição em host ocio
 Implementado: rail global separado e disponível na Visão 3D; workspaces visitados permanecem montados; renderer, overlays, simulação e polling pausam enquanto o módulo está inativo; modo Programming global não cria documento novo; rascunho 3D fica montado após primeira abertura; abas Biblioteca/Cena/Camadas; seletor de modos; etiquetas menos intrusivas por preferência; barra de status resumida e diagnóstico expandível.
 
 Ainda pendente para concluir o redesign solicitado: menus agrupados em lugar da faixa de comandos atual, ferramentas 3D contextuais e flutuantes completas, divisores arrastáveis com persistência de largura, biblioteca em grade e inspetor contextual mais enxuto, revisão visual responsiva em Chromium e homologação integrada no Grafana. Este estado parcial não representa conclusão desses itens.
+
+### Fase 5A.2 — base de JavaScript controlado
+
+Implementados rascunho persistente schema v5, modo JavaScript separado da DSL, worker QuickJS/WASM terminável, API visual allowlisted e exemplos inertes. Esta etapa não inicia criação de equipamentos por código (5B) nem overlays HTML/CSS/PI (5C). A homologação do executor requer Chromium real para loop infinito, watchdog, recursos, API e ausência de acesso ao host; não marcar segurança como aprovada sem essa evidência.
+
+### Fase 5A.2 — código controlado
+
+JavaScript controlado com QuickJS/WASM release sync em Worker terminável, API v1 allowlisted, modos JavaScript/JSON separados e persistência inerte no schema v5. Testes unitários, migração e harness Chromium do Worker/loop infinito executados. A homologação em sessão Grafana autenticada/CSP permanece pendente; 5B e overlays HTML/CSS de 5C não iniciados.

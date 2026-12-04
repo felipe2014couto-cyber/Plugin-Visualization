@@ -51,3 +51,7 @@ A navegação dos módulos do Visualization é renderizada em `App.tsx` como um 
 `Vision3DEditor` recebe `active`. Ao ficar inativo, interrompe sua assinatura de dados, timer de simulação, atualizações de overlays e render loop Three.js. A cena e o contexto WebGL permanecem vivos. Ao reativar, o motor recalcula o tamanho do viewport. O editor de código 3D é carregado sob demanda na primeira abertura e depois fica oculto sem desmontar seu rascunho. O botão Programming global apenas navega; criar documento continua sendo ação explícita no próprio módulo.
 
 O rail usa o identificador `Módulos Aperam Visualization` e os `data-testid` existentes para os módulos. Em modo apresentação/kiosk, o rail é ocultado deliberadamente.
+
+## Programação 3D controlada
+
+`SceneDocument.programming` guarda HTML, CSS, JavaScript, JSON declarativo, modo e versão da API como dados inertes. Schema v5 migra versões anteriores sem autorizar execução. O painel é dono do lifecycle do Worker e do timeout; QuickJS release sync em WASM recebe somente um snapshot de objetos e a ponte `scene` de métodos explícitos. A ponte acumula comandos transitórios, e o host valida a mensagem pelo parser declarativo antes de encaminhá-la ao `SceneEngine`. O motor mantém a restauração de overrides e os valores mais recentes dos bindings. Não há polling adicional nem acesso do código ao datasource PI.
