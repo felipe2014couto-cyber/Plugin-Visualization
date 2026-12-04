@@ -995,7 +995,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     canvas: { position: 'relative' as const, minWidth: 0, minHeight: 0, overflow: 'hidden', background: '#101a23' },
     title: { margin: '2px 0 10px', color: dark ? '#e6edf2' : '#243541', fontSize: 12, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase' as const },
     rowButton: { display: 'flex', alignItems: 'center', width: '100%', gap: 7, margin: '3px 0', padding: '7px 8px', border: '1px solid transparent', borderRadius: 5, color: 'inherit', background: 'transparent', textAlign: 'left' as const, cursor: 'pointer' },
-    input: { width: '100%', minWidth: 0, boxSizing: 'border-box' as const, padding: '6px 7px', border: `1px solid ${dark ? '#405462' : '#bdcbd4'}`, borderRadius: 4, color: 'inherit', background: dark ? '#101a22' : '#fff', colorScheme: dark ? 'dark' as const : 'light' as const },
+    input: { width: '100%', minWidth: 0, boxSizing: 'border-box' as const, padding: '6px 7px', border: `1px solid ${dark ? '#405462' : '#bdcbd4'}`, borderRadius: 4, color: dark ? '#dce5ec' : '#1d2b36', background: dark ? '#101a22' : '#fff', colorScheme: dark ? 'dark' as const : 'light' as const },
     field: { display: 'grid', gap: 5, marginBottom: 10, color: dark ? '#9cadb9' : '#5e707c', fontSize: 11 },
     status: { minHeight: 30, padding: '5px 10px', borderTop: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, color: dark ? '#95a7b5' : '#61737f', background: dark ? '#17232c' : '#fff' },
   };

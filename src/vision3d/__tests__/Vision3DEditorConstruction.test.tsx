@@ -79,7 +79,7 @@ describe('Vision3DEditor construction interactions', () => {
     render(<Vision3DEditor theme="dark" />);
     await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
     expect(screen.getByTestId('vision3d-equipment-grid')).toHaveStyle({ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 88px), 1fr))' });
-    expect(screen.getByLabelText('Categoria de equipamentos')).toHaveStyle({ colorScheme: 'dark' });
+    expect(screen.getByLabelText('Categoria de equipamentos')).toHaveStyle({ colorScheme: 'dark', color: '#dce5ec' });
     expect(screen.getByTestId('vision3d-scene-summary')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Editor de conexões' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Editor de tubulações' })).not.toBeInTheDocument();
