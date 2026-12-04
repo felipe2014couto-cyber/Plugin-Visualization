@@ -8,10 +8,17 @@ describe('ProgrammingRuntime declarativo', () => {
   it('aceita transformações, apresentação e logs allowlisted', () => {
     const parsed = parseProgrammingRuntime(program([
       { op: 'set', id: motor.id, property: 'color', value: '#22c55e' },
+      { op: 'set', id: motor.id, property: 'opacity', value: 0.75 },
+      { op: 'set', id: motor.id, property: 'label', value: 'Em operação' },
       { op: 'set', id: motor.id, property: 'position', value: { x: 1, y: 0, z: -1 } },
       { op: 'log', message: 'somente demonstração' },
     ]), [motor]);
-    expect(parsed).toHaveLength(3);
+    expect(parsed).toHaveLength(5);
+  });
+
+  it('valida opacidade e etiqueta visuais', () => {
+    expect(() => parseProgrammingRuntime(program([{ op: 'set', id: motor.id, property: 'opacity', value: 1.01 }]), [motor])).toThrow(/não permitido/);
+    expect(() => parseProgrammingRuntime(program([{ op: 'set', id: motor.id, property: 'label', value: ' ' }]), [motor])).toThrow(/não permitido/);
   });
 
   it('não interpreta JavaScript ou propriedades desconhecidas', () => {

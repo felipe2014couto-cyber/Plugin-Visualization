@@ -14,7 +14,7 @@ jest.mock('../engine/SceneEngine', () => {
     setQualityProfile: jest.fn(), setTransformMode: jest.fn(), setTransformSpace: jest.fn(), setSnapping: jest.fn(),
     setAreaSelectionEnabled: jest.fn(), setAreaSelectionMode: jest.fn(), setPipeToolActive: jest.fn(), setActive: jest.fn(), setEditMode: jest.fn(), setSimulation: jest.fn(), setScene: jest.fn(),
     setSceneStructure: jest.fn(), add: jest.fn(), select: jest.fn(), selectMany: jest.fn(), update: jest.fn(),
-    remove: jest.fn(), dispose: jest.fn(), centerCamera: jest.fn(), resetCamera: jest.fn(), frameSelection: jest.fn(),
+    remove: jest.fn(), dispose: jest.fn(), clearRuntimeOverrides: jest.fn(), centerCamera: jest.fn(), resetCamera: jest.fn(), frameSelection: jest.fn(),
     setShadows: jest.fn(), setHelpers: jest.fn(), setEnvironment: jest.fn(), setGridSettings: jest.fn(), setPortSnapOptions: jest.fn(), getDiagnostics: jest.fn(() => ({ fps: 0, frameTimeMs: 0, objectCount: 0, drawCalls: 0, triangles: 0, geometries: 0, materials: 0 })),
     setStandardView: jest.fn(), getCameraView: jest.fn((id, name) => ({ id, name, projection: 'perspective', position: { x: 8, y: 7, z: 10 }, target: { x: 0, y: 0, z: 0 }, zoom: 1 })), restoreCameraView: jest.fn(), frameScene: jest.fn(), getPlacementOverlaps: jest.fn(() => []),
     setPipes: jest.fn(), setPipePreview: jest.fn(), clearPipePreview: jest.fn(), getWorldPortPosition: jest.fn(), getWorkPlanePoint: jest.fn(() => ({ x: 1, y: 0, z: 2 })),
