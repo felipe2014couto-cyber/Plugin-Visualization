@@ -1236,7 +1236,7 @@ export class SceneEngine {
       this.camera.bottom = -this.orthoFrustum;
     }
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(Math.max(1, width), Math.max(1, height), false);
+    this.renderer.setSize(Math.max(1, width), Math.max(1, height));
     if (this.running && this.active && !document.hidden) {
       this.lastFrame = 0;
       this.scheduleFrame();
