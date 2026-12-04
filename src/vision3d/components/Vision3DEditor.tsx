@@ -57,7 +57,7 @@ function parseBindingRules(mapText: string, operator: 'none' | NonNullable<Scene
   return { stateMap: parsed as SceneBinding['stateMap'], compare: { operator, value: numericValue, ...(operator === 'between' ? { upper: numericUpper } : {}) } };
 }
 
-function EquipmentThumbnail({ type, color }: { type: EquipmentType; color: string }) {
+function EquipmentThumbnail({ type, color, compact = false }: { type: EquipmentType; color: string; compact?: boolean }) {
   const stroke = '#d4e0e6';
   const outline = { fill: color, stroke, strokeWidth: 1.6 };
   const shape = (() => {
@@ -74,7 +74,8 @@ function EquipmentThumbnail({ type, color }: { type: EquipmentType; color: strin
     if (definitionFor(type).geometry === 'conveyor') {return <><path d="M5 15h38v8H5zM9 23v15m30-15v15M9 38h30" {...outline} /><path d="M11 13v-2m8 2v-2m8 2v-2m8 2v-2" stroke={stroke} strokeWidth="3" /></>;}
     return <><rect x="8" y="14" width="32" height="22" rx="3" {...outline} /><path d="M13 31h22m-18-4 6-9 5 8 4-5" fill="none" stroke={stroke} strokeWidth="2" /></>;
   })();
-  return <svg aria-label={`Miniatura ${definitionFor(type).label}`} role="img" viewBox="0 0 48 48" width="40" height="40" style={{ flex: '0 0 40px', borderRadius: 4, background: '#243541' }}>{shape}</svg>;
+  const size = compact ? 28 : 40;
+  return <svg aria-label={`Miniatura ${definitionFor(type).label}`} role="img" viewBox="0 0 48 48" width={size} height={size} style={{ flex: `0 0 ${size}px`, borderRadius: 4, background: '#243541' }}>{shape}</svg>;
 }
 
 interface Props {
@@ -969,7 +970,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
 
   const ui = {
     shell: { position: 'relative' as const, display: 'flex', flexDirection: 'column' as const, width: '100%', height: '100%', minHeight: 0, color: dark ? '#dce5ec' : '#1d2b36', background: dark ? '#111a22' : '#f2f5f7', fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12 },
-    toolbar: { position: 'relative' as const, zIndex: 8, display: 'flex', alignItems: 'center', gap: 6, minHeight: 52, padding: '5px 10px', borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#192630' : '#ffffff', flexWrap: 'nowrap' as const, overflow: 'visible' as const },
+    toolbar: { position: 'relative' as const, zIndex: 8, display: 'flex', alignItems: 'center', alignContent: 'center', gap: 6, rowGap: 4, minHeight: 52, padding: '5px 10px', borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#192630' : '#ffffff', flexWrap: 'wrap' as const, overflow: 'visible' as const },
     menu: { position: 'relative' as const, flex: '0 0 auto', listStyle: 'none' },
     menuPopover: { position: 'absolute' as const, top: 'calc(100% + 8px)', left: 0, zIndex: 20, display: 'grid', gap: 7, width: 260, maxHeight: 'min(70vh, 620px)', overflow: 'auto' as const, padding: 10, border: `1px solid ${dark ? '#3b5363' : '#cbd4da'}`, borderRadius: 8, color: 'inherit', background: dark ? '#17232c' : '#fff', boxShadow: '0 12px 30px rgba(0,0,0,.28)' },
     menuAction: { display: 'flex', alignItems: 'center', minHeight: 34, width: '100%', padding: '7px 9px', border: `1px solid ${dark ? '#324957' : '#e1e7ea'}`, borderRadius: 5, textAlign: 'left' as const, color: 'inherit', background: dark ? '#1b2c37' : '#f8fafb', cursor: 'pointer' },
@@ -1035,7 +1036,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
         </div>
         {dataMode === 'online' && <select aria-label="Frequência de atualização" style={{ ...ui.input, width: 76 }} value={scene.pollingIntervalMs ?? 10_000} onChange={(event) => setScene((current) => ({ ...current, pollingIntervalMs: Number(event.currentTarget.value) }))}><option value={5000}>5 s</option><option value={10000}>10 s</option><option value={30000}>30 s</option><option value={60000}>60 s</option></select>}
         {dataMode === 'historical' && <input aria-label="Instante histórico" type="datetime-local" style={{ ...ui.input, width: 178 }} value={historicalAt} onChange={(event) => {setHistoricalAt(event.currentTarget.value); setScene((current) => ({ ...current, historicalAt: Date.parse(event.currentTarget.value) }));}} />}
-        <span style={{ flex: 1, minWidth: 8 }} />
+        <span aria-hidden="true" style={{ flex: '0 0 100%', height: 0, minWidth: 0 }} />
         {editMode && <>
           <details style={ui.menu}><summary>Arquivo</summary><div style={ui.menuPopover}>
             <label style={ui.field}>Cenário demonstrativo<select aria-label="Cenário demonstrativo" style={ui.input} value={selectedExampleId} onChange={(event) => replaceScene(createSceneExample(event.currentTarget.value as SceneExampleId))}>{SCENE_EXAMPLES.map((example) => <option key={example.id} value={example.id}>{example.label}</option>)}</select></label>
@@ -1101,12 +1102,20 @@ export function Vision3DEditor({ theme, active = true }: Props) {
       <div style={ui.body}>
         <aside style={{ ...ui.panel, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, left: 0, zIndex: 3, width: compact ? 'min(220px, 75vw)' : leftPanelWidth, display: editMode && !leftCollapsed && (!compact || showLibraryPanel) ? 'block' : 'none' }} aria-label="Biblioteca e hierarquia">
           <h2 style={{ ...ui.title, display: 'flex', alignItems: 'center' }}><span style={{ flex: 1 }}>{leftPanelTab === 'library' ? 'Biblioteca' : leftPanelTab === 'scene' ? 'Cena' : 'Camadas'}</span>{!compact && <><button type="button" style={ui.button} title="Restaurar largura padrão" aria-label="Restaurar largura do painel esquerdo" onClick={() => setLeftPanelWidth(250)}>↔</button><button type="button" style={ui.button} aria-label="Recolher painel esquerdo" onClick={() => setLeftCollapsed(true)}>‹</button></>}</h2>
-          <nav aria-label="Abas do painel esquerdo" style={{ display: 'flex', gap: 4, marginBottom: 10 }}>{([['library', 'Biblioteca'], ['scene', 'Cena'], ['layers', 'Camadas']] as const).map(([tab, label]) => <button key={tab} type="button" style={{ ...ui.button, flex: 1, borderColor: leftPanelTab === tab ? '#d82b91' : undefined }} aria-pressed={leftPanelTab === tab} onClick={() => setLeftPanelTab(tab)}>{label}</button>)}</nav>
+          <nav aria-label="Abas do painel esquerdo" style={{ display: 'flex', gap: 3, marginBottom: 10, minWidth: 0, overflow: 'hidden' }}>{([['library', 'Biblioteca'], ['scene', 'Cena'], ['layers', 'Camadas']] as const).map(([tab, label]) => <button key={tab} type="button" style={{ ...ui.button, flex: '1 1 0', minWidth: 0, padding: '5px 4px', fontSize: 10, whiteSpace: 'nowrap', borderColor: leftPanelTab === tab ? '#d82b91' : undefined }} aria-pressed={leftPanelTab === tab} onClick={() => setLeftPanelTab(tab)}>{label}</button>)}</nav>
           <div style={{ display: leftPanelTab === 'library' ? 'block' : 'none' }}>
           <label style={ui.field}>Pesquisar equipamentos<input aria-label="Pesquisar equipamentos" value={equipmentSearch} onChange={(event) => setEquipmentSearch(event.currentTarget.value)} style={ui.input} placeholder="Nome ou descrição" /></label>
           <label style={ui.field}>Categoria<select aria-label="Categoria de equipamentos" style={ui.input} value={equipmentCategory} onChange={(event) => setEquipmentCategory(event.currentTarget.value as EquipmentCategory | 'all')}><option value="all">Todas</option>{EQUIPMENT_CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}</select></label>
           <button type="button" aria-pressed={showFavorites} style={ui.rowButton} onClick={() => setShowFavorites((current) => !current)}>★ Favoritos</button>
-          <div data-testid="vision3d-equipment-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(112px, 1fr))', gap: 5, minWidth: 0 }}>{filteredEquipment.map((item) => <div key={item.type} style={{ marginBottom: 5, borderBottom: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}` }}><button type="button" draggable title={`${item.label} — ${item.description} · ${item.animations.join(', ') || 'sem animações'} · ${item.ports?.length ?? 0} portas · arraste ou clique para inserir`} onDragStart={(event) => beginEquipmentDrag(event, item.type)} onDragEnd={() => {if (placementCoordinates) {engineRef.current?.cancelPlacement(); setPlacementCoordinates(undefined);}}} style={ui.rowButton} onClick={() => addEquipment(item.type)}><EquipmentThumbnail type={item.type} color={item.color} /><span aria-hidden="true">＋</span><span><strong>{item.label}</strong><small style={{ display: 'block', opacity: 0.72 }}>{item.animations.join(' · ') || 'Estático'}{item.ports?.length ? ` · ${item.ports.length} portas` : ''}</small></span></button><button type="button" aria-label={`${favorites.includes(item.type) ? 'Remover dos' : 'Adicionar aos'} favoritos: ${item.label}`} style={{ ...ui.button, margin: '0 0 6px 8px', padding: '2px 6px' }} onClick={() => toggleFavorite(item.type)}>{favorites.includes(item.type) ? '★' : '☆'}</button></div>)}</div>
+          <div data-testid="vision3d-equipment-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(92px, 1fr))', gap: 5, minWidth: 0, overflowX: 'hidden' }}>
+            {filteredEquipment.map((item) => <div key={item.type} style={{ position: 'relative', minWidth: 0, marginBottom: 3, border: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}`, borderRadius: 5 }}>
+              <button type="button" draggable aria-label={`Inserir ${item.label}`} title={`${item.label} — ${item.description} · ${item.animations.join(', ') || 'sem animações'} · ${item.ports?.length ?? 0} portas · arraste ou clique para inserir`} onDragStart={(event) => beginEquipmentDrag(event, item.type)} onDragEnd={() => {if (placementCoordinates) {engineRef.current?.cancelPlacement(); setPlacementCoordinates(undefined);}}} style={{ ...ui.rowButton, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: '26px auto', justifyItems: 'center', textAlign: 'center', alignItems: 'center', gap: 2, minWidth: 0, minHeight: 62, margin: 0, padding: '23px 4px 5px' }} onClick={() => addEquipment(item.type)}>
+                <EquipmentThumbnail type={item.type} color={item.color} compact />
+                <span style={{ minWidth: 0, overflowWrap: 'break-word', lineHeight: 1.2 }}><strong style={{ fontSize: 10 }}>{item.label}</strong><small style={{ display: 'none' }}>{item.animations.join(' · ') || 'Estático'}{item.ports?.length ? ` · ${item.ports.length} portas` : ''}</small></span>
+              </button>
+              <button type="button" aria-label={`${favorites.includes(item.type) ? 'Remover dos' : 'Adicionar aos'} favoritos: ${item.label}`} title="Favorito" style={{ ...ui.button, position: 'absolute', top: 2, right: 2, width: 18, height: 18, display: 'grid', placeItems: 'center', margin: 0, padding: 0, border: 0, fontSize: 11, background: 'transparent' }} onClick={() => toggleFavorite(item.type)}>{favorites.includes(item.type) ? '★' : '☆'}</button>
+            </div>)}
+          </div>
           </div>
           <div style={{ display: leftPanelTab === 'layers' ? 'block' : 'none' }}>
           <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}><strong style={{ flex: 1 }}>Camadas</strong><button type="button" style={ui.button} onClick={() => {const id = `layer-${Date.now().toString(36)}`; commitStructure({ ...sceneRef.current, layers: [...sceneRef.current.layers, { id, name: `Camada ${sceneRef.current.layers.length + 1}`, visible: true, locked: false }] });}}>＋</button></div>

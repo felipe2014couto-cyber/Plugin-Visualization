@@ -401,9 +401,13 @@ setup_case concurrent-installs
 mkdir -p "$backups"
 lock="$backups/.install.lock"
 flock_bin="$(command -v flock)"
-"$flock_bin" -n "$lock" sleep 5 &
+"$flock_bin" -n "$lock" bash -c 'touch "$MOCK_STATE_DIR/lock-ready"; sleep 5' &
 lock_pid=$!
-sleep 0.2
+for _ in {1..50}; do
+  [[ -f "$state/lock-ready" ]] && break
+  sleep 0.1
+done
+[[ -f "$state/lock-ready" ]] || fail 'concurrent installer lock holder did not become ready'
 if run_installer >/dev/null 2>&1; then kill "$lock_pid" 2>/dev/null || true; fail 'concurrent installer was not rejected'; fi
 wait "$lock_pid" || true
 pass 'concurrent installation blocked by lock'
