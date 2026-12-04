@@ -46,6 +46,7 @@ sprint5_parcial.md
 __pycache__/
 *.py[cod]
 .venv/
+.venv-dev/
 
 *.env
 .env
