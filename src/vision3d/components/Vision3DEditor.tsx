@@ -164,6 +164,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [leftPanelTab, setLeftPanelTab] = useState<'library' | 'scene' | 'layers'>('library');
   const [rightCollapsed, setRightCollapsed] = useState(false);
+  const panelsBeforeProgramming = useRef<{ leftCollapsed: boolean; rightCollapsed: boolean }>();
   const [areaSelection, setAreaSelection] = useState(false);
   const [areaSelectionMode, setAreaSelectionMode] = useState<'center' | 'intersect' | 'contain'>('center');
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -1039,6 +1040,28 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     else {setRightPanelWidth((width) => Math.max(230, Math.min(480, width - direction * 16)));}
   };
 
+  const enterProgrammingMode = () => {
+    if (!showProgramming) {
+      panelsBeforeProgramming.current = { leftCollapsed, rightCollapsed };
+      setLeftCollapsed(true);
+      setRightCollapsed(true);
+    }
+    setEditMode(true);
+    setHasOpenedProgramming(true);
+    setShowProgramming(true);
+  };
+  const leaveProgrammingMode = (nextEditMode: boolean) => {
+    stopRuntime();
+    setProgramPreviewOffset(0);
+    setShowProgramming(false);
+    setEditMode(nextEditMode);
+    if (panelsBeforeProgramming.current) {
+      setLeftCollapsed(panelsBeforeProgramming.current.leftCollapsed);
+      setRightCollapsed(panelsBeforeProgramming.current.rightCollapsed);
+      panelsBeforeProgramming.current = undefined;
+    }
+  };
+
   return (
       <div ref={shellRef} style={ui.shell} data-testid="vision3d-editor">
       <style>{`[data-testid=\"vision3d-toolbar\"] details > summary { cursor: pointer; list-style: none; padding: 7px 9px; border: 1px solid ${dark ? '#324957' : '#d6dfe4'}; border-radius: 6px; white-space: nowrap; } [data-testid=\"vision3d-toolbar\"] details[open] > summary { border-color: #d82b91; color: ${dark ? '#f3b5d9' : '#8d155d'}; } [data-testid=\"vision3d-toolbar\"] details > summary::-webkit-details-marker { display: none; }`}</style>
@@ -1049,9 +1072,9 @@ export function Vision3DEditor({ theme, active = true }: Props) {
         {!compact && rightCollapsed && <button type="button" style={ui.iconButton} title="Expandir inspetor" aria-label="Expandir painel direito" onClick={() => setRightCollapsed(false)}>◨</button>}
         {editMode && <input aria-label="Nome da cena" style={{ ...ui.input, width: 170, flex: '0 1 170px' }} maxLength={120} value={scene.name} onChange={(event) => setScene((current) => ({ ...current, name: event.currentTarget.value }))} />}
         <div role="group" aria-label="Modo do editor 3D" style={ui.modeGroup}>
-          <button type="button" style={ui.modeButton(editMode && !showProgramming)} aria-pressed={editMode && !showProgramming} onClick={() => {setEditMode(true); setShowProgramming(false);}}>Editor visual</button>
-          <button type="button" style={ui.modeButton(showProgramming)} aria-pressed={showProgramming} onClick={() => {setEditMode(true); setHasOpenedProgramming(true); setShowProgramming(true);}}>Código</button>
-          <button type="button" style={ui.modeButton(!editMode)} aria-pressed={!editMode} onClick={() => {setShowProgramming(false); setEditMode(false);}}>Visualização</button>
+          <button type="button" style={ui.modeButton(editMode && !showProgramming)} aria-pressed={editMode && !showProgramming} onClick={() => leaveProgrammingMode(true)}>Editor visual</button>
+          <button type="button" style={ui.modeButton(showProgramming)} aria-pressed={showProgramming} onClick={enterProgrammingMode}>Código</button>
+          <button type="button" style={ui.modeButton(!editMode)} aria-pressed={!editMode} onClick={() => leaveProgrammingMode(false)}>Visualização</button>
         </div>
         <div role="group" aria-label="Modo de dados" style={ui.modeGroup}>
           {(['simulation', 'online', 'historical'] as const).map((nextMode) => <button key={nextMode} type="button" style={ui.modeButton(dataMode === nextMode)} aria-pressed={dataMode === nextMode} onClick={() => setDataMode(nextMode)}>{nextMode === 'simulation' ? 'Simular' : nextMode === 'online' ? 'Online' : 'Histórico'}</button>)}
@@ -1127,7 +1150,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
           <nav aria-label="Abas do painel esquerdo" style={{ display: 'flex', gap: 3, marginBottom: 10, minWidth: 0, overflow: 'hidden' }}>{([['library', 'Biblioteca'], ['scene', 'Cena'], ['layers', 'Camadas']] as const).map(([tab, label]) => <button key={tab} type="button" style={{ ...ui.button, flex: '1 1 0', minWidth: 0, padding: '5px 4px', fontSize: 10, whiteSpace: 'nowrap', borderColor: leftPanelTab === tab ? '#d82b91' : undefined }} aria-pressed={leftPanelTab === tab} onClick={() => setLeftPanelTab(tab)}>{label}</button>)}</nav>
           <div style={{ display: leftPanelTab === 'library' ? 'block' : 'none' }}>
           <label style={ui.field}>Pesquisar equipamentos<input aria-label="Pesquisar equipamentos" value={equipmentSearch} onChange={(event) => setEquipmentSearch(event.currentTarget.value)} style={ui.input} placeholder="Nome ou descrição" /></label>
-          <label style={ui.field}>Categoria<select aria-label="Categoria de equipamentos" style={ui.input} value={equipmentCategory} onChange={(event) => setEquipmentCategory(event.currentTarget.value as EquipmentCategory | 'all')}><option value="all">Todas</option>{EQUIPMENT_CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}</select></label>
+          <label style={ui.field}>Categoria<select aria-label="Categoria de equipamentos" style={{ ...ui.input, color: dark ? '#dce5ec' : '#1d2b36', backgroundColor: dark ? '#17232c' : '#ffffff', colorScheme: dark ? 'dark' : 'light' }} value={equipmentCategory} onChange={(event) => setEquipmentCategory(event.currentTarget.value as EquipmentCategory | 'all')}><option style={{ color: dark ? '#dce5ec' : '#1d2b36', backgroundColor: dark ? '#17232c' : '#ffffff' }} value="all">Todas</option>{EQUIPMENT_CATEGORIES.map((category) => <option style={{ color: dark ? '#dce5ec' : '#1d2b36', backgroundColor: dark ? '#17232c' : '#ffffff' }} key={category.id} value={category.id}>{category.label}</option>)}</select></label>
           <button type="button" aria-pressed={showFavorites} style={ui.rowButton} onClick={() => setShowFavorites((current) => !current)}>★ Favoritos</button>
           <div data-testid="vision3d-equipment-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 88px), 1fr))', gap: 5, minWidth: 0, overflowX: 'hidden' }}>
             {filteredEquipment.map((item) => <div key={item.type} style={{ position: 'relative', minWidth: 0, marginBottom: 3, border: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}`, borderRadius: 5 }}>
@@ -1164,7 +1187,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
             <button type="button" style={ui.toolButton(activeTool === 'frame')} aria-label="Enquadrar seleção" title="Enquadrar seleção (F)" onClick={() => {setActiveTool('frame'); engineRef.current?.frameSelection(selectedIds.length ? selectedIds : sceneRef.current.objects.map((object) => object.id));}}>⌕</button>
             <button type="button" style={ui.toolButton(activeTool === 'workplane')} aria-label="Plano de trabalho" aria-pressed={activeTool === 'workplane'} title="Plano de trabalho" onClick={() => setActiveTool('workplane')}>▤</button>
           </div>}
-          {hasOpenedProgramming && <React.Suspense fallback={<div role="status" style={{ position: 'absolute', inset: 8, zIndex: 8, padding: 16, background: dark ? '#111b24' : '#fff' }}>Carregando editor de programação…</div>}><Programming3DPanel theme={theme} isVisible={showProgramming && active} runtimeEnabled={dataMode === 'simulation'} objects={scene.objects} programming={scene.programming ?? DEFAULT_PROGRAMMING_DRAFT} onProgrammingChange={updateProgrammingDraft} onRuntimePatch={applyRuntimePatch} onRuntimeStop={stopRuntime} onClose={() => {stopRuntime(); setProgramPreviewOffset(0); setShowProgramming(false);}} onPreviewOffsetChange={setProgramPreviewOffset} /></React.Suspense>}
+          {hasOpenedProgramming && <React.Suspense fallback={<div role="status" style={{ position: 'absolute', inset: 8, zIndex: 8, padding: 16, background: dark ? '#111b24' : '#fff' }}>Carregando editor de programação…</div>}><Programming3DPanel theme={theme} isVisible={showProgramming && active} runtimeEnabled={dataMode === 'simulation'} objects={scene.objects} programming={scene.programming ?? DEFAULT_PROGRAMMING_DRAFT} onProgrammingChange={updateProgrammingDraft} onRuntimePatch={applyRuntimePatch} onRuntimeStop={stopRuntime} onClose={() => leaveProgrammingMode(true)} onPreviewOffsetChange={setProgramPreviewOffset} /></React.Suspense>}
           {editMode && <div role="toolbar" aria-label="Controles contextuais da ferramenta" style={ui.contextBar} data-testid="vision3d-context-toolbar">
             {selectedIds.length > 0 && activeTool === 'translate' && <><label style={ui.rowButton}><input aria-label="Snap de movimento" type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.currentTarget.checked)} /> Snap</label><label style={ui.rowButton}>Incremento <input aria-label="Incremento de posição" type="number" min="0.01" step="any" style={{ ...ui.input, width: 72 }} value={positionStep} onChange={(event) => setPositionStep(Math.max(.01, Number(event.currentTarget.value) || .01))} /> m</label><select aria-label="Eixos da transformação" style={{ ...ui.input, width: 88 }} value={transformSpace} onChange={(event) => setTransformSpace(event.currentTarget.value as 'world' | 'local')}><option value="world">Global</option><option value="local">Local</option></select><select aria-label="Pivô da transformação" style={{ ...ui.input, width: 118 }} value={pivotMode} onChange={(event) => setPivotMode(event.currentTarget.value as typeof pivotMode)}><option value="selection">Centro</option><option value="individual">Individual</option><option value="group">Grupo</option><option value="custom">Personalizado</option></select></>}
             {selectedIds.length > 0 && activeTool === 'rotate' && <><label style={ui.rowButton}><input aria-label="Snap angular" type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.currentTarget.checked)} /> Snap</label><label style={ui.rowButton}>Ângulo <input aria-label="Incremento de rotação" type="number" min=".1" step="any" style={{ ...ui.input, width: 68 }} value={rotationStep} onChange={(event) => setRotationStep(Math.max(.1, Number(event.currentTarget.value) || .1))} /> °</label><select aria-label="Eixos da transformação" style={{ ...ui.input, width: 88 }} value={transformSpace} onChange={(event) => setTransformSpace(event.currentTarget.value as 'world' | 'local')}><option value="world">Global</option><option value="local">Local</option></select><select aria-label="Pivô da transformação" style={{ ...ui.input, width: 118 }} value={pivotMode} onChange={(event) => setPivotMode(event.currentTarget.value as typeof pivotMode)}><option value="selection">Centro</option><option value="individual">Individual</option><option value="group">Grupo</option><option value="custom">Personalizado</option></select></>}

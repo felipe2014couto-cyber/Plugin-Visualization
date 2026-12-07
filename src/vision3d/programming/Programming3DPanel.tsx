@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CodeEditor, type CodeEditorMonacoOptions } from '@grafana/ui';
+import { CodeEditor } from '@grafana/ui';
 import { useProgrammingMonacoTheme } from '../../programming/useProgrammingMonacoTheme';
 import type { SceneObjectDocument, SceneProgrammingDraft, Vector3Value } from '../scene/SceneDocument';
 import { interpolateVector, parseProgrammingRuntime, patchForSet, PROGRAMMING_LIMITS, type RuntimeCommand, type RuntimePatch } from './ProgrammingRuntime';
 import { PROGRAMMING_LIMITS as WORKER_LIMITS, PROGRAMMING_PROTOCOL_VERSION, type ProgrammingWorkerResponse } from './ProgrammingWorkerProtocol';
 
-type CodeTab = 'html' | 'css' | 'javascript';
-const LIMITS = { html: 64_000, css: 64_000, javascript: PROGRAMMING_LIMITS.sourceChars };
-const options: CodeEditorMonacoOptions = { folding: true, lineNumbersMinChars: 3, scrollBeyondLastLine: false, fontFamily: 'Consolas, Monaco, monospace', fontSize: 13, formatOnPaste: true, formatOnType: true };
+type CodeTab = 'html' | 'css' | 'javascript' | 'json';
+const LIMITS: Record<CodeTab, number> = { html: 64_000, css: 64_000, javascript: PROGRAMMING_LIMITS.sourceChars, json: PROGRAMMING_LIMITS.sourceChars };
 type EditorMount = NonNullable<React.ComponentProps<typeof CodeEditor>['onEditorDidMount']>;
 const buttonStyle = (theme: 'dark' | 'light', active = false): React.CSSProperties => ({ padding: '6px 10px', border: `1px solid ${theme === 'dark' ? '#496170' : '#9aabb4'}`, borderRadius: 4, color: theme === 'dark' ? '#e8f1f7' : '#1b2b35', background: active ? (theme === 'dark' ? '#315a73' : '#dcebf2') : (theme === 'dark' ? '#182630' : '#f6f8f9'), cursor: 'pointer' });
 interface Log { at: string; level: string; message: string; }
@@ -34,7 +33,7 @@ function safeResponse(value: unknown): value is ProgrammingWorkerResponse {
 }
 
 export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, objects, programming, onProgrammingChange, onRuntimePatch, onRuntimeStop, onClose, onPreviewOffsetChange }: Props) {
-  const [tab, setTab] = useState<CodeTab>('javascript');
+  const [tab, setTab] = useState<CodeTab>(programming.mode === 'declarative' ? 'json' : 'javascript');
   const [status, setStatus] = useState('Rascunho inerte. JavaScript controlado executa somente em Simulação.');
   const [logs, setLogs] = useState<Log[]>([]);
   const [targetId, setTargetId] = useState(objects.find((object) => object.type === 'motor')?.id ?? objects[0]?.id ?? '');
@@ -43,6 +42,8 @@ export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, ob
   const [consoleCollapsed, setConsoleCollapsed] = useState(false);
   const [layoutMode, setLayoutMode] = useState<'split' | 'code' | 'preview'>('split');
   const [helpOpen, setHelpOpen] = useState(false);
+  const [fontSize, setFontSize] = useState(13);
+  const [wrapLines, setWrapLines] = useState(true);
   const editorHost = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Parameters<EditorMount>[0]>();
   const [editorHeight, setEditorHeight] = useState(400);
@@ -54,16 +55,20 @@ export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, ob
   const running = useRef(false);
   const monacoTheme = useProgrammingMonacoTheme(theme);
   const currentLimit = LIMITS[tab];
-  const contents: Record<CodeTab, string> = { html: programming.html, css: programming.css, javascript: programming.mode === 'javascript' ? programming.javascript : programming.declarative };
+  const contents: Record<CodeTab, string> = { html: programming.html, css: programming.css, javascript: programming.javascript, json: programming.declarative };
   const isWithinLimit = Object.entries(contents).every(([key, value]) => value.length <= LIMITS[key as CodeTab]);
-  const update = (key: CodeTab, value: string) => onProgrammingChange({ ...programming, ...(key === 'javascript' ? (programming.mode === 'javascript' ? { javascript: value } : { declarative: value }) : { [key]: value }) });
+  const update = (key: CodeTab, value: string) => onProgrammingChange({ ...programming, ...(key === 'json' ? { declarative: value } : { [key]: value }) });
   const addLog = (level: string, message: string) => setLogs((current) => [...current, { at: new Date().toLocaleTimeString(), level, message: message.slice(0, 240) }].slice(-PROGRAMMING_LIMITS.logs));
+
+  useEffect(() => {
+    setTab(programming.mode === 'declarative' ? 'json' : 'javascript');
+  }, [programming.mode]);
 
   const onEditorMount: EditorMount = useCallback((editor, monaco) => {
     editorRef.current = editor;
     monacoTheme(editor, monaco);
     completionProvider.current?.dispose();
-    const language = programming.mode === 'javascript' ? 'javascript' : programming.mode === 'declarative' ? 'json' : 'javascript';
+    const language = tab === 'json' ? 'json' : tab === 'html' ? 'html' : tab === 'css' ? 'css' : 'javascript';
     completionProvider.current = monaco.languages.registerCompletionItemProvider(language, {
       triggerCharacters: ['.', '"', ':'],
       provideCompletionItems: (model, position) => {
@@ -77,7 +82,11 @@ export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, ob
         return { suggestions: snippets.map(([label, insertText]) => ({ label, kind: monaco.languages.CompletionItemKind.Snippet, insertText, insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, range })) };
       },
     });
-  }, [monacoTheme, programming.mode]);
+  }, [monacoTheme, programming.mode, tab]);
+
+  useEffect(() => {
+    editorRef.current?.updateOptions({ fontSize, wordWrap: wrapLines ? 'on' : 'off' });
+  }, [fontSize, wrapLines]);
 
   useEffect(() => {
     onPreviewOffsetChange?.(!isVisible ? 0 : layoutMode === 'code' ? 100 : layoutMode === 'preview' ? 0 : split);
@@ -212,13 +221,13 @@ export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, ob
   };
   return <section aria-label="Programação 3D" data-testid="programming-3d-panel" style={{ position: 'absolute', inset: 0, zIndex: 8, display: isVisible ? 'flex' : 'none', flexDirection: 'column', minWidth: 0, minHeight: 0, padding: 8, color: foreground, background: 'transparent', pointerEvents: 'none' }}>
     <header style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', minHeight: 36, padding: '4px 6px', background: surface, border: '1px solid #607989', borderRadius: 6, boxShadow: '0 3px 12px #0005', pointerEvents: 'auto' }}><strong style={{ marginRight: 'auto', fontSize: 13 }}>Programação 3D</strong><button type="button" title="Executar" aria-label="Executar" style={buttonStyle(theme)} onClick={run} disabled={!isVisible || !runtimeEnabled}>▶</button><button type="button" title="Parar e restaurar cena" aria-label="Parar" style={buttonStyle(theme)} onClick={() => stop()}>■</button><button type="button" title="Reiniciar" aria-label="Reiniciar" style={buttonStyle(theme)} onClick={run}>↻</button><button type="button" title="Validar" aria-label="Validar" style={buttonStyle(theme)} onClick={validate}>✓</button><button type="button" title="Formatar código" aria-label="Formatar" style={buttonStyle(theme)} onClick={format}>Formatar</button><details style={{ position: 'relative' }}><summary style={{ ...buttonStyle(theme), listStyle: 'none' }}>Exemplos ▾</summary><div style={{ position: 'absolute', zIndex: 10, top: '100%', right: 0, display: 'grid', minWidth: 180, padding: 5, background: surface, border: '1px solid #607989', boxShadow: '0 5px 18px #0008' }}>{([['motor', 'Motor industrial'], ['tank', 'Tanque industrial'], ['rollers', 'Mesa de rolos'], ['infinite', 'Teste de loop infinito']] as const).map(([key, label]) => <button key={key} type="button" style={{ ...buttonStyle(theme), textAlign: 'left' }} onClick={() => loadExample(key)}>{label}</button>)}</div></details><button type="button" style={buttonStyle(theme)} onClick={() => setHelpOpen((open) => !open)}>Docs</button><button type="button" title="Maximizar código" aria-label="Maximizar código" style={buttonStyle(theme)} onClick={() => setLayoutMode(layoutMode === 'code' ? 'split' : 'code')}>▣</button><button type="button" title="Maximizar prévia" aria-label="Maximizar prévia" style={buttonStyle(theme)} onClick={() => setLayoutMode(layoutMode === 'preview' ? 'split' : 'preview')}>◫</button><button type="button" style={buttonStyle(theme)} onClick={() => {setSplit(50); setConsoleHeight(110); setConsoleCollapsed(false); setLayoutMode('split');}}>Restaurar layout</button><button type="button" style={buttonStyle(theme)} onClick={onClose} aria-label="Voltar ao editor visual">Editor visual</button></header>
-    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '5px 0', padding: '4px 6px', background: surface, border: '1px solid #607989', borderRadius: 5, pointerEvents: 'auto' }}><label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>Modo<select aria-label="Modo de programação" value={programming.mode} onChange={(event) => {stop(); onProgrammingChange({ ...programming, mode: event.currentTarget.value as SceneProgrammingDraft['mode'] });}} style={selectStyle}><option style={{ color: foreground, background: surface }} value="javascript">JavaScript controlado</option><option style={{ color: foreground, background: surface }} value="declarative">JSON declarativo</option></select></label><label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>Alvo<select aria-label="Equipamento alvo" value={targetId} onChange={(event) => setTargetId(event.currentTarget.value)} style={{ ...selectStyle, maxWidth: 260 }}>{objects.map((object) => <option style={{ color: foreground, background: surface }} key={object.id} value={object.id}>{object.name} · {object.id}</option>)}</select></label><span style={{ fontSize: 11 }}>API v{programming.apiVersion} · Simulação</span><span role="status" style={{ fontSize: 11, marginLeft: 'auto' }}>{status}</span></div>
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '5px 0', padding: '4px 6px', background: surface, border: '1px solid #607989', borderRadius: 5, pointerEvents: 'auto' }}><label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>Modo<select aria-label="Modo de programação" value={programming.mode} onChange={(event) => {const mode = event.currentTarget.value as SceneProgrammingDraft['mode']; stop(); onProgrammingChange({ ...programming, mode }); setTab(mode === 'declarative' ? 'json' : 'javascript');}} style={selectStyle}><option style={{ color: foreground, background: surface }} value="javascript">JavaScript controlado</option><option style={{ color: foreground, background: surface }} value="declarative">JSON declarativo</option></select></label><label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>Alvo<select aria-label="Equipamento alvo" value={targetId} onChange={(event) => setTargetId(event.currentTarget.value)} style={{ ...selectStyle, maxWidth: 260 }}>{objects.map((object) => <option style={{ color: foreground, background: surface }} key={object.id} value={object.id}>{object.name} · {object.id}</option>)}</select></label><span style={{ fontSize: 11 }}>API v{programming.apiVersion} · Simulação</span><span role="status" style={{ fontSize: 11, marginLeft: 'auto' }}>{status}</span></div>
     {helpOpen && <aside style={{ padding: 8, marginBottom: 5, background: surface, border: '1px solid #607989', fontSize: 12, pointerEvents: 'auto' }}>API segura: <code>scene.getObjects()</code>, <code>scene.setColor(id, &quot;#22c55e&quot;)</code>, <code>scene.animate(id, options)</code> e <code>console.log()</code>. Execução somente em Simulação; sem DOM, rede, PI ou APIs Grafana. Código salvo é rascunho inerte.</aside>}
     <div style={{ display: 'flex', flex: 1, minHeight: 0, minWidth: 0, gap: 0, pointerEvents: 'none' }}>
       {layoutMode !== 'preview' && <div style={{ display: 'flex', flexDirection: 'column', width: layoutMode === 'code' ? '100%' : `${split}%`, minWidth: 0, minHeight: 0, background: surface, border: '1px solid #607989', pointerEvents: 'auto' }}>
-        <nav aria-label="Linguagens" style={{ display: 'flex', gap: 5, alignItems: 'center', padding: 5, borderBottom: '1px solid #607989' }}>{(['html', 'css', 'javascript'] as CodeTab[]).map((name) => <button key={name} type="button" style={buttonStyle(theme, tab === name)} aria-pressed={tab === name} onClick={() => setTab(name)}>{name.toUpperCase()}</button>)}<small style={{ marginLeft: 'auto' }}>{contents[tab].length}/{LIMITS[tab]}</small></nav>
+        <nav aria-label="Linguagens" style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', padding: 5, borderBottom: '1px solid #607989' }}>{(['html', 'css', programming.mode === 'declarative' ? 'json' : 'javascript'] as CodeTab[]).map((name) => <button key={name} type="button" style={buttonStyle(theme, tab === name)} aria-pressed={tab === name} onClick={() => setTab(name)}>{name.toUpperCase()}</button>)}<label style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto', fontSize: 11 }}>Fonte<select aria-label="Tamanho da fonte" value={fontSize} onChange={(event) => setFontSize(Number(event.currentTarget.value))} style={{ ...selectStyle, minHeight: 26, padding: '2px 4px' }}>{[11, 12, 13, 14, 16, 18, 20].map((size) => <option key={size} style={{ color: foreground, background: surface }} value={size}>{size}px</option>)}</select></label><button type="button" aria-label="Quebra de linhas" aria-pressed={wrapLines} style={buttonStyle(theme, wrapLines)} onClick={() => setWrapLines((value) => !value)}>Quebra</button><small>{contents[tab].length}/{LIMITS[tab]}</small></nav>
         <div ref={editorHost} style={{ flex: 1, minHeight: 120, minWidth: 0, overflow: 'hidden' }} data-testid="programming-3d-editor">
-          {isVisible && <CodeEditor language={tab === 'javascript' ? (programming.mode === 'javascript' ? 'javascript' : 'json') : tab} value={contents[tab]} height={editorHeight} showLineNumbers onChange={(value) => update(tab, value ?? '')} onEditorDidMount={onEditorMount} monacoOptions={{ ...options, wordWrap: 'on', wrappingIndent: 'same', automaticLayout: true, ariaLabel: `Código ${tab.toUpperCase()}` }} />}
+          {isVisible && <CodeEditor language={tab} value={contents[tab]} height={editorHeight} showLineNumbers onChange={(value) => update(tab, value ?? '')} onEditorDidMount={onEditorMount} monacoOptions={{ folding: true, lineNumbersMinChars: 3, scrollBeyondLastLine: false, fontFamily: 'Consolas, Monaco, monospace', fontSize, formatOnPaste: true, formatOnType: true, wordWrap: wrapLines ? 'on' : 'off', wrappingIndent: 'same', automaticLayout: true, ariaLabel: `Código ${tab.toUpperCase()}` }} />}
         </div>
       </div>}
       {layoutMode === 'split' && <div role="separator" aria-label="Redimensionar código e prévia" aria-orientation="vertical" onPointerDown={dragSplit} style={{ width: 8, flex: '0 0 8px', cursor: 'col-resize', background: theme === 'dark' ? '#526a79' : '#c8d3da', pointerEvents: 'auto' }} />}

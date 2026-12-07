@@ -80,10 +80,27 @@ describe('Vision3DEditor construction interactions', () => {
     await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
     expect(screen.getByTestId('vision3d-equipment-grid')).toHaveStyle({ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 88px), 1fr))' });
     expect(screen.getByLabelText('Categoria de equipamentos')).toHaveStyle({ colorScheme: 'dark', color: '#dce5ec' });
+    expect(screen.getByRole('option', { name: 'Todas' })).toHaveStyle({ color: '#dce5ec', backgroundColor: '#17232c' });
     expect(screen.getByTestId('vision3d-scene-summary')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Editor de conexões' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Editor de tubulações' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Velocidade da linha')).not.toBeInTheDocument();
+  });
+
+  it('collapses the library and inspector in Code mode and restores them in the visual editor', async () => {
+    render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    const library = screen.getByLabelText('Biblioteca e hierarquia');
+    const inspector = screen.getByLabelText('Propriedades e simulação');
+    expect(library).toHaveStyle({ display: 'block' });
+    expect(inspector).toHaveStyle({ display: 'block' });
+    fireEvent.click(screen.getByRole('button', { name: 'Código' }));
+    await screen.findByTestId('programming-3d-panel');
+    expect(library).toHaveStyle({ display: 'none' });
+    expect(inspector).toHaveStyle({ display: 'none' });
+    fireEvent.click(screen.getByRole('button', { name: 'Editor visual' }));
+    expect(library).toHaveStyle({ display: 'block' });
+    expect(inspector).toHaveStyle({ display: 'block' });
   });
 
   it('does not present transform gizmo controls as active without a selection', async () => {
