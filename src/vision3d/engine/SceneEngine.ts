@@ -8,6 +8,7 @@ import { snapPosition } from '../scene/SceneEditingTools';
 import { chooseStablePortCandidate, findPipePortCandidates, placeBoundsOnSurface, workPlaneEquation, type PipePortCandidate } from '../scene/ScenePrecisionTools';
 import { resolveBindingSample } from '../bindings/BindingEngine';
 import { disposeSceneResources } from './ResourceManager';
+import { collectExternalMaterials, RuntimeMaterialScope } from './RuntimeMaterialScope';
 import { GRAPHICS_QUALITY_PROFILES, type GraphicsQualityProfile } from './GraphicsQuality';
 import type { RuntimePatch } from '../programming/ProgrammingRuntime';
 
@@ -71,7 +72,7 @@ export class SceneEngine {
   private readonly bindingValues = new Map<string, Map<SceneObjectDocument['bindings'][number]['property'], number | boolean | string>>();
   private readonly runtimeOverrides = new Map<string, RuntimePatch>();
   private readonly runtimeScaleFactors = new Map<string, THREE.Vector3>();
-  private readonly runtimeMaterialSnapshots = new Map<string, Array<{ material: THREE.Material & { color?: THREE.Color; opacity: number; transparent: boolean; depthWrite: boolean }; color?: THREE.Color; opacity: number; transparent: boolean; depthWrite: boolean }>>();
+  private readonly runtimeMaterialScopes = new Map<string, RuntimeMaterialScope>();
   private readonly runtimeLabelSnapshots = new Map<string, unknown>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -417,6 +418,8 @@ export class SceneEngine {
   clearRuntimeOverride(id: string): void {
     const entry = this.objects.get(id);
     this.restoreRuntimeMaterials(id);
+    this.runtimeMaterialScopes.get(id)?.restoreReferences();
+    this.runtimeMaterialScopes.delete(id);
     this.runtimeOverrides.delete(id);
     const scaleFactor = this.runtimeScaleFactors.get(id);
     this.runtimeScaleFactors.delete(id);
@@ -433,6 +436,18 @@ export class SceneEngine {
     // Restore the latest valid binding outputs immediately. Their cache remains
     // intact, so replaying them here avoids an extra poll or cache invalidation.
     this.bindingValues.get(id)?.forEach((value, property) => this.applyBoundProperty(entry.group, property, value));
+    const currentBindings = this.bindingValues.get(id);
+    const alarm = currentBindings?.get('alarm');
+    if (typeof alarm === 'boolean') {
+      delete entry.group.userData.alarmState;
+      updateEquipmentAlarm(entry.group, alarm);
+    }
+    const boundTemperature = currentBindings?.get('temperature');
+    const materialTemperature = currentBindings?.get('materialTemperature');
+    const temperature = typeof boundTemperature === 'number' ? boundTemperature
+      : typeof materialTemperature === 'number' ? materialTemperature : this.simulationTemperature;
+    delete entry.group.userData.lastAnimationTemperature;
+    updateEquipmentAnimation(entry.group, entry.document.type, 0, 0, temperature);
   }
 
   clearRuntimeOverrides(): void {
@@ -460,35 +475,21 @@ export class SceneEngine {
       group.visible = patch.visible && isObjectEffectivelyVisible({ ...this.structure, objects: [document] } as SceneDocument, document);
     }
     if (patch.color || patch.opacity !== undefined) {
-      const overrideColor = patch.color;
-      const snapshots: Array<{ material: THREE.Material & { color?: THREE.Color; opacity: number; transparent: boolean; depthWrite: boolean }; color?: THREE.Color; opacity: number; transparent: boolean; depthWrite: boolean }> = [];
-      group.traverse((object) => {
-        const mesh = object as THREE.Mesh;
-        if (!mesh.isMesh) {return;}
-        (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => {
-          const visualMaterial = material as THREE.Material & { color?: THREE.Color; opacity: number; transparent: boolean; depthWrite: boolean };
-          snapshots.push({ material: visualMaterial, ...(visualMaterial.color ? { color: visualMaterial.color.clone() } : {}), opacity: visualMaterial.opacity, transparent: visualMaterial.transparent, depthWrite: visualMaterial.depthWrite });
-          if (overrideColor && visualMaterial.color) {visualMaterial.color.set(overrideColor);}
-          if (patch.opacity !== undefined) {visualMaterial.opacity = patch.opacity; visualMaterial.transparent = patch.opacity < 1; visualMaterial.depthWrite = patch.opacity === 1; visualMaterial.needsUpdate = true;}
-        });
-      });
-      if (snapshots.length) {this.runtimeMaterialSnapshots.set(id, snapshots);}
+      let scope = this.runtimeMaterialScopes.get(id);
+      if (!scope) {
+        scope = new RuntimeMaterialScope(group);
+        this.runtimeMaterialScopes.set(id, scope);
+      }
+      scope.apply(patch, () => collectExternalMaterials(this.scene, group));
     }
   }
 
   private restoreRuntimeMaterials(id: string): void {
-    this.runtimeMaterialSnapshots.get(id)?.forEach(({ material, color, opacity, transparent, depthWrite }) => {
-      if (color) {material.color?.copy(color);}
-      material.opacity = opacity;
-      material.transparent = transparent;
-      material.depthWrite = depthWrite;
-      material.needsUpdate = true;
-    });
-    this.runtimeMaterialSnapshots.delete(id);
+    this.runtimeMaterialScopes.get(id)?.restoreProperties();
   }
 
   private restoreAllRuntimeMaterials(): void {
-    for (const id of this.runtimeMaterialSnapshots.keys()) {this.restoreRuntimeMaterials(id);}
+    for (const id of this.runtimeMaterialScopes.keys()) {this.restoreRuntimeMaterials(id);}
   }
 
   setPipes(routes: ScenePipeRoute[]): void {
