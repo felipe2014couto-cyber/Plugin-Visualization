@@ -2,6 +2,7 @@ import { DEFAULT_SCENE_ENVIRONMENT, DEFAULT_SCENE_WORK_PLANE, VISION3D_SCHEMA_VE
 import { COMMON_BINDING_PROPERTIES, EQUIPMENT_DEFINITIONS, EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
 import { isEquipmentMaterialId } from '../equipment/MaterialLibrary';
+import { validateCustomModel } from '../programming/CustomModel';
 
 const EQUIPMENT_TYPES: EquipmentType[] = EQUIPMENT_DEFINITIONS.map((definition) => definition.type);
 const BINDING_PROPERTIES: SceneBindingProperty[] = [...new Set(EQUIPMENT_DEFINITIONS.flatMap((definition) => definition.bindings))];
@@ -25,7 +26,8 @@ function isProgrammingDraft(value: unknown): value is SceneProgrammingDraft {
     && typeof value.html === 'string' && value.html.length <= MAX_PROGRAMMING_HTML_CSS
     && typeof value.css === 'string' && value.css.length <= MAX_PROGRAMMING_HTML_CSS
     && typeof value.javascript === 'string' && value.javascript.length <= MAX_PROGRAMMING_CODE
-    && typeof value.declarative === 'string' && value.declarative.length <= MAX_PROGRAMMING_CODE;
+    && typeof value.declarative === 'string' && value.declarative.length <= MAX_PROGRAMMING_CODE
+    && (value.constructionMode === undefined || ['existing', 'component', 'scene'].includes(String(value.constructionMode)));
 }
 
 function isVector(value: unknown): value is { x: number; y: number; z: number } {
@@ -72,6 +74,7 @@ function isSceneObject(value: unknown): value is SceneObjectDocument {
     && (value.layerId === undefined || isText(value.layerId))
     && (value.locked === undefined || typeof value.locked === 'boolean')
     && (value.parameters === undefined || isEquipmentParameters(value.type as EquipmentType, value.parameters))
+    && (value.customModel === undefined || validateCustomModel(value.customModel))
     && Array.isArray(value.bindings) && value.bindings.length <= 50 && value.bindings.every((binding) => isBinding(binding) && isPropertyAllowed(value.type as EquipmentType, binding.property));
 }
 
@@ -263,7 +266,7 @@ export function deserializeScene(json: string): SceneDocument {
     if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
     return migrated;
   }
-  if (isRecord(parsed) && (parsed.schemaVersion === 4 || parsed.schemaVersion === VISION3D_SCHEMA_VERSION)) {
+  if (isRecord(parsed) && (parsed.schemaVersion === 4 || parsed.schemaVersion === 5 || parsed.schemaVersion === VISION3D_SCHEMA_VERSION)) {
     const migrated = {
       ...parsed,
       schemaVersion: VISION3D_SCHEMA_VERSION,

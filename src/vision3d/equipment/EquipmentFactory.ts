@@ -3,6 +3,7 @@ import type { EquipmentType, SceneObjectDocument } from '../scene/SceneDocument'
 import { EQUIPMENT_REGISTRY } from './EquipmentRegistry';
 import { EQUIPMENT_MATERIALS } from './MaterialLibrary';
 import { acquireSharedGeometry, acquireSharedMaterial, acquireSharedMaterialVariant, isolateMaterial, releaseSharedMaterial } from './SharedResourceCache';
+import type { CustomModelDescription, CustomModelNode, ModelAnimation, ModelGeometry } from '../programming/CustomModel';
 
 const motorColdColor = new THREE.Color('#416b8a');
 const motorHotColor = new THREE.Color('#de5636');
@@ -391,6 +392,11 @@ function buildFourHighMill(group: THREE.Group, color: string): void {
 }
 
 export function updateEquipmentParameters(group: THREE.Group, document: SceneObjectDocument): void {
+  if (document.customModel) {
+    group.userData.animationBaseY = document.position.y;
+    group.scale.set(document.scale.x, document.scale.y, document.scale.z);
+    return;
+  }
   group.userData.animationBaseY = document.position.y;
   const parameters = document.parameters ?? {};
   Object.entries(parameters).forEach(([key, value]) => {
@@ -439,13 +445,123 @@ export function updateEquipmentParameters(group: THREE.Group, document: SceneObj
   isolateDynamicMaterials(group);
 }
 
+function createCustomGeometry(input: ModelGeometry): THREE.BufferGeometry {
+  const key = `custom-model:${JSON.stringify(input)}`;
+  return acquireSharedGeometry(key, () => {
+    const segments = input.segments ?? 16;
+    const radial = input.radialSegments ?? 16;
+    switch (input.kind) {
+      case 'box': return new THREE.BoxGeometry(input.width!, input.height!, input.depth!);
+      case 'plane': return new THREE.PlaneGeometry(input.width!, input.height!, segments, segments);
+      case 'cylinder': return new THREE.CylinderGeometry(input.radiusTop!, input.radiusBottom!, input.height!, radial, 1);
+      case 'cone': return new THREE.ConeGeometry(input.radius!, input.height!, radial);
+      case 'sphere': return new THREE.SphereGeometry(input.radius!, radial, segments);
+      case 'hemisphere': return new THREE.SphereGeometry(input.radius!, radial, segments, 0, Math.PI * 2, 0, Math.PI / 2);
+      case 'torus': return new THREE.TorusGeometry(input.radius!, input.tube!, radial, segments);
+      case 'ring': return new THREE.RingGeometry(Math.max(0.001, input.radius! - input.tube!), input.radius!, radial, segments);
+      case 'capsule': return new THREE.CapsuleGeometry(input.radius!, input.height!, Math.max(2, Math.floor(segments / 2)), radial);
+      case 'circle': return new THREE.CircleGeometry(input.radius!, segments);
+      case 'tube': {
+        const points = input.points!.map(({ x, y, z }) => new THREE.Vector3(x, y, z));
+        const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
+        return new THREE.TubeGeometry(curve, Math.max(8, (points.length - 1) * segments), input.radius!, radial, false);
+      }
+      case 'polygon': {
+        const points = input.points!;
+        const shape = new THREE.Shape(); shape.moveTo(points[0].x, points[0].y);
+        points.slice(1).forEach((point) => shape.lineTo(point.x, point.y)); shape.closePath();
+        return new THREE.ShapeGeometry(shape, segments);
+      }
+      case 'extrude': {
+        const points = input.points!;
+        const shape = new THREE.Shape(); shape.moveTo(points[0].x, points[0].y);
+        points.slice(1).forEach((point) => shape.lineTo(point.x, point.y)); shape.closePath();
+        return new THREE.ExtrudeGeometry(shape, { depth: input.depth!, bevelEnabled: false, curveSegments: segments });
+      }
+      case 'revolve': {
+        const profile = input.points!.map(({ x, y }) => new THREE.Vector2(x, y));
+        return new THREE.LatheGeometry(profile, radial);
+      }
+      case 'line': {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setFromPoints(input.points!.map(({ x, y, z }) => new THREE.Vector3(x, y, z)));
+        return geometry;
+      }
+    }
+  });
+}
+
+function createCustomModelChild(node: CustomModelNode): THREE.Object3D {
+  const object: THREE.Object3D = node.kind === 'group'
+    ? new THREE.Group()
+    : (() => {
+      const material = node.material!;
+      const geometry = createCustomGeometry(node.geometry!);
+      if (node.geometry!.kind === 'line') {
+        return new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: material.color, transparent: material.opacity < 1, opacity: material.opacity }));
+      }
+      const options: THREE.MeshStandardMaterialParameters = {
+        color: material.color, metalness: material.metalness, roughness: material.roughness,
+        transparent: material.opacity < 1, opacity: material.opacity, depthWrite: material.opacity === 1,
+        ...(material.emissive ? { emissive: material.emissive, emissiveIntensity: material.emissiveIntensity ?? 1 } : {}),
+      };
+      const cachedMaterial = standardMaterial(options);
+      return new THREE.Mesh(geometry, cachedMaterial);
+    })();
+  object.name = node.name;
+  object.position.set(node.position.x, node.position.y, node.position.z);
+  object.rotation.set(node.rotation.x, node.rotation.y, node.rotation.z);
+  object.scale.set(node.scale.x, node.scale.y, node.scale.z);
+  object.visible = node.visible;
+  if (node.animation) {
+    object.userData.modelAnimation = { ...node.animation, elapsedMs: 0 } as ModelAnimation & { elapsedMs: number };
+    object[node.animation.property][node.animation.axis] = node.animation.from;
+  }
+  return object;
+}
+
+export function updateCustomModelAnimations(root: THREE.Object3D, deltaSeconds: number): void {
+  root.traverse((object) => {
+    const animation = object.userData.modelAnimation as (ModelAnimation & { elapsedMs: number }) | undefined;
+    if (!animation) {return;}
+    animation.elapsedMs += Math.max(0, deltaSeconds) * 1000;
+    if (animation.repeat === 'loop' && animation.elapsedMs >= animation.durationMs) {animation.elapsedMs %= animation.durationMs;}
+    if (animation.repeat === 'yoyo' && animation.elapsedMs >= animation.durationMs * 2) {animation.elapsedMs %= animation.durationMs * 2;}
+    const cycles = animation.elapsedMs / animation.durationMs;
+    const cycle = Math.floor(cycles);
+    let progress = cycles - cycle;
+    if (animation.repeat === 'none') {progress = Math.min(1, cycles);}
+    if (animation.repeat === 'yoyo' && cycle % 2 === 1) {progress = 1 - progress;}
+    const value = animation.from + (animation.to - animation.from) * progress;
+    object[animation.property][animation.axis] = value;
+  });
+}
+
+export function createCustomModelGroup(description: CustomModelDescription): THREE.Group {
+  const root = new THREE.Group();
+  root.name = description.name;
+  const groups = new Map<string, THREE.Object3D>([['root', root]]);
+  description.nodes.forEach((node) => {
+    const object = createCustomModelChild(node);
+    groups.get(node.parentId)!.add(object);
+    groups.set(node.id, object);
+    if (object instanceof THREE.Mesh || object instanceof THREE.Line) {object.castShadow = true; object.receiveShadow = true;}
+  });
+  root.userData.customModelV1 = true;
+  return root;
+}
+
 export function createEquipmentMesh(document: SceneObjectDocument): THREE.Group {
   const group = new THREE.Group();
   group.name = document.name;
   group.userData.objectId = document.id;
   group.userData.animationBaseX = document.position.x;
   const definition = EQUIPMENT_REGISTRY.get(document.type);
-  switch (definition?.geometry) {
+  if (document.customModel) {
+    group.add(createCustomModelGroup(document.customModel));
+    group.userData.customModelV1 = true;
+  } else {
+    switch (definition?.geometry) {
     case 'motor': buildMotor(group, document.color); break;
     case 'coil': buildCoil(group, document.color); break;
     case 'roller': document.type === 'fourHighMill' ? buildFourHighMill(group, document.color) : buildRoller(group, document.color); break;
@@ -461,23 +577,25 @@ export function createEquipmentMesh(document: SceneObjectDocument): THREE.Group 
     case 'cylinder': buildCylinder(group, document.color); break;
     case 'crane': buildCrane(group, document.type === 'hoist'); break;
     case 'signal-tower': buildSignalTower(group, document.color); break;
+    }
   }
-  definition?.ports?.forEach((port) => {
+  if (!document.customModel) {definition?.ports?.forEach((port) => {
     const marker = new THREE.Mesh(sphereGeometry(0.12, 12, 8), standardMaterial({ color: '#f2b544', emissive: '#a66c17', emissiveIntensity: 0.35 }));
     marker.position.set(...port.position); marker.name = `connection-port:${port.id}`;
     marker.userData.connectionPort = { ...port };
     group.add(marker);
-  });
+  });}
   group.position.set(document.position.x, document.position.y, document.position.z);
   group.rotation.set(document.rotation.x, document.rotation.y, document.rotation.z);
   indexEquipmentParts(group);
   updateEquipmentParameters(group, document);
-  isolateDynamicMaterials(group);
+  if (!document.customModel) {isolateDynamicMaterials(group);}
   group.visible = document.visible;
   return group;
 }
 
 export function updateEquipmentAnimation(group: THREE.Group, type: EquipmentType, delta: number, speed: number, temperature?: number): void {
+  if (group.userData.customModelV1) {updateCustomModelAnimations(group, delta); return;}
   if (type === 'motor') {
     const shaft = getEquipmentPart(group, 'shaft');
     if (shaft) {shaft.rotation.x += delta * speed * 3;}

@@ -1,7 +1,7 @@
 import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import type { EquipmentMaterialId } from '../equipment/MaterialLibrary';
 
-export const VISION3D_SCHEMA_VERSION = 5 as const;
+export const VISION3D_SCHEMA_VERSION = 6 as const;
 
 export interface SceneProgrammingDraft {
   version: 1;
@@ -11,6 +11,7 @@ export interface SceneProgrammingDraft {
   css: string;
   javascript: string;
   declarative: string;
+  constructionMode?: 'existing' | 'component' | 'scene';
 }
 
 export type EquipmentType = 'motor' | 'coil' | 'roller' | 'conveyor' | 'furnace' | 'sheet' | 'centrifugalPump' | 'verticalPump' | 'butterflyValve' | 'gateValve' | 'ballValve' | 'straightPipe' | 'elbow90' | 'tee' | 'flange' | 'verticalTank' | 'horizontalTank' | 'rectangularReservoir' | 'silo' | 'industrialFan' | 'coolingTower' | 'heatExchanger' | 'hydraulicCylinder' | 'beltConveyor' | 'bridgeCrane' | 'hoist' | 'fourHighMill' | 'uncoiler' | 'recoiler' | 'signalTower';
@@ -70,6 +71,8 @@ export interface SceneObjectDocument {
   bindings: SceneBinding[];
   /** Ilustrative, bounded equipment-specific values; never industrial control setpoints. */
   parameters?: Record<string, number | string | boolean>;
+  /** Inert declarative geometry. It is validated before Three.js builds it. */
+  customModel?: import('../programming/CustomModel').CustomModelDescription;
   groupId?: string;
   layerId?: string;
   locked?: boolean;

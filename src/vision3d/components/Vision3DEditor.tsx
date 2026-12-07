@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineMetrics, SceneEngine, TransformMode } from '../engine/SceneEngine';
 import type { RuntimePatch } from '../programming/ProgrammingRuntime';
+import { validateCustomModel, type CustomModelDescription } from '../programming/CustomModel';
 import { DEFAULT_PROGRAMMING_DRAFT } from '../programming/ProgrammingDraft';
 import type { GraphicsQualityProfile } from '../engine/GraphicsQuality';
 import { SceneHistory } from '../scene/SceneHistory';
@@ -345,6 +346,11 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     setScene(next);
   }, []);
 
+  const previewCustomModel = useCallback((description?: CustomModelDescription) => {
+    if (description && !validateCustomModel(description)) {engineRef.current?.setCustomModelPreview?.(undefined); return;}
+    engineRef.current?.setCustomModelPreview?.(description);
+  }, []);
+
   const commitDocument = useCallback((next: SceneDocument, recordHistory = true) => {
     stopRuntime();
     const normalized = normalizeSceneStructure(next);
@@ -399,6 +405,29 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     setSelectedId(primary);
     engineRef.current?.selectMany(valid, primary);
   }, []);
+
+  const applyCustomModel = useCallback((description: CustomModelDescription) => {
+    const current = sceneRef.current;
+    if (!validateCustomModel(description) || current.objects.length >= 500) {setMessage('O modelo não passou na validação ou excede a capacidade da cena.'); return;}
+    const seed = createSceneObject('motor', current.objects.length + 1);
+    const object: SceneObjectDocument = {
+      ...seed,
+      id: `custom-${Date.now().toString(36)}-${idSequenceRef.current++}`,
+      name: description.name,
+      color: description.nodes.find((node) => node.material)?.material?.color ?? '#8796a0',
+      materialPreset: undefined,
+      bindings: [],
+      parameters: {},
+      customModel: description,
+    };
+    const next = { ...current, objects: [...current.objects, object] };
+    if (!validateSceneDocument(next)) {setMessage('O modelo não passou na validação integral da cena; nada foi aplicado.'); return;}
+    commitDocument(next);
+    engineRef.current?.setCustomModelPreview?.(undefined);
+    engineRef.current?.add(object);
+    setSelection([object.id], object.id);
+    setMessage(`Modelo personalizado “${description.name}” aplicado à cena.`);
+  }, [commitDocument, setSelection]);
 
   const replaceScene = useCallback((next: SceneDocument) => {
     const normalized = normalizeSceneStructure(next);
@@ -1187,7 +1216,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
             <button type="button" style={ui.toolButton(activeTool === 'frame')} aria-label="Enquadrar seleção" title="Enquadrar seleção (F)" onClick={() => {setActiveTool('frame'); engineRef.current?.frameSelection(selectedIds.length ? selectedIds : sceneRef.current.objects.map((object) => object.id));}}>⌕</button>
             <button type="button" style={ui.toolButton(activeTool === 'workplane')} aria-label="Plano de trabalho" aria-pressed={activeTool === 'workplane'} title="Plano de trabalho" onClick={() => setActiveTool('workplane')}>▤</button>
           </div>}
-          {hasOpenedProgramming && <React.Suspense fallback={<div role="status" style={{ position: 'absolute', inset: 8, zIndex: 8, padding: 16, background: dark ? '#111b24' : '#fff' }}>Carregando editor de programação…</div>}><Programming3DPanel theme={theme} isVisible={showProgramming && active} runtimeEnabled={dataMode === 'simulation'} objects={scene.objects} programming={scene.programming ?? DEFAULT_PROGRAMMING_DRAFT} onProgrammingChange={updateProgrammingDraft} onRuntimePatch={applyRuntimePatch} onRuntimeStop={stopRuntime} onClose={() => leaveProgrammingMode(true)} onPreviewOffsetChange={setProgramPreviewOffset} /></React.Suspense>}
+          {hasOpenedProgramming && <React.Suspense fallback={<div role="status" style={{ position: 'absolute', inset: 8, zIndex: 8, padding: 16, background: dark ? '#111b24' : '#fff' }}>Carregando editor de programação…</div>}><Programming3DPanel theme={theme} isVisible={showProgramming && active} runtimeEnabled={dataMode === 'simulation'} objects={scene.objects} programming={scene.programming ?? DEFAULT_PROGRAMMING_DRAFT} onProgrammingChange={updateProgrammingDraft} onRuntimePatch={applyRuntimePatch} onRuntimeStop={stopRuntime} onClose={() => leaveProgrammingMode(true)} onModelPreview={previewCustomModel} onApplyModel={applyCustomModel} onPreviewOffsetChange={setProgramPreviewOffset} /></React.Suspense>}
           {editMode && <div role="toolbar" aria-label="Controles contextuais da ferramenta" style={ui.contextBar} data-testid="vision3d-context-toolbar">
             {selectedIds.length > 0 && activeTool === 'translate' && <><label style={ui.rowButton}><input aria-label="Snap de movimento" type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.currentTarget.checked)} /> Snap</label><label style={ui.rowButton}>Incremento <input aria-label="Incremento de posição" type="number" min="0.01" step="any" style={{ ...ui.input, width: 72 }} value={positionStep} onChange={(event) => setPositionStep(Math.max(.01, Number(event.currentTarget.value) || .01))} /> m</label><select aria-label="Eixos da transformação" style={{ ...ui.input, width: 88 }} value={transformSpace} onChange={(event) => setTransformSpace(event.currentTarget.value as 'world' | 'local')}><option value="world">Global</option><option value="local">Local</option></select><select aria-label="Pivô da transformação" style={{ ...ui.input, width: 118 }} value={pivotMode} onChange={(event) => setPivotMode(event.currentTarget.value as typeof pivotMode)}><option value="selection">Centro</option><option value="individual">Individual</option><option value="group">Grupo</option><option value="custom">Personalizado</option></select></>}
             {selectedIds.length > 0 && activeTool === 'rotate' && <><label style={ui.rowButton}><input aria-label="Snap angular" type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.currentTarget.checked)} /> Snap</label><label style={ui.rowButton}>Ângulo <input aria-label="Incremento de rotação" type="number" min=".1" step="any" style={{ ...ui.input, width: 68 }} value={rotationStep} onChange={(event) => setRotationStep(Math.max(.1, Number(event.currentTarget.value) || .1))} /> °</label><select aria-label="Eixos da transformação" style={{ ...ui.input, width: 88 }} value={transformSpace} onChange={(event) => setTransformSpace(event.currentTarget.value as 'world' | 'local')}><option value="world">Global</option><option value="local">Local</option></select><select aria-label="Pivô da transformação" style={{ ...ui.input, width: 118 }} value={pivotMode} onChange={(event) => setPivotMode(event.currentTarget.value as typeof pivotMode)}><option value="selection">Centro</option><option value="individual">Individual</option><option value="group">Grupo</option><option value="custom">Personalizado</option></select></>}

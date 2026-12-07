@@ -1,5 +1,11 @@
 # Arquitetura
 
+## Construção por código — Fase 5B incremental
+
+O modo Construir cena usa o Worker QuickJS/WASM terminável e recebe um snapshot vazio; a API `model.*` produz somente descritores declarativos. `CustomModel.ts` valida IDs, pais, hierarquia, geometrias, materiais, animações e orçamento cumulativo antes de qualquer chamada ao Three.js. `Programming3DPanel` solicita uma prévia temporária ao `SceneEngine`; somente após confirmação cria um objeto `customModel` no documento. `SceneSerializer` persiste a descrição inerte no schema v6 e migra documentos v1 a v5.
+
+`EquipmentFactory` converte descritores aprovados em hierarquias Three.js, usando `SharedResourceCache`; `ResourceManager` libera referências temporárias quando a prévia é descartada, aplicada ou o motor desmonta. Animações declarativas são atualizadas pelo SceneEngine, não pelo Worker. O objeto aplicado pode ser selecionado e transformado no editor visual; a seleção individual de subpartes ainda não está implementada. API e pendências estão em [MODELING_API.md](MODELING_API.md).
+
 `src/vision3d/` isola o motor gráfico, componentes React, geometria, documento, simulação e bindings. O `Vision3DEditor` é importado com `React.lazy` pela aplicação. Three.js e os controles Orbit/Transform entram somente no chunk da Visão 3D; painéis tradicionais não criam renderer WebGL.
 
 ## Fluxo

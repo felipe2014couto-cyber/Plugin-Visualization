@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { createEquipmentMesh, isolateEquipmentMaterials, updateEquipmentAlarm, updateEquipmentAnimation, updateEquipmentParameters } from '../equipment/EquipmentFactory';
+import { createCustomModelGroup, createEquipmentMesh, isolateEquipmentMaterials, updateCustomModelAnimations, updateEquipmentAlarm, updateEquipmentAnimation, updateEquipmentParameters } from '../equipment/EquipmentFactory';
 import { DEFAULT_SCENE_ENVIRONMENT, type DataSample, type SceneCameraView, type SceneConnectionEndpoint, type SceneDocument, type SceneEnvironment, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type ScenePipeRoute, type SceneWorkPlane } from '../scene/SceneDocument';
 import { isObjectEffectivelyVisible, isObjectLocked, toggleObjectSelection } from '../scene/SceneStructure';
 import { snapPosition } from '../scene/SceneEditingTools';
@@ -11,6 +11,7 @@ import { disposeSceneResources } from './ResourceManager';
 import { collectExternalMaterials, RuntimeMaterialScope } from './RuntimeMaterialScope';
 import { GRAPHICS_QUALITY_PROFILES, type GraphicsQualityProfile } from './GraphicsQuality';
 import type { RuntimePatch } from '../programming/ProgrammingRuntime';
+import type { CustomModelDescription } from '../programming/CustomModel';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 const clampScale = (value: number): number => Math.max(0.05, Math.min(100, value));
@@ -98,6 +99,7 @@ export class SceneEngine {
   private selectionOutline?: THREE.BoxHelper;
   private multiSelectionOutline?: THREE.Box3Helper;
   private selectionPivot?: THREE.Group;
+  private customModelPreview?: THREE.Group;
   private multiTransformBaseline?: Map<string, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>;
   private readonly pivotStartInverse = new THREE.Matrix4();
   private readonly multiDelta = new THREE.Matrix4();
@@ -244,6 +246,7 @@ export class SceneEngine {
     this.lastFrame = time;
     this.orbit.update();
     this.restoreAllRuntimeMaterials();
+    if (this.customModelPreview && this.simulationPlaying) {updateCustomModelAnimations(this.customModelPreview, delta * this.simulationSpeed);}
     for (const { document: objectDocument, group } of this.objects.values()) {
       let speed = this.simulationPlaying ? this.simulationSpeed : 0;
       let temperature = this.simulationTemperature;
@@ -324,6 +327,7 @@ export class SceneEngine {
   };
 
   setScene(document: SceneDocument): void {
+    this.setCustomModelPreview(undefined);
     this.clearRuntimeOverrides();
     this.cancelPlacement();
     this.cancelAreaSelection();
@@ -349,6 +353,19 @@ export class SceneEngine {
     this.setPipes(document.pipes ?? []);
   }
 
+  setCustomModelPreview(description?: CustomModelDescription): void {
+    if (this.customModelPreview) {
+      this.scene.remove(this.customModelPreview);
+      disposeSceneResources(this.customModelPreview);
+      this.customModelPreview = undefined;
+    }
+    if (!description) {return;}
+    const preview = createCustomModelGroup(description);
+    preview.position.set(0, 0, 0);
+    this.customModelPreview = preview;
+    this.scene.add(preview);
+  }
+
   add(document: SceneObjectDocument): void {
     const group = createEquipmentMesh(document);
     group.scale.set(document.scale.x, document.scale.y, document.scale.z);
@@ -363,7 +380,8 @@ export class SceneEngine {
   update(document: SceneObjectDocument): void {
     this.clearRuntimeOverride(document.id);
     const current = this.objects.get(document.id);
-    if (!current || current.document.type !== document.type || current.document.color !== document.color) {
+    if (!current || current.document.type !== document.type || current.document.color !== document.color
+      || JSON.stringify(current.document.customModel) !== JSON.stringify(document.customModel)) {
       if (current) {
         this.scene.remove(current.group);
         disposeSceneResources(current.group);
@@ -822,7 +840,7 @@ export class SceneEngine {
   private applyPortSnap(document: SceneObjectDocument, group: THREE.Group): void {
     if (!this.portSnapEnabled) {return;}
     const scene: SceneDocument = {
-      schemaVersion: 5, id: 'transient-snap', name: 'transient-snap',
+      schemaVersion: 6, id: 'transient-snap', name: 'transient-snap',
       camera: { projection: 'perspective', position: { x: 0, y: 0, z: 1 }, target: { x: 0, y: 0, z: 0 } },
       showGrid: false, showAxes: false, shadowsEnabled: false,
       objects: [...Array.from(this.objects.values()).map((entry) => entry.document).filter((item) => item.id !== document.id), document],
@@ -1158,6 +1176,7 @@ export class SceneEngine {
   dispose(): void {
     if (!this.running) {return;}
     this.clearRuntimeOverrides();
+    this.setCustomModelPreview(undefined);
     const disposeStarted = performance.now();
     this.running = false;
     this.cancelPlacement();

@@ -23,6 +23,7 @@ export interface ProgrammingWorkerStart {
   sessionId: number;
   source: string;
   objects: ProgrammingObjectSnapshot[];
+  modeling?: boolean;
 }
 
 export interface ProgrammingWorkerValidate {
@@ -37,6 +38,7 @@ export type ProgrammingWorkerRequest = ProgrammingWorkerStart | ProgrammingWorke
 export type ProgrammingWorkerResponse =
   | { version: typeof PROGRAMMING_PROTOCOL_VERSION; sessionId: number; type: 'log'; level: 'log' | 'warn' | 'error'; message: string }
   | { version: typeof PROGRAMMING_PROTOCOL_VERSION; sessionId: number; type: 'commands'; commands: RuntimeCommand[] }
+  | { version: typeof PROGRAMMING_PROTOCOL_VERSION; sessionId: number; type: 'model'; description: unknown }
   | { version: typeof PROGRAMMING_PROTOCOL_VERSION; sessionId: number; type: 'done' }
   | { version: typeof PROGRAMMING_PROTOCOL_VERSION; sessionId: number; type: 'validated' }
   | { version: typeof PROGRAMMING_PROTOCOL_VERSION; sessionId: number; type: 'error'; message: string };

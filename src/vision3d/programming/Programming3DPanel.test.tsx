@@ -103,6 +103,38 @@ describe('Programming3DPanel', () => {
     expect(screen.getByRole('button', { name: 'Quebra de linhas' })).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('runs an isolated scene builder, previews a validated model, and applies only on confirmation', () => {
+    class MockWorker {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      onerror: (() => void) | null = null;
+      posted: Record<string, unknown> | undefined;
+      postMessage(message: Record<string, unknown>) { this.posted = message; }
+      terminate() {}
+      send(data: Record<string, unknown>) { this.onmessage?.({ data } as MessageEvent<unknown>); }
+    }
+    const priorWorker = global.Worker;
+    const instance = new MockWorker();
+    global.Worker = class extends MockWorker { constructor() { super(); return instance; } } as unknown as typeof Worker;
+    try {
+      const props = makeProps();
+      const onModelPreview = jest.fn(); const onApplyModel = jest.fn();
+      const programming = { ...props.programming, mode: 'javascript' as const, constructionMode: 'scene' as const, javascript: 'model.box({ name: "base", width: 2, height: 1, depth: 1 });' };
+      render(<Programming3DPanel theme="dark" {...props} programming={programming} onModelPreview={onModelPreview} onApplyModel={onApplyModel} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Executar' }));
+      expect(instance.posted).toEqual(expect.objectContaining({ modeling: true, objects: [] }));
+      const sessionId = instance.posted?.sessionId as number;
+      const description = { version: 1, name: 'Modelo', nodes: [{ id: 'base', kind: 'mesh', name: 'Base', parentId: 'root', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, visible: true, geometry: { kind: 'box', width: 2, height: 1, depth: 1 }, material: { color: '#718797', metalness: 0.8, roughness: 0.3, opacity: 1 } }] };
+      act(() => instance.send({ version: 1, sessionId, type: 'model', description }));
+      act(() => instance.send({ version: 1, sessionId, type: 'done' }));
+      expect(onModelPreview).toHaveBeenLastCalledWith(description);
+      expect(onApplyModel).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Aplicar prévia à cena' }));
+      expect(onApplyModel).toHaveBeenCalledWith(description);
+      expect(onModelPreview).toHaveBeenLastCalledWith(undefined);
+      expect(screen.getByRole('status')).toHaveTextContent('Modelo aplicado à cena');
+    } finally {global.Worker = priorWorker;}
+  });
+
   it('uses the chosen equipment as the target when inserting an example and exposes split preview sizing', () => {
     const first = createSceneObject('motor', 1);
     const second = createSceneObject('motor', 2);

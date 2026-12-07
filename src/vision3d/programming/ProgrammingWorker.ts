@@ -3,6 +3,7 @@ import { newQuickJSWASMModuleFromVariant, type QuickJSContext, type QuickJSHandl
 import { parse } from '@babel/parser';
 import { parseProgrammingRuntime, type RuntimeCommand } from './ProgrammingRuntime';
 import { PROGRAMMING_LIMITS, PROGRAMMING_PROTOCOL_VERSION, type ProgrammingObjectSnapshot, type ProgrammingWorkerRequest, type ProgrammingWorkerResponse, type ProgrammingWorkerStart } from './ProgrammingWorkerProtocol';
+import { parseCustomModel, type CustomModelDescription, type CustomModelNode, type ModelGeometryKind, type ModelMaterial } from './CustomModel';
 
 const scope = self as unknown as { postMessage: (message: ProgrammingWorkerResponse) => void; onmessage: ((event: MessageEvent<ProgrammingWorkerRequest>) => void) | null };
 const BOOTSTRAP = `(() => {
@@ -27,6 +28,27 @@ const BOOTSTRAP = `(() => {
     setScale: (id, value) => call('setScale', id, value),
     animate: (id, options) => call('animate', id, options)
   });
+  const model = Object.freeze({
+    scene: (name) => call('modelScene', name),
+    material: (options) => call('modelMaterial', options),
+    group: (name, options = {}) => call('modelGroup', name, options),
+    box: (options) => call('modelPrimitive', 'box', options),
+    cylinder: (options) => call('modelPrimitive', 'cylinder', options),
+    cone: (options) => call('modelPrimitive', 'cone', options),
+    sphere: (options) => call('modelPrimitive', 'sphere', options),
+    hemisphere: (options) => call('modelPrimitive', 'hemisphere', options),
+    torus: (options) => call('modelPrimitive', 'torus', options),
+    capsule: (options) => call('modelPrimitive', 'capsule', options),
+    plane: (options) => call('modelPrimitive', 'plane', options),
+    circle: (options) => call('modelPrimitive', 'circle', options),
+    ring: (options) => call('modelPrimitive', 'ring', options),
+    tube: (options) => call('modelPrimitive', 'tube', options),
+    line: (options) => call('modelPrimitive', 'line', options),
+    polygon: (options) => call('modelPrimitive', 'polygon', options),
+    extrude: (options) => call('modelPrimitive', 'extrude', options),
+    revolve: (options) => call('modelPrimitive', 'revolve', options),
+    animate: (groupId, options) => call('modelAnimate', groupId, options)
+  });
   const writeLog = (level, args) => {
     const text = args.slice(0, 5).map(value => {
       if (value === null) return 'null';
@@ -36,6 +58,7 @@ const BOOTSTRAP = `(() => {
     call('log', level, text);
   };
   globalThis.scene = scene;
+  globalThis.model = model;
   globalThis.console = Object.freeze({
     log: (...args) => writeLog('log', args),
     warn: (...args) => writeLog('warn', args),
@@ -117,6 +140,9 @@ async function run(message: ProgrammingWorkerStart): Promise<void> {
     objectsById.set(candidate.id, candidate);
   });
   const commands: RuntimeCommand[] = [];
+  const modelNodes: CustomModelNode[] = [];
+  let modelName = 'Cena construída por código';
+  const modeling = message.modeling === true;
   let logCount = 0;
   let logLimitWarned = false;
   const startedAt = Date.now();
@@ -129,6 +155,73 @@ async function run(message: ProgrammingWorkerStart): Promise<void> {
     commands.push(command);
   };
   const commandFor = (action: string, args: unknown[]): unknown => {
+    if (action.startsWith('model')) {
+      if (!modeling) {throw new Error('A API model.* está disponível somente em Construir cena.');}
+      if (action === 'modelScene') {
+        if (typeof args[0] !== 'string' || !String(args[0]).trim() || String(args[0]).length > 120) {throw new Error('O nome da cena precisa ter até 120 caracteres.');}
+        modelName = String(args[0]).trim(); return true;
+      }
+      if (action === 'modelMaterial') {
+        const input = requireRecord(args[0]);
+        const allowed = ['color', 'metalness', 'roughness', 'opacity', 'emissive', 'emissiveIntensity'];
+        if (Object.keys(input).some((key) => !allowed.includes(key))) {throw new Error('Propriedade de material desconhecida.');}
+        const material: ModelMaterial = {
+          color: typeof input.color === 'string' ? input.color : '#8796a0',
+          metalness: input.metalness === undefined ? 0.35 : finite(input.metalness, 'Metalness'),
+          roughness: input.roughness === undefined ? 0.55 : finite(input.roughness, 'Roughness'),
+          opacity: input.opacity === undefined ? 1 : finite(input.opacity, 'Opacidade'),
+          ...(input.emissive === undefined ? {} : { emissive: String(input.emissive) }),
+          ...(input.emissiveIntensity === undefined ? {} : { emissiveIntensity: finite(input.emissiveIntensity, 'Emissividade') }),
+        };
+        return material;
+      }
+      if (action === 'modelAnimate') {
+        const id = args[0]; const input = requireRecord(args[1]);
+        const node = typeof id === 'string' ? modelNodes.find((item) => item.id === id) : undefined;
+        if (!node || node.kind !== 'group' || node.animation || Object.keys(input).some((key) => !['property', 'axis', 'from', 'to', 'duration', 'repeat'].includes(key))) {throw new Error('Animação exige um grupo válido e opções autorizadas.');}
+        if (!['position', 'rotation', 'scale'].includes(String(input.property)) || !['x', 'y', 'z'].includes(String(input.axis))) {throw new Error('Propriedade ou eixo da animação inválido.');}
+        const from = finite(input.from, 'Valor inicial'); const to = finite(input.to, 'Valor final'); const durationMs = finite(input.duration, 'Duração');
+        const repeat = input.repeat === undefined ? 'none' : input.repeat;
+        if (durationMs < 250 || durationMs > 60_000 || !['none', 'loop', 'yoyo'].includes(String(repeat))) {throw new Error('Animação fora do orçamento.');}
+        node.animation = { property: input.property as 'position' | 'rotation' | 'scale', axis: input.axis as 'x' | 'y' | 'z', from, to, durationMs, repeat: repeat as 'none' | 'loop' | 'yoyo' };
+        return true;
+      }
+      if (modelNodes.length >= 256) {throw new Error('Orçamento de 256 nós de modelagem excedido.');}
+      const group = action === 'modelGroup';
+      const kind = group ? 'group' : 'mesh';
+      const geometryKind = args[0] as ModelGeometryKind;
+      const offset = group ? 0 : 1;
+      const nameValue = group ? args[0] : (requireRecord(args[1]).name ?? geometryKind);
+      const input = requireRecord(args[offset + (group ? 1 : 0)]);
+      if (typeof nameValue !== 'string' || !nameValue.trim() || nameValue.length > 120) {throw new Error('Cada nó precisa de um nome com até 120 caracteres.');}
+      const allowed = ['parent', 'position', 'rotation', 'scale', 'visible', 'material', 'width', 'height', 'depth', 'radius', 'radiusTop', 'radiusBottom', 'tube', 'segments', 'radialSegments', 'points'];
+      if (Object.keys(input).some((key) => key !== 'name' && !allowed.includes(key))) {throw new Error('Opção de geometria ou transformação desconhecida.');}
+      if (input.visible !== undefined && typeof input.visible !== 'boolean') {throw new Error('A visibilidade precisa ser booleana.');}
+      const parentId = input.parent === undefined ? 'root' : input.parent;
+      if (typeof parentId !== 'string' || (parentId !== 'root' && !modelNodes.some((node) => node.id === parentId && node.kind === 'group'))) {throw new Error('O grupo pai não existe ou não aceita filhos.');}
+      const vectorValue = (key: string, fallback: { x: number; y: number; z: number }) => {
+        if (input[key] === undefined) {return fallback;}
+        return vector(input[key], key === 'rotation' ? 'rotation' : key === 'scale' ? 'scale' : 'position');
+      };
+      const id = `model-node-${modelNodes.length + 1}`;
+      const node: CustomModelNode = {
+        id, kind, name: nameValue.trim(), parentId,
+        position: vectorValue('position', { x: 0, y: 0, z: 0 }),
+        rotation: vectorValue('rotation', { x: 0, y: 0, z: 0 }),
+        scale: vectorValue('scale', { x: 1, y: 1, z: 1 }),
+        visible: input.visible === undefined ? true : input.visible as boolean,
+        ...(group ? {} : {
+          geometry: {
+            kind: geometryKind,
+            ...Object.fromEntries(['width', 'height', 'depth', 'radius', 'radiusTop', 'radiusBottom', 'tube', 'segments', 'radialSegments', 'points'].filter((key) => input[key] !== undefined).map((key) => [key, input[key]])),
+          } as CustomModelNode['geometry'],
+          material: (input.material && typeof input.material === 'object' ? input.material : { color: '#8796a0', metalness: 0.35, roughness: 0.55, opacity: 1 }) as ModelMaterial,
+        }),
+      };
+      modelNodes.push(node);
+      return id;
+    }
+    if (modeling && action !== 'log') {throw new Error('Em Construir cena use somente a API declarativa model.*.');}
     const id = args[0];
     if (typeof id !== 'string' || id.length > 100) {throw new Error('ID de equipamento inválido.');}
     const object = objectsById.get(id);
@@ -202,7 +295,7 @@ async function run(message: ProgrammingWorkerStart): Promise<void> {
         args = JSON.parse(encodedArgs) as unknown;
         if (!Array.isArray(args) || args.length > 8) {throw new Error('Argumentos inválidos.');}
         let value: unknown;
-        if (action === 'getObjects') {value = objects.map(({ id, name, type, position, rotation, scale, color, visible }) => ({ id, name, type, position, rotation, scale, color, visible }));}
+        if (action === 'getObjects') {value = modeling ? [] : objects.map(({ id, name, type, position, rotation, scale, color, visible }) => ({ id, name, type, position, rotation, scale, color, visible }));}
         else if (action === 'log') {
           if (args.length !== 2 || (args[0] !== 'log' && args[0] !== 'warn' && args[0] !== 'error') || typeof args[1] !== 'string') {throw new Error('Mensagem de console inválida.');}
           if (logCount < PROGRAMMING_LIMITS.logs) {send(sessionId, { type: 'log', level: args[0], message: args[1].slice(0, PROGRAMMING_LIMITS.logChars) }); logCount += 1;}
@@ -232,7 +325,10 @@ async function run(message: ProgrammingWorkerStart): Promise<void> {
       if (Date.now() >= deadline) {throw new Error('Tempo máximo de execução excedido.');}
     }
     const validated = parseProgrammingRuntime(JSON.stringify({ version: 1, commands }), objects);
-    if (validated.length) {send(sessionId, { type: 'commands', commands: validated });}
+    if (modeling) {
+      const description: CustomModelDescription = parseCustomModel({ version: 1, name: modelName, nodes: modelNodes });
+      send(sessionId, { type: 'model', description });
+    } else if (validated.length) {send(sessionId, { type: 'commands', commands: validated });}
     send(sessionId, { type: 'done' });
   } catch (error) {
     send(sessionId, { type: 'error', message: errorMessage(error) });

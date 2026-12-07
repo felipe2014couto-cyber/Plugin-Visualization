@@ -4,6 +4,8 @@ import { useProgrammingMonacoTheme } from '../../programming/useProgrammingMonac
 import type { SceneObjectDocument, SceneProgrammingDraft, Vector3Value } from '../scene/SceneDocument';
 import { interpolateVector, parseProgrammingRuntime, patchForSet, PROGRAMMING_LIMITS, type RuntimeCommand, type RuntimePatch } from './ProgrammingRuntime';
 import { PROGRAMMING_LIMITS as WORKER_LIMITS, PROGRAMMING_PROTOCOL_VERSION, type ProgrammingWorkerResponse } from './ProgrammingWorkerProtocol';
+import { parseCustomModel, type CustomModelDescription } from './CustomModel';
+import { CUSTOM_MODEL_EXAMPLES, type CustomModelExampleId } from './CustomModelExamples';
 
 type CodeTab = 'html' | 'css' | 'javascript' | 'json';
 const LIMITS: Record<CodeTab, number> = { html: 64_000, css: 64_000, javascript: PROGRAMMING_LIMITS.sourceChars, json: PROGRAMMING_LIMITS.sourceChars };
@@ -14,6 +16,8 @@ interface Props {
   theme: 'dark' | 'light'; isVisible?: boolean; runtimeEnabled: boolean; objects: readonly SceneObjectDocument[];
   programming: SceneProgrammingDraft; onProgrammingChange: (draft: SceneProgrammingDraft) => void;
   onRuntimePatch: (id: string, patch: RuntimePatch) => void; onRuntimeStop: () => void; onClose: () => void;
+  onModelPreview?: (description?: CustomModelDescription) => void;
+  onApplyModel?: (description: CustomModelDescription) => void;
   onPreviewOffsetChange?: (percent: number) => void;
 }
 const JS_EXAMPLES: Record<'motor' | 'tank' | 'rollers' | 'infinite', string> = {
@@ -29,13 +33,15 @@ function safeResponse(value: unknown): value is ProgrammingWorkerResponse {
   if (item.type === 'log') {return ['log', 'warn', 'error'].includes(String(item.level)) && typeof item.message === 'string' && item.message.length <= WORKER_LIMITS.logChars;}
   if (item.type === 'error') {return typeof item.message === 'string' && item.message.length <= 512;}
   if (item.type === 'commands') {return Array.isArray(item.commands) && item.commands.length <= WORKER_LIMITS.commands;}
+  if (item.type === 'model') {return !!item.description && typeof item.description === 'object';}
   return item.type === 'done' || item.type === 'validated';
 }
 
-export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, objects, programming, onProgrammingChange, onRuntimePatch, onRuntimeStop, onClose, onPreviewOffsetChange }: Props) {
+export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, objects, programming, onProgrammingChange, onRuntimePatch, onRuntimeStop, onClose, onModelPreview, onApplyModel, onPreviewOffsetChange }: Props) {
   const [tab, setTab] = useState<CodeTab>(programming.mode === 'declarative' ? 'json' : 'javascript');
   const [status, setStatus] = useState('Rascunho inerte. JavaScript controlado executa somente em Simulação.');
   const [logs, setLogs] = useState<Log[]>([]);
+  const [modelPreview, setModelPreview] = useState<CustomModelDescription>();
   const [targetId, setTargetId] = useState(objects.find((object) => object.type === 'motor')?.id ?? objects[0]?.id ?? '');
   const [split, setSplit] = useState(50);
   const [consoleHeight, setConsoleHeight] = useState(110);
@@ -117,8 +123,8 @@ export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, ob
     if (watchdog.current) {window.clearTimeout(watchdog.current); watchdog.current = undefined;}
     worker.current?.terminate(); worker.current = undefined;
     frames.current.forEach((frame) => cancelAnimationFrame(frame)); frames.current.clear();
-    onRuntimeStop(); setStatus(message);
-  }, [onRuntimeStop]);
+    onRuntimeStop(); onModelPreview?.(undefined); setModelPreview(undefined); setStatus(message);
+  }, [onRuntimeStop, onModelPreview]);
   useEffect(() => {
     if (!isVisible || !runtimeEnabled) {stop();}
     return () => { stop(); completionProvider.current?.dispose(); };
@@ -161,6 +167,8 @@ export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, ob
     stop('Preparando execução isolada…');
     if (!isVisible || !runtimeEnabled) {setStatus('Execução permitida somente no modo Simulação e com este módulo visível.'); return;}
     if (!isWithinLimit) {setStatus(`Conteúdo acima do limite de ${currentLimit} caracteres.`); return;}
+    const modeling = (programming.constructionMode ?? 'existing') === 'scene';
+    if (modeling && programming.mode !== 'javascript') {setStatus('Construir cena usa JavaScript controlado, validado e isolado no QuickJS.'); return;}
     if (programming.mode === 'declarative') {
       let commands: RuntimeCommand[]; try {commands = parseProgrammingRuntime(programming.declarative, objects);} catch (error) {setStatus(error instanceof Error ? error.message : 'Documento inválido.'); return;}
       if (!commands.length) {setStatus('Programa válido, sem comandos para executar.'); return;} running.current = true; executeCommands(commands); return;
@@ -172,6 +180,14 @@ export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, ob
       if (!safeResponse(event.data) || event.data.sessionId !== id) {return;}
       const response = event.data;
       if (response.type === 'log') {addLog(response.level, response.message); return;}
+      if (response.type === 'model') {
+        try {
+          const description = parseCustomModel(response.description);
+          setModelPreview(description); onModelPreview?.(description);
+          setStatus(`Prévia transacional pronta: ${description.nodes.length} nós. Revise antes de aplicar à cena.`);
+        } catch (error) {stop(error instanceof Error ? error.message : 'O modelo foi rejeitado pelo validador.');}
+        return;
+      }
       if (response.type === 'error') {stop(`Execução cancelada: ${response.message}`); addLog('error', response.message); return;}
       if (response.type === 'commands') {
         try {const checked = parseProgrammingRuntime(JSON.stringify({ version: 1, commands: response.commands }), objects); executeCommands(checked);}
@@ -182,12 +198,12 @@ export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, ob
         if (watchdog.current) {window.clearTimeout(watchdog.current); watchdog.current = undefined;}
         instance.terminate();
         if (worker.current === instance) {worker.current = undefined;}
-        if (!frames.current.size) {running.current = false; setStatus('Execução JavaScript concluída; overrides temporários mantidos até Parar.');}
+        if (!frames.current.size) {running.current = false; if (!modeling) {setStatus('Execução JavaScript concluída; overrides temporários mantidos até Parar.');}}
         else {setStatus('Interpretador encerrado; animações continuam no SceneEngine (limite 10 s).');}
       }
     };
     instance.onerror = () => {stop('Falha no Worker; execução encerrada e cena restaurada.');};
-    instance.postMessage({ version: PROGRAMMING_PROTOCOL_VERSION, type: 'start', sessionId: id, source: programming.javascript, objects: objects.map(({ id: objectId, name, type, position, rotation, scale, color, visible }) => ({ id: objectId, name, type, position, rotation, scale, color, visible })) });
+    instance.postMessage({ version: PROGRAMMING_PROTOCOL_VERSION, type: 'start', sessionId: id, source: programming.javascript, modeling, objects: modeling ? [] : objects.map(({ id: objectId, name, type, position, rotation, scale, color, visible }) => ({ id: objectId, name, type, position, rotation, scale, color, visible })) });
   };
 
   const format = () => {
@@ -196,14 +212,19 @@ export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, ob
     if (action) {void action.run().then(() => setStatus('Código formatado pelo Monaco.')).catch(() => setStatus('O Monaco não disponibilizou um formatador para este conteúdo.'));}
     else {setStatus('O Monaco não disponibilizou um formatador para este conteúdo.');}
   };
-  const loadExample = (example: 'motor' | 'tank' | 'rollers' | 'infinite') => {
+  const loadExample = (example: 'motor' | 'tank' | 'rollers' | 'infinite' | CustomModelExampleId) => {
+    if (example in CUSTOM_MODEL_EXAMPLES) {
+      stop();
+      writeProgramming({ ...programmingRef.current, mode: 'javascript', constructionMode: 'scene', javascript: CUSTOM_MODEL_EXAMPLES[example as CustomModelExampleId] });
+      setTab('javascript'); setStatus(`Exemplo ${example} carregado como rascunho inerte; execute para pré-visualizar.`); return;
+    }
     if (example !== 'infinite' && !objects.length) {setStatus('Adicione equipamentos à cena antes de carregar exemplos.'); return;}
     const requestedType = example === 'motor' ? 'motor' : example === 'tank' ? 'tank' : 'roller';
     const compatible = objects.find((item) => item.id === targetId && (example === 'infinite' || (example === 'tank' ? item.type.toLowerCase().includes(requestedType) : item.type === requestedType)))
       ?? objects.find((item) => example === 'infinite' || (example === 'tank' ? item.type.toLowerCase().includes(requestedType) : item.type === requestedType));
     if (example !== 'infinite' && !compatible) {setStatus(`Não há equipamento compatível com o exemplo ${example}.`); return;}
     if (compatible) {setTargetId(compatible.id);}
-    const source = example === 'infinite' ? JS_EXAMPLES.infinite : JS_EXAMPLES[example].replace(/\.find\(\(object\) => object\.type === "motor"\)/, `.find((object) => object.id === "${compatible?.id}")`).replace(/\.find\(\(object\) => object\.type\.includes\("Tank"\)\)/, `.find((object) => object.id === "${compatible?.id}")`).replace(/\.filter\(\(object\) => object\.type === "roller"\)/, `.filter((object) => object.id === "${compatible?.id}")`);
+    const source = example === 'infinite' ? JS_EXAMPLES.infinite : JS_EXAMPLES[example as keyof typeof JS_EXAMPLES].replace(/\.find\(\(object\) => object\.type === "motor"\)/, `.find((object) => object.id === "${compatible?.id}")`).replace(/\.find\(\(object\) => object\.type\.includes\("Tank"\)\)/, `.find((object) => object.id === "${compatible?.id}")`).replace(/\.filter\(\(object\) => object\.type === "roller"\)/, `.filter((object) => object.id === "${compatible?.id}")`);
     writeProgramming({ ...programmingRef.current, mode: 'javascript', javascript: source }); setTab('javascript');
     setStatus(example === 'infinite' ? 'Exemplo de segurança carregado. Executar demonstra o limite externo; Parar encerra o Worker.' : `Exemplo ${example} carregado como rascunho inerte; revise e pressione Executar.`);
   };
@@ -226,8 +247,8 @@ export function Programming3DPanel({ theme, isVisible = true, runtimeEnabled, ob
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', done, { once: true });
   };
   return <section aria-label="Programação 3D" data-testid="programming-3d-panel" style={{ position: 'absolute', inset: 0, zIndex: 8, display: isVisible ? 'flex' : 'none', flexDirection: 'column', minWidth: 0, minHeight: 0, padding: 8, color: foreground, background: 'transparent', pointerEvents: 'none' }}>
-    <header style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', minHeight: 36, padding: '4px 6px', background: surface, border: '1px solid #607989', borderRadius: 6, boxShadow: '0 3px 12px #0005', pointerEvents: 'auto' }}><strong style={{ marginRight: 'auto', fontSize: 13 }}>Programação 3D</strong><button type="button" title="Executar" aria-label="Executar" style={buttonStyle(theme)} onClick={run} disabled={!isVisible || !runtimeEnabled}>▶</button><button type="button" title="Parar e restaurar cena" aria-label="Parar" style={buttonStyle(theme)} onClick={() => stop()}>■</button><button type="button" title="Reiniciar" aria-label="Reiniciar" style={buttonStyle(theme)} onClick={run}>↻</button><button type="button" title="Validar" aria-label="Validar" style={buttonStyle(theme)} onClick={validate}>✓</button><button type="button" title="Formatar código" aria-label="Formatar" style={buttonStyle(theme)} onClick={format}>Formatar</button><details style={{ position: 'relative' }}><summary style={{ ...buttonStyle(theme), listStyle: 'none' }}>Exemplos ▾</summary><div style={{ position: 'absolute', zIndex: 10, top: '100%', right: 0, display: 'grid', minWidth: 180, padding: 5, background: surface, border: '1px solid #607989', boxShadow: '0 5px 18px #0008' }}>{([['motor', 'Motor industrial'], ['tank', 'Tanque industrial'], ['rollers', 'Mesa de rolos'], ['infinite', 'Teste de loop infinito']] as const).map(([key, label]) => <button key={key} type="button" style={{ ...buttonStyle(theme), textAlign: 'left' }} onClick={() => loadExample(key)}>{label}</button>)}</div></details><button type="button" style={buttonStyle(theme)} onClick={() => setHelpOpen((open) => !open)}>Docs</button><button type="button" title="Maximizar código" aria-label="Maximizar código" style={buttonStyle(theme)} onClick={() => setLayoutMode(layoutMode === 'code' ? 'split' : 'code')}>▣</button><button type="button" title="Maximizar prévia" aria-label="Maximizar prévia" style={buttonStyle(theme)} onClick={() => setLayoutMode(layoutMode === 'preview' ? 'split' : 'preview')}>◫</button><button type="button" style={buttonStyle(theme)} onClick={() => {setSplit(50); setConsoleHeight(110); setConsoleCollapsed(false); setLayoutMode('split');}}>Restaurar layout</button><button type="button" style={buttonStyle(theme)} onClick={onClose} aria-label="Voltar ao editor visual">Editor visual</button></header>
-    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '5px 0', padding: '4px 6px', background: surface, border: '1px solid #607989', borderRadius: 5, pointerEvents: 'auto' }}><label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>Modo<select aria-label="Modo de programação" value={programming.mode} onChange={(event) => {const mode = event.currentTarget.value as SceneProgrammingDraft['mode']; stop(); writeProgramming({ ...programmingRef.current, mode }); setTab(mode === 'declarative' ? 'json' : 'javascript');}} style={selectStyle}><option style={{ color: foreground, background: surface }} value="javascript">JavaScript controlado</option><option style={{ color: foreground, background: surface }} value="declarative">JSON declarativo</option></select></label><label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>Alvo<select aria-label="Equipamento alvo" value={targetId} onChange={(event) => setTargetId(event.currentTarget.value)} style={{ ...selectStyle, maxWidth: 260 }}>{objects.map((object) => <option style={{ color: foreground, background: surface }} key={object.id} value={object.id}>{object.name} · {object.id}</option>)}</select></label><span style={{ fontSize: 11 }}>API v{programming.apiVersion} · Simulação</span><span role="status" style={{ fontSize: 11, marginLeft: 'auto' }}>{status}</span></div>
+    <header style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', minHeight: 36, padding: '4px 6px', background: surface, border: '1px solid #607989', borderRadius: 6, boxShadow: '0 3px 12px #0005', pointerEvents: 'auto' }}><strong style={{ marginRight: 'auto', fontSize: 13 }}>Programação 3D</strong>{modelPreview && <><button type="button" aria-label="Aplicar prévia à cena" style={buttonStyle(theme, true)} onClick={() => {onApplyModel?.(modelPreview); setModelPreview(undefined); onModelPreview?.(undefined); setStatus('Modelo aplicado à cena; agora pode ser selecionado e editado visualmente.');}}>Aplicar à cena</button><button type="button" aria-label="Descartar prévia" style={buttonStyle(theme)} onClick={() => stop('Prévia descartada; a cena anterior foi mantida.')}>Descartar</button></>}<button type="button" title="Executar" aria-label="Executar" style={buttonStyle(theme)} onClick={run} disabled={!isVisible || !runtimeEnabled}>▶</button><button type="button" title="Parar e restaurar cena" aria-label="Parar" style={buttonStyle(theme)} onClick={() => stop()}>■</button><button type="button" title="Reiniciar" aria-label="Reiniciar" style={buttonStyle(theme)} onClick={run}>↻</button><button type="button" title="Validar" aria-label="Validar" style={buttonStyle(theme)} onClick={validate}>✓</button><button type="button" title="Formatar código" aria-label="Formatar" style={buttonStyle(theme)} onClick={format}>Formatar</button><details style={{ position: 'relative' }}><summary style={{ ...buttonStyle(theme), listStyle: 'none' }}>Exemplos ▾</summary><div style={{ position: 'absolute', zIndex: 10, top: '100%', right: 0, display: 'grid', minWidth: 180, padding: 5, background: surface, border: '1px solid #607989', boxShadow: '0 5px 18px #0008' }}>{([['robotArm', 'Braço robótico do zero'], ['forklift', 'Empilhadeira procedural'], ['inspectionRobot', 'Robô móvel de inspeção'], ['rollingMill', 'Laminador industrial'], ['industrialPlant', 'Planta industrial completa'], ['motor', 'Motor industrial'], ['tank', 'Tanque industrial'], ['rollers', 'Mesa de rolos'], ['infinite', 'Teste de loop infinito']] as const).map(([key, label]) => <button key={key} type="button" style={{ ...buttonStyle(theme), textAlign: 'left' }} onClick={() => loadExample(key)}>{label}</button>)}</div></details><button type="button" style={buttonStyle(theme)} onClick={() => setHelpOpen((open) => !open)}>Docs</button><button type="button" title="Maximizar código" aria-label="Maximizar código" style={buttonStyle(theme)} onClick={() => setLayoutMode(layoutMode === 'code' ? 'split' : 'code')}>▣</button><button type="button" title="Maximizar prévia" aria-label="Maximizar prévia" style={buttonStyle(theme)} onClick={() => setLayoutMode(layoutMode === 'preview' ? 'split' : 'preview')}>◫</button><button type="button" style={buttonStyle(theme)} onClick={() => {setSplit(50); setConsoleHeight(110); setConsoleCollapsed(false); setLayoutMode('split');}}>Restaurar layout</button><button type="button" style={buttonStyle(theme)} onClick={onClose} aria-label="Voltar ao editor visual">Editor visual</button></header>
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '5px 0', padding: '4px 6px', background: surface, border: '1px solid #607989', borderRadius: 5, pointerEvents: 'auto' }}><label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>Modo<select aria-label="Modo de programação" value={programming.mode} onChange={(event) => {const mode = event.currentTarget.value as SceneProgrammingDraft['mode']; stop(); writeProgramming({ ...programmingRef.current, mode }); setTab(mode === 'declarative' ? 'json' : 'javascript');}} style={selectStyle}><option style={{ color: foreground, background: surface }} value="javascript">JavaScript controlado</option><option style={{ color: foreground, background: surface }} value="declarative" disabled={programming.constructionMode === 'scene'}>JSON declarativo</option></select></label><label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>Espaço<select aria-label="Espaço de programação" value={programming.constructionMode ?? 'existing'} onChange={(event) => {const constructionMode = event.currentTarget.value as NonNullable<SceneProgrammingDraft['constructionMode']>; stop(); const mode = constructionMode === 'scene' ? 'javascript' : programmingRef.current.mode; writeProgramming({ ...programmingRef.current, constructionMode, mode }); setTab(mode === 'declarative' ? 'json' : 'javascript');}} style={selectStyle}><option value="existing">Cena existente</option><option value="scene">Construir cena</option></select></label>{(programming.constructionMode ?? 'existing') === 'existing' && <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>Alvo<select aria-label="Equipamento alvo" value={targetId} onChange={(event) => setTargetId(event.currentTarget.value)} style={{ ...selectStyle, maxWidth: 260 }}>{objects.map((object) => <option style={{ color: foreground, background: surface }} key={object.id} value={object.id}>{object.name} · {object.id}</option>)}</select></label>}<span style={{ fontSize: 11 }}>API v{programming.apiVersion} · Simulação</span><span role="status" style={{ fontSize: 11, marginLeft: 'auto' }}>{status}</span></div>
     {helpOpen && <aside style={{ padding: 8, marginBottom: 5, background: surface, border: '1px solid #607989', fontSize: 12, pointerEvents: 'auto' }}>API segura: <code>scene.getObjects()</code>, <code>scene.setColor(id, &quot;#22c55e&quot;)</code>, <code>scene.animate(id, options)</code> e <code>console.log()</code>. Execução somente em Simulação; sem DOM, rede, PI ou APIs Grafana. Código salvo é rascunho inerte.</aside>}
     <div style={{ display: 'flex', flex: 1, minHeight: 0, minWidth: 0, gap: 0, pointerEvents: 'none' }}>
       {layoutMode !== 'preview' && <div style={{ display: 'flex', flexDirection: 'column', width: layoutMode === 'code' ? '100%' : `${split}%`, minWidth: 0, minHeight: 0, background: surface, border: '1px solid #607989', pointerEvents: 'auto' }}>
