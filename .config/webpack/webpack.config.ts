@@ -86,6 +86,7 @@ const config = async (env): Promise<Configuration> => {
         callback();
       },
     ],
+    externalsType: 'amd',
 
     // Support WebAssembly according to latest spec - makes WebAssembly module async
     experiments: {
@@ -171,11 +172,9 @@ const config = async (env): Promise<Configuration> => {
       },
       chunkFilename: '[name].[contenthash:8].js',
       filename: '[name].js',
-      library: {
-        type: 'amd',
-      },
       path: path.resolve(process.cwd(), DIST_DIR),
       publicPath: `/public/plugins/${pluginJson.id}/`,
+      workerChunkFilename: 'pims-vision3d-worker.[contenthash:8].js',
       uniqueName: `${pluginJson.id}-${pluginJson.info.version}`,
     },
 

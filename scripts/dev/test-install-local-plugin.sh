@@ -179,6 +179,8 @@ JSON
   write_manifest "$root/dist/plugin.json" pims-vision-app 0.1.10
   write_manifest "$root/dist/pims-display-preview-panel/plugin.json" pims-display-preview-panel "$panel_version"
   echo app-bundle-v1 >"$root/dist/module.js"
+  echo worker-bundle-v1 >"$root/dist/pims-vision3d-worker.fixture.js"
+  echo wasm-bundle-v1 >"$root/dist/quickjs.fixture.wasm"
   echo public-panel-bundle-v1 >"$root/dist/pims-display-preview-panel/module.js"
   echo backend-v1 >"$root/dist/gpx_pims_vision_app_linux_amd64"
   chmod +x "$root/dist/gpx_pims_vision_app_linux_amd64"

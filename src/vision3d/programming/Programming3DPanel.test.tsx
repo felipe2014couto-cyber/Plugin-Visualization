@@ -27,6 +27,29 @@ describe('Programming3DPanel', () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps JavaScript and JSON drafts independent when switching the programming mode', () => {
+    function Harness() {
+      const [programming, setProgramming] = React.useState(DEFAULT_PROGRAMMING_DRAFT);
+      return <Programming3DPanel theme="dark" runtimeEnabled objects={[createSceneObject('motor', 1)]} programming={programming} onProgrammingChange={setProgramming} onRuntimePatch={jest.fn()} onRuntimeStop={jest.fn()} onClose={jest.fn()} />;
+    }
+    render(<Harness />);
+    const mode = screen.getByRole('combobox', { name: 'Modo de programação' });
+    fireEvent.change(mode, { target: { value: 'javascript' } });
+    expect(mode).toHaveValue('javascript');
+    const javascript = 'console.log("rascunho JS")';
+    fireEvent.change(screen.getByRole('textbox', { name: 'Código JAVASCRIPT' }), { target: { value: javascript } });
+    expect(mode).toHaveValue('javascript');
+
+    fireEvent.change(mode, { target: { value: 'declarative' } });
+    expect(screen.getByRole('textbox', { name: 'Código JSON' })).toHaveValue(DEFAULT_PROGRAMMING_DRAFT.declarative);
+    const json = '{"version":1,"commands":[{"op":"log","message":"rascunho JSON"}]}';
+    fireEvent.change(screen.getByRole('textbox', { name: 'Código JSON' }), { target: { value: json } });
+
+    fireEvent.change(mode, { target: { value: 'javascript' } });
+    expect(screen.getByRole('textbox', { name: 'Código JAVASCRIPT' })).toHaveValue(javascript);
+    expect(mode).toHaveValue('javascript');
+  });
+
   it('persists edits through the programming draft callback and stops on hide', () => {
     const props = makeProps(); const view = render(<Programming3DPanel theme="dark" isVisible {...props} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Código JSON' }), { target: { value: '{"version":1,"commands":[]}' } });
@@ -68,7 +91,7 @@ describe('Programming3DPanel', () => {
     view.rerender(<Programming3DPanel theme="dark" {...props} programming={switchedDraft} />);
     expect(screen.getByRole('button', { name: 'JAVASCRIPT' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Código JAVASCRIPT' })).toHaveValue(originalJs);
-    expect(props.onProgrammingChange).toHaveBeenLastCalledWith(expect.objectContaining({ declarative: originalJson, mode: 'javascript' }));
+    expect(props.onProgrammingChange).toHaveBeenLastCalledWith(expect.objectContaining({ declarative: '{"version":1,"commands":[{"op":"inspect","id":"x"}]}', mode: 'javascript' }));
   });
 
   it('exposes font size and line wrapping controls', () => {

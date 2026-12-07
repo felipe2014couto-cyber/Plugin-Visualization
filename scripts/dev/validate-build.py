@@ -65,6 +65,12 @@ def git_value(root: Path, *args: str) -> str:
 
 def artifact_paths(root: Path, mode: str = "local") -> list[Path]:
     dist = root / "dist"
+    worker_bundles = sorted(dist.glob("pims-vision3d-worker.*.js"))
+    wasm_bundles = sorted(dist.glob("*.wasm"))
+    if not worker_bundles:
+        fail("Build must contain an isolated 3D programming Worker bundle.")
+    if len(wasm_bundles) != 1:
+        fail("Build must contain exactly one QuickJS WebAssembly binary.")
     goos = {"Linux": "linux", "Darwin": "darwin", "Windows": "windows"}.get(platform.system())
     goarch = {
         "x86_64": "amd64",
@@ -98,8 +104,9 @@ def artifact_paths(root: Path, mode: str = "local") -> list[Path]:
     else:
         backends = [backend]
     return [
-        dist / "module.js",
+        *sorted(dist.glob("*.js")),
         dist / "plugin.json",
+        wasm_bundles[0],
         dist / PANEL_ID / "module.js",
         dist / PANEL_ID / "plugin.json",
         *backends,

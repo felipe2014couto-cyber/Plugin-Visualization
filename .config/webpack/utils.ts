@@ -40,7 +40,7 @@ export function hasReadme() {
 
 // Support bundling nested plugins by finding all plugin.json files in src directory
 // then checking for a sibling module.[jt]sx? file.
-export async function getEntries(): Promise<Record<string, string>> {
+export async function getEntries(): Promise<Record<string, { import: string; library: { type: 'amd' } }>> {
   const pluginsJson = await glob('**/src/**/plugin.json', { absolute: true });
 
   const plugins = await Promise.all(
@@ -56,7 +56,7 @@ export async function getEntries(): Promise<Record<string, string>> {
       const pluginName = path.relative(process.cwd(), pluginPath).replace(/src\/?/i, '');
       const entryName = pluginName === '' ? 'module' : `${pluginName}/module`;
 
-      result[entryName] = module;
+      result[entryName] = { import: module, library: { type: 'amd' } };
       return result;
     }, result);
   }, {});
