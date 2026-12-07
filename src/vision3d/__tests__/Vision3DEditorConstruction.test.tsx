@@ -98,6 +98,9 @@ describe('Vision3DEditor construction interactions', () => {
     await screen.findByTestId('programming-3d-panel');
     expect(library).toHaveStyle({ display: 'none' });
     expect(inspector).toHaveStyle({ display: 'none' });
+    expect(screen.getByRole('region', { name: 'Viewport 3D' })).toHaveStyle({ gridColumn: '3' });
+    expect(screen.getByRole('separator', { name: 'Redimensionar painel esquerdo' })).toHaveStyle({ gridColumn: '2' });
+    expect(screen.getByRole('separator', { name: 'Redimensionar inspetor' })).toHaveStyle({ gridColumn: '4' });
     fireEvent.click(screen.getByRole('button', { name: 'Editor visual' }));
     expect(library).toHaveStyle({ display: 'block' });
     expect(inspector).toHaveStyle({ display: 'block' });
