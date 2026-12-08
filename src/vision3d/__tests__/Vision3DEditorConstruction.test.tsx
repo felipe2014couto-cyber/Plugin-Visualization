@@ -2,6 +2,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createEmptyScene, type SceneObjectDocument } from '../scene/SceneDocument';
 import { serializeScene } from '../scene/SceneSerializer';
+import { deserializeSceneProject } from '../scene/SceneProject';
 
 jest.setTimeout(30_000);
 
@@ -157,7 +158,8 @@ describe('Vision3DEditor construction interactions', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Editor visual' }));
     fireEvent.click(screen.getByText('Arquivo'));
     fireEvent.click(screen.getByRole('button', { name: 'Salvar local' }));
-    expect(JSON.parse(localStorage.getItem('pims-vision-3d-scene-v1')!).cameraViews[0].name).toBe('Vista de teste');
+    const saved = deserializeSceneProject(localStorage.getItem('pims-vision-3d-scene-v1')!);
+    expect(saved.scenes.find((scene) => scene.id === saved.activeSceneId)?.cameraViews?.[0].name).toBe('Vista de teste');
   });
 
   it('creates and persists a free pipe route from viewport clicks', async () => {
@@ -173,8 +175,27 @@ describe('Vision3DEditor construction interactions', () => {
     expect(mockEngine.setPipes).toHaveBeenCalled();
     fireEvent.click(screen.getByText('Arquivo'));
     fireEvent.click(screen.getByRole('button', { name: 'Salvar local' }));
-    const saved = JSON.parse(localStorage.getItem('pims-vision-3d-scene-v1') ?? '{}') as { pipes?: Array<{ points: unknown[] }> };
-    expect(saved.pipes).toHaveLength(1);
-    expect(saved.pipes?.[0].points).toHaveLength(2);
+    const saved = deserializeSceneProject(localStorage.getItem('pims-vision-3d-scene-v1')!);
+    const activeScene = saved.scenes.find((scene) => scene.id === saved.activeSceneId)!;
+    expect(activeScene.pipes).toHaveLength(1);
+    expect(activeScene.pipes?.[0].points).toHaveLength(2);
+  });
+
+  it('creates an independent empty project scene and restores the prior scene when switching back', async () => {
+    render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Cena' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ Vazia' }));
+    expect(screen.getByLabelText('Nome da cena')).toHaveValue('Nova cena 3D');
+    let project = deserializeSceneProject(localStorage.getItem('pims-vision-3d-scene-v1')!);
+    expect(project.scenes).toHaveLength(2);
+    expect(project.scenes.find((scene) => scene.id === project.activeSceneId)?.objects).toHaveLength(0);
+    const original = project.scenes.find((scene) => scene.id !== project.activeSceneId)!;
+    const originalSceneButton = screen.getAllByRole('button', { name: new RegExp(original.name) }).find((button) => button.getAttribute('aria-current') !== 'page');
+    expect(originalSceneButton).toBeDefined();
+    fireEvent.click(originalSceneButton!);
+    expect(screen.getByLabelText('Nome da cena')).toHaveValue(original.name);
+    project = deserializeSceneProject(localStorage.getItem('pims-vision-3d-scene-v1')!);
+    expect(project.activeSceneId).toBe(original.id);
   });
 });

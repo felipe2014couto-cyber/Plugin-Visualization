@@ -38,6 +38,7 @@ export interface CustomModelNode {
   rotation: ModelVector;
   scale: ModelVector;
   visible: boolean;
+  locked?: boolean;
   geometry?: ModelGeometry;
   material?: ModelMaterial;
   animation?: ModelAnimation;
@@ -139,14 +140,14 @@ export function validateCustomModel(value: unknown): value is CustomModelDescrip
   let groups = 0; let vertices = 0; let triangles = 0; let segments = 0;
   const materialKeys = new Set<string>();
   for (const candidate of value.nodes) {
-    if (!record(candidate) || Object.keys(candidate).some((key) => !['id', 'kind', 'name', 'parentId', 'position', 'rotation', 'scale', 'visible', 'geometry', 'material', 'animation'].includes(key))
+    if (!record(candidate) || Object.keys(candidate).some((key) => !['id', 'kind', 'name', 'parentId', 'position', 'rotation', 'scale', 'visible', 'locked', 'geometry', 'material', 'animation'].includes(key))
       || !['id', 'kind', 'name', 'parentId', 'position', 'rotation', 'scale', 'visible'].every((key) => key in candidate)
       || typeof candidate.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(candidate.id) || ids.has(candidate.id)
       || typeof candidate.name !== 'string' || !candidate.name.trim() || candidate.name.length > 120
       || typeof candidate.parentId !== 'string' || (candidate.parentId !== 'root' && !ids.has(candidate.parentId))
       || !validVector(candidate.position) || !validVector(candidate.rotation, Math.PI * 20)
       || !validVector(candidate.scale, 100) || Object.values(candidate.scale).some((scale) => scale < 0.01)
-      || typeof candidate.visible !== 'boolean') {return false;}
+      || typeof candidate.visible !== 'boolean' || (candidate.locked !== undefined && typeof candidate.locked !== 'boolean')) {return false;}
     if (candidate.kind === 'group') {
       groups += 1;
       if (candidate.geometry !== undefined || candidate.material !== undefined || groups > MODEL_LIMITS.groups) {return false;}

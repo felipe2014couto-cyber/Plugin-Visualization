@@ -509,6 +509,7 @@ function createCustomModelChild(node: CustomModelNode): THREE.Object3D {
       return new THREE.Mesh(geometry, cachedMaterial);
     })();
   object.name = node.name;
+  object.userData.customNodeId = node.id;
   object.position.set(node.position.x, node.position.y, node.position.z);
   object.rotation.set(node.rotation.x, node.rotation.y, node.rotation.z);
   object.scale.set(node.scale.x, node.scale.y, node.scale.z);

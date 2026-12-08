@@ -100,6 +100,7 @@ export class SceneEngine {
   private multiSelectionOutline?: THREE.Box3Helper;
   private selectionPivot?: THREE.Group;
   private customModelPreview?: THREE.Group;
+  private customNodeOutline?: THREE.BoxHelper;
   private multiTransformBaseline?: Map<string, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>;
   private readonly pivotStartInverse = new THREE.Matrix4();
   private readonly multiDelta = new THREE.Matrix4();
@@ -245,6 +246,7 @@ export class SceneEngine {
     if (this.lastFrame !== 0) {this.frameTimeTotal += time - this.lastFrame;}
     this.lastFrame = time;
     this.orbit.update();
+    this.customNodeOutline?.update();
     this.restoreAllRuntimeMaterials();
     if (this.customModelPreview && this.simulationPlaying) {updateCustomModelAnimations(this.customModelPreview, delta * this.simulationSpeed);}
     for (const { document: objectDocument, group } of this.objects.values()) {
@@ -327,6 +329,7 @@ export class SceneEngine {
   };
 
   setScene(document: SceneDocument): void {
+    this.clearCustomNodeHighlight();
     this.setCustomModelPreview(undefined);
     this.clearRuntimeOverrides();
     this.cancelPlacement();
@@ -351,6 +354,28 @@ export class SceneEngine {
     this.setShadows(document.shadowsEnabled);
     this.setEnvironment(document.environment ?? DEFAULT_SCENE_ENVIRONMENT);
     this.setPipes(document.pipes ?? []);
+  }
+
+  highlightCustomNode(objectId?: string, nodeId?: string): void {
+    this.clearCustomNodeHighlight();
+    if (!objectId || !nodeId) {return;}
+    const entry = this.objects.get(objectId);
+    if (!entry?.document.customModel) {return;}
+    let target: THREE.Object3D | undefined;
+    entry.group.traverse((object) => {if (object.userData.customNodeId === nodeId) {target = object;}});
+    if (!target) {return;}
+    this.customNodeOutline = new THREE.BoxHelper(target, 0xd82b91);
+    this.customNodeOutline.userData.customNodeHighlight = true;
+    this.scene.add(this.customNodeOutline);
+  }
+
+  private clearCustomNodeHighlight(): void {
+    if (!this.customNodeOutline) {return;}
+    this.scene.remove(this.customNodeOutline);
+    this.customNodeOutline.geometry.dispose();
+    const materials = Array.isArray(this.customNodeOutline.material) ? this.customNodeOutline.material : [this.customNodeOutline.material];
+    materials.forEach((material) => material.dispose());
+    this.customNodeOutline = undefined;
   }
 
   setCustomModelPreview(description?: CustomModelDescription): void {
@@ -1177,6 +1202,7 @@ export class SceneEngine {
     if (!this.running) {return;}
     this.clearRuntimeOverrides();
     this.setCustomModelPreview(undefined);
+    this.clearCustomNodeHighlight();
     const disposeStarted = performance.now();
     this.running = false;
     this.cancelPlacement();
