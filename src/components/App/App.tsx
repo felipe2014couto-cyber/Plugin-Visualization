@@ -571,7 +571,8 @@ export function App() {
     setSharingDisplay(true);
     try {
       const link = await createDisplayShareLink(dashboardUid);
-      window.prompt('Copie o link público do Grafana:', link);
+      await navigator.clipboard?.writeText(link).catch(() => undefined);
+      window.prompt('Link público copiado para a área de transferência (ou copie abaixo):', link);
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Não foi possível gerar o link. Confira sua permissão de compartilhamento no Grafana.');
     } finally {
@@ -618,8 +619,13 @@ export function App() {
     setIsAssetsPanelOpen(true);
   }, [activeModule]);
   const handleProgrammingModuleToggle = useCallback(() => {
+    if (activeModule === 'programming') {
+      setActiveModule('visualization');
+      setIsAssetsPanelOpen(true);
+      return;
+    }
     startNewProgramming();
-  }, [startNewProgramming]);
+  }, [activeModule, startNewProgramming]);
   // sqlTableIdRef is no longer needed
   const progressiveTrendLoaderRef = useRef<ProgressiveTrendLoader>();
   const trendSeriesCacheRef = useRef(new Map<string, { range: PiTrendTimeRange; series: PiTrendSeries }>());

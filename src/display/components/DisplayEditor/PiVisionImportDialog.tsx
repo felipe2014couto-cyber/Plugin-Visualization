@@ -4,7 +4,7 @@ import { getDataSourceSrv } from '@grafana/runtime';
 import { convertPiVisionDisplay, PI_VISION_IMPORT_DATASOURCE_UID_PLACEHOLDER, PiVisionConvertError } from '../../piVisionConverter';
 import { serializeDisplay } from '../../displayTransfer';
 import type { DisplayDocument } from '../../displayDocument';
-import { resolvePiDataSource } from '../../../pi';
+import { discoverPiDataSourceFromApi, resolvePiDataSource } from '../../../pi';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -204,7 +204,6 @@ export function PiVisionImportDialog({ onImport, onClose }: PiVisionImportDialog
 
   const [tab, setTab] = useState<Tab>('link');
   const [dataSourceUid, setDataSourceUid] = useState('');
-  const [detectedDataSourceName, setDetectedDataSourceName] = useState<string>();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -221,7 +220,6 @@ export function PiVisionImportDialog({ onImport, onClose }: PiVisionImportDialog
       return;
     }
     setDataSourceUid((current) => current.trim() || detected.uid);
-    setDetectedDataSourceName(detected.name);
   }, []);
 
   // ---------------------------------------------------------------------------
@@ -234,11 +232,10 @@ export function PiVisionImportDialog({ onImport, onClose }: PiVisionImportDialog
       setError('Link invalido. Use o formato: http://pimsweb/PIVision/#/Displays/48494/Nome');
       return;
     }
-    const effectiveDataSourceUid = dataSourceUid.trim();
-    if (!effectiveDataSourceUid) {
-      setError('Nenhum datasource PI foi detectado. Informe o UID do datasource antes de converter.');
-      return;
-    }
+    const effectiveDataSourceUid = dataSourceUid.trim()
+      || resolvePiDataSource(getDataSourceSrv())?.uid
+      || (await discoverPiDataSourceFromApi())?.uid
+      || PI_VISION_IMPORT_DATASOURCE_UID_PLACEHOLDER;
 
     setLoading(true);
     setError(null);
@@ -296,11 +293,10 @@ export function PiVisionImportDialog({ onImport, onClose }: PiVisionImportDialog
     if (!parsedJson) {
       return;
     }
-    const effectiveDataSourceUid = dataSourceUid.trim();
-    if (!effectiveDataSourceUid) {
-      setError('Nenhum datasource PI foi detectado. Informe o UID do datasource antes de converter.');
-      return;
-    }
+    const effectiveDataSourceUid = dataSourceUid.trim()
+      || resolvePiDataSource(getDataSourceSrv())?.uid
+      || (await discoverPiDataSourceFromApi())?.uid
+      || PI_VISION_IMPORT_DATASOURCE_UID_PLACEHOLDER;
     setLoading(true);
     setError(null);
     try {
@@ -454,27 +450,6 @@ export function PiVisionImportDialog({ onImport, onClose }: PiVisionImportDialog
               </div>
             </>
           )}
-
-          {/* DataSource UID — compartilhado entre as abas */}
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="piv-ds-uid">
-              UID do Datasource PI no Grafana
-            </label>
-            <input
-              id="piv-ds-uid"
-              type="text"
-              className={styles.textInput}
-              placeholder={PI_VISION_IMPORT_DATASOURCE_UID_PLACEHOLDER}
-              value={dataSourceUid}
-              data-testid="pi-vision-import-ds-uid"
-              onChange={(e) => setDataSourceUid(e.target.value)}
-            />
-            <span className={styles.hint}>
-              {detectedDataSourceName
-                ? `Detectado automaticamente: ${detectedDataSourceName}.`
-                : 'Nao detectado automaticamente. Encontre o UID em: Grafana → Connections → Data sources → PI System → Settings.'}
-            </span>
-          </div>
 
           {/* Erro */}
           {error && (
@@ -668,11 +643,6 @@ const styles = {
       outline: none;
       border-color: var(--primary-border, #5a78d1);
     }
-  `,
-  hint: css`
-    font-size: 11px;
-    color: var(--text-secondary, #9fa6b2);
-    line-height: 1.4;
   `,
   error: css`
     padding: 8px 12px;

@@ -34,7 +34,7 @@ import type { DisplayTimeRange } from '../../../time/timeRange';
 import { useValueRuntime, type LoadCurrentValues, type ValueRuntimeConsumer, type ValueRuntimeState } from '../../runtime/valueRuntime';
 import { evaluateMultistate, getMultistateColor } from '../../multistate';
 import { TEXT_TYPE, type TextElement } from '../../createText';
-import { getSmartContrastTextColor, isRedBackground, isLightBackground } from '../../contrast';
+import { getSmartContrastTextColor, isRedBackground, isLightBackground, isTransparentBackground } from '../../contrast';
 import { IMAGE_TYPE, type ImageElement } from '../../createImage';
 import { PROGRAMMING_TYPE, type ProgrammingElement } from '../../createProgramming';
 import { ProgrammingDisplayElementView, getProgrammingConsumerId } from '../../../programming/ProgrammingDisplayElementView';
@@ -1546,7 +1546,7 @@ export function DisplaySurface({
             const textSourceValue = getSourceValueForMultistate(element.id, 'multistate');
             const bgSourceValue = getSourceValueForMultistate(element.id, 'bg-multistate');
             const cardBg = getCardBgColorForElement(element);
-            const effectiveBg = textElement.properties.backgroundColor && textElement.properties.backgroundColor !== 'transparent' && textElement.properties.backgroundColor !== 'none'
+            const effectiveBg = !isTransparentBackground(textElement.properties.backgroundColor)
               ? textElement.properties.backgroundColor
               : cardBg;
 

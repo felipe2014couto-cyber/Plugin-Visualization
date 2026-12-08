@@ -512,7 +512,7 @@ function applyContextualColors(elements: DisplayElement[], surfaceBackground: st
     const valueProps = el.type === VALUE_TYPE ? el.properties as ValueProperties : undefined;
     const textProps = el.type === 'text' ? el.properties as any : undefined;
     const color = valueProps?.visual.color ?? textProps?.color;
-    const shouldAdjustValue = valueProps?._piVisionExplicitTransparent === true;
+    const shouldAdjustValue = false;
     const shouldAdjustText = textProps && (color === '#ffffff' || color === 'white' || color === '#fff');
     if (shouldAdjustValue || shouldAdjustText) {
       let backgroundElement = null;
@@ -713,16 +713,10 @@ function convertValue(
   const rawColor = normalizeColor(cfg.ForeColor ?? cfg.ValueStroke ?? cfg.Stroke);
   const rawBg = normalizeColor(cfg.BackColor ?? cfg.BackgroundColor ?? cfg.Fill);
   const isZeroAlphaBg = typeof rawBg === 'string' && /^rgba\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*(?:0|0\.0+)\s*\)$/i.test(rawBg.trim());
-  const normalizedColor = normalizeValueTextColor(rawColor);
-  const isBlackOrBlue = !rawColor ||
-    normalizedColor === '#000000' ||
-    normalizedColor === '#000' ||
-    normalizedColor === '#0000ff' ||
-    normalizedColor === 'blue' ||
-    normalizedColor === 'rgba(0,0,255,1)';
+  const color = rawColor
+    ?? multistate.multistate?.rules?.[0]?.color
+    ?? DEFAULT_VALUE_VISUAL_OPTIONS.color;
   const isExplicitTransparent = cfg.Transparent === true || cfg.IsTransparent === true || rawBg === 'transparent' || isZeroAlphaBg || isTransparentColor(rawBg);
-  const color = multistate.multistate?.rules?.[0]?.color
-    ?? (isBlackOrBlue && !isExplicitTransparent ? '#00ff00' : (normalizedColor ?? DEFAULT_VALUE_VISUAL_OPTIONS.color));
   const backgroundColor = isExplicitTransparent
     ? (isZeroAlphaBg ? rawBg : 'transparent')
     : (rawBg && rawBg.toLowerCase() !== '#ffffff' && rawBg.toLowerCase() !== '#fff' ? rawBg : '#000000');
@@ -1046,7 +1040,7 @@ function convertText(
   const text = decodePiVisionText(cfg.Content ?? cfg.Text ?? cfg.StaticText ?? '');
   const rawColor = normalizeColor(cfg.ForeColor ?? cfg.Stroke ?? cfg.Fill);
   const rawBg = normalizeColor(cfg.Background ?? cfg.BackColor ?? cfg.BackgroundColor ?? (cfg.Fill && cfg.Fill !== '#c0c0c0' ? cfg.Fill : undefined));
-  const isDefaultWhiteOrTransparent = !rawBg || rawBg.toLowerCase() === '#ffffff' || rawBg.toLowerCase() === '#fff' || rawBg === 'transparent' || cfg.Transparent === true;
+  const isDefaultWhiteOrTransparent = !rawBg || rawBg.toLowerCase() === '#ffffff' || rawBg.toLowerCase() === '#fff' || rawBg === 'transparent' || cfg.Transparent === true || isTransparentColor(rawBg);
   const backgroundColor = isDefaultWhiteOrTransparent ? 'transparent' : rawBg;
   const color = rawColor ?? DEFAULT_TEXT_PROPERTIES.color;
   const fontSize = normalizeFontSize(cfg.TextSize ?? cfg.FontSize) ?? DEFAULT_TEXT_PROPERTIES.fontSize;
@@ -1910,12 +1904,17 @@ export function parseDataSourcePath(
     const elementPath = firstSep >= 0 ? cleanElement.slice(firstSep + 1) : '';
     const pointName = attributeName;
 
+    const afElementPath = pipeIdx >= 0
+      ? cleanElement
+      : (cleanElement.lastIndexOf('\\') > 0 ? cleanElement.slice(0, cleanElement.lastIndexOf('\\')) : cleanElement);
+
     return {
       dataSourceUid,
       serverPath,
       pointName,
       kind: 'af',
       afPath: canonicalAfPath,
+      afElementPath,
       elementPath,
       attributeName,
       ...(afMeta?.webId ? { webId: afMeta.webId } : {}),
@@ -2229,18 +2228,6 @@ function normalizeColor(value: unknown): string | undefined {
     return trimmed.toLowerCase();
   }
   return undefined;
-}
-
-function normalizeValueTextColor(color: string | undefined): string | undefined {
-  if (color === 'black') return '#000000';
-  if (color === 'white') return '#ffffff';
-  const match = color?.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/i);
-  if (!match || (match[4] !== undefined && Number(match[4]) !== 1)) {
-    return color;
-  }
-
-  const channels = match.slice(1, 4).map((channel) => Math.max(0, Math.min(255, Math.round(Number(channel)))));
-  return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
 }
 
 function isTransparentColor(color: string | undefined): boolean {

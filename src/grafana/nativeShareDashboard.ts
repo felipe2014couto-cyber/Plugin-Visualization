@@ -84,8 +84,24 @@ export function createNativeSharePanel(document: DisplayDocument) {
       };
     }
 
+    if (element.type === 'text' || element.type === 'shape' || element.type === 'image' || element.type === 'library-symbol') {
+      return element;
+    }
+
+    if (element.type === 'value') {
+      const valueProps = element.properties as { binding?: unknown; calculationId?: string };
+      if (valueProps.calculationId) {
+        throw new Error('Valores com cálculo não podem ser publicados no modo externo.');
+      }
+      if (!isPiPointBinding(valueProps.binding) || valueProps.binding.afElementPath) {
+        return element;
+      }
+      const publicBinding = addBinding(valueProps.binding, 'snapshot');
+      return { ...element, properties: { ...valueProps, binding: publicBinding } };
+    }
+
     if (element.type !== 'trend') {
-      throw new Error('O piloto aceita tendências PI, tabelas SIP e Programming.');
+      throw new Error('O piloto aceita tendências PI, tabelas SIP, Programming, valores PI e elementos visuais.');
     }
 
     const trend = element as TrendElement;

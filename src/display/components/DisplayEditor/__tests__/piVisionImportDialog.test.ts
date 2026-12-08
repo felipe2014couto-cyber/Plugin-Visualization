@@ -126,23 +126,23 @@ describe('fetchPiVisionDisplay', () => {
 });
 
 describe('PiVisionImportDialog datasource', () => {
-  it('preenche automaticamente o UID do datasource PI padrao', async () => {
-    (getDataSourceSrv as jest.Mock).mockReturnValue({
-      getList: jest.fn().mockReturnValue([
-        {
-          uid: 'pi-automatico',
-          name: 'PI Principal',
-          type: 'gridprotectionalliance-osisoftpi-datasource',
-          isDefault: true,
-        },
-      ]),
-    });
+  it('detecta automaticamente o datasource PI sem exibir campo manual de UID', async () => {
+    const getList = jest.fn().mockReturnValue([
+      {
+        uid: 'pi-automatico',
+        name: 'PI Principal',
+        type: 'gridprotectionalliance-osisoftpi-datasource',
+        isDefault: true,
+      },
+    ]);
+    (getDataSourceSrv as jest.Mock).mockReturnValue({ getList });
 
     render(React.createElement(PiVisionImportDialog, { onImport: jest.fn(), onClose: jest.fn() }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('pi-vision-import-ds-uid')).toHaveValue('pi-automatico');
+      expect(getList).toHaveBeenCalled();
     });
-    expect(screen.getByText('Detectado automaticamente: PI Principal.')).toBeInTheDocument();
+    expect(screen.queryByTestId('pi-vision-import-ds-uid')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pi-vision-import-link')).toBeInTheDocument();
   });
 });

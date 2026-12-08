@@ -9,7 +9,7 @@ import {
   type DataSourceInstanceSettings,
   type MetricFindValue,
 } from '@grafana/data';
-import { getDataSourceSrv, type DataSourceSrv } from '@grafana/runtime';
+import { config, getBackendSrv, getDataSourceSrv, type DataSourceSrv } from '@grafana/runtime';
 import { firstValueFrom, type Observable } from 'rxjs';
 import { isAfBinding, type PiPointBinding, type PiPointDatabaseLimits } from './piPointBinding';
 import {
@@ -379,10 +379,76 @@ export type PiTrendSeriesResult =
   | { status: 'success'; series: PiTrendSeries }
   | { status: 'error'; error: Error };
 
+let cachedApiPiDataSource: PiDataSourceIdentity | undefined;
+
+function isPiDataSourceSettings(dataSource: DataSourceInstanceSettings | undefined): dataSource is DataSourceInstanceSettings {
+  return Boolean(dataSource && (dataSource.type === PI_DATASOURCE_TYPE || dataSource.meta?.id === PI_DATASOURCE_TYPE));
+}
+
+function listPiDataSources(
+  dataSourceSrv: Pick<DataSourceSrv, 'getList'>,
+): DataSourceInstanceSettings[] {
+  const byType = dataSourceSrv.getList({ type: PI_DATASOURCE_TYPE });
+  if (byType.length > 0) {
+    return byType;
+  }
+
+  const allFromSrv = dataSourceSrv.getList({ all: true });
+  const filteredAll = allFromSrv.filter(isPiDataSourceSettings);
+  if (filteredAll.length > 0) {
+    return filteredAll;
+  }
+
+  const unfilteredFromSrv = dataSourceSrv.getList();
+  const filteredUnfiltered = unfilteredFromSrv.filter(isPiDataSourceSettings);
+  if (filteredUnfiltered.length > 0) {
+    return filteredUnfiltered;
+  }
+
+  const configDatasources = config?.datasources as Record<string, DataSourceInstanceSettings> | undefined;
+  if (configDatasources && typeof configDatasources === 'object') {
+    const fromConfig = Object.values(configDatasources).filter(
+      (ds): ds is DataSourceInstanceSettings => Boolean(ds?.uid) && isPiDataSourceSettings(ds),
+    );
+    if (fromConfig.length > 0) {
+      return fromConfig;
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    const bootDatasources = (window as unknown as {
+      grafanaBootData?: { settings?: { datasources?: Record<string, DataSourceInstanceSettings> } };
+    }).grafanaBootData?.settings?.datasources;
+    if (bootDatasources && typeof bootDatasources === 'object') {
+      const fromBoot = Object.values(bootDatasources).filter(
+        (ds): ds is DataSourceInstanceSettings => Boolean(ds?.uid) && isPiDataSourceSettings(ds),
+      );
+      if (fromBoot.length > 0) {
+        return fromBoot;
+      }
+    }
+  }
+
+  if (cachedApiPiDataSource) {
+    return [{
+      id: 0,
+      uid: cachedApiPiDataSource.uid,
+      name: cachedApiPiDataSource.name,
+      type: cachedApiPiDataSource.type,
+      access: 'proxy',
+      meta: {} as DataSourceInstanceSettings['meta'],
+      jsonData: {},
+      readOnly: false,
+    }];
+  }
+
+  return [];
+}
+
 export function resolvePiDataSource(
   dataSourceSrv: Pick<DataSourceSrv, 'getList'>,
 ): PiDataSourceIdentity | undefined {
-  const compatible = dataSourceSrv.getList({ type: PI_DATASOURCE_TYPE });
+  const compatible = listPiDataSources(dataSourceSrv);
   const selected = compatible.find((dataSource) => dataSource.isDefault)
     ?? (compatible.length === 1 ? compatible[0] : undefined);
 
@@ -510,18 +576,58 @@ export async function probePiCapabilities(
   return base;
 }
 
+export async function discoverPiDataSourceFromApi(): Promise<PiDataSourceIdentity | undefined> {
+  if (cachedApiPiDataSource) {
+    return cachedApiPiDataSource;
+  }
+  try {
+    const apiList = await getBackendSrv().get<Array<{ uid?: string; name?: string; type?: string; isDefault?: boolean }>>(
+      '/api/datasources',
+      undefined,
+      undefined,
+      { showErrorAlert: false },
+    );
+    const compatible = (Array.isArray(apiList) ? apiList : []).filter(
+      (ds) => Boolean(ds?.uid) && ds.type === PI_DATASOURCE_TYPE,
+    );
+    const selected = compatible.find((ds) => ds.isDefault) ?? compatible[0];
+    if (selected?.uid) {
+      cachedApiPiDataSource = {
+        uid: selected.uid,
+        name: selected.name ?? selected.uid,
+        type: PI_DATASOURCE_TYPE,
+      };
+      return cachedApiPiDataSource;
+    }
+  } catch {
+    // ignore API discovery error
+  }
+  return undefined;
+}
+
 export async function checkPiConnection(
   dataSourceSrv: Pick<DataSourceSrv, 'getList' | 'get'> = getDataSourceSrv(),
 ): Promise<PiConnectionState> {
-  const dataSource = resolvePiDataSource(dataSourceSrv);
+  let dataSource = resolvePiDataSource(dataSourceSrv);
+  if (!dataSource && dataSourceSrv === getDataSourceSrv()) {
+    dataSource = await discoverPiDataSourceFromApi();
+  }
   if (!dataSource) {
     return { status: 'not-configured' };
   }
 
   try {
     const instance = await getResolvedPiDataSource(dataSourceSrv, dataSource);
-    await instance.testDatasource();
-    return { status: 'connected', dataSource };
+    try {
+      await instance.testDatasource();
+      return { status: 'connected', dataSource };
+    } catch {
+      if (dataSourceSrv === getDataSourceSrv() && typeof (instance as PiDataSourceResourceApi).getResource === 'function') {
+        await getPiResource(dataSource.uid, '/dataservers', dataSourceSrv);
+        return { status: 'connected', dataSource };
+      }
+      return { status: 'error', dataSource };
+    }
   } catch {
     return { status: 'error', dataSource };
   }
@@ -1500,7 +1606,7 @@ export async function resolvePiCalculationDataServerContext(
   dataSourceSrv: Pick<DataSourceSrv, 'getList' | 'get'> = getDataSourceSrv(),
   dataSourceUid?: string,
 ): Promise<PiCalculationDataServerContext> {
-  const configured = dataSourceSrv.getList({ type: PI_DATASOURCE_TYPE })
+  const configured = listPiDataSources(dataSourceSrv)
     .filter((dataSource) => !dataSourceUid || dataSource.uid === dataSourceUid);
   const identity = configured.find((dataSource) => dataSource.isDefault)
     ?? (configured.length === 1 ? configured[0] : undefined);
@@ -1787,9 +1893,21 @@ async function queryAfCurrentValues(
   }
 
   for (const [dataSourceUid, group] of byDataSource) {
-    for (const b of group) {
-      if (!b.webId && b.afPath) {
-        b.webId = await resolveAfWebId(dataSourceUid, b.afPath, dataSourceSrv);
+    const missingWebIdPaths = [...new Set(
+      group.filter((b) => !b.webId && b.afPath).map((b) => b.afPath!),
+    )];
+    if (missingWebIdPaths.length > 0) {
+      const resolvedWebIds = new Map<string, string | undefined>();
+      await runQueryTasks(
+        missingWebIdPaths.map((afPath) => async () => {
+          resolvedWebIds.set(afPath, await resolveAfWebId(dataSourceUid, afPath, dataSourceSrv));
+        }),
+        8,
+      );
+      for (const b of group) {
+        if (!b.webId && b.afPath) {
+          b.webId = resolvedWebIds.get(b.afPath);
+        }
       }
     }
 
@@ -1808,52 +1926,58 @@ async function queryAfCurrentValues(
       batches.push(resolvable.slice(i, i + DATA_QUERY_AF_BATCH_SIZE));
     }
 
-    for (const batch of batches) {
-      try {
-        const queryParams = batch.map((b) => `webId=${encodeURIComponent(b.webId!)}`).join('&');
-        const url = `/streamsets/value?${queryParams}`;
-        const response = await getPiResource<{ Items?: Array<{ WebId?: string; Name?: string; Value?: unknown; Exception?: { Errors?: string[] } }> }>(
-          dataSourceUid,
-          url,
-          dataSourceSrv,
-        );
+    await runQueryTasks(
+      batches.map((batch) => async () => {
+        try {
+          const queryParams = batch.map((b) => `webId=${encodeURIComponent(b.webId!)}`).join('&');
+          const url = `/streamsets/value?${queryParams}`;
+          const response = await getPiResource<{ Items?: Array<{ WebId?: string; Name?: string; Value?: unknown; Exception?: { Errors?: string[] } }> }>(
+            dataSourceUid,
+            url,
+            dataSourceSrv,
+          );
 
-        const items = response?.Items ?? [];
-        const itemsByWebId = new Map<string, typeof items[0]>();
-        for (const item of items) {
-          if (item?.WebId) {
-            itemsByWebId.set(item.WebId, item);
+          const items = response?.Items ?? [];
+          const itemsByWebId = new Map<string, typeof items[0]>();
+          for (const item of items) {
+            if (item?.WebId) {
+              itemsByWebId.set(item.WebId, item);
+            }
           }
-        }
 
-        for (const binding of batch) {
-          const item = itemsByWebId.get(binding.webId!);
-          if (!item) {
-            storeAfCurrentValueError(results, binding, new Error(`Sem valor retornado para ${binding.pointName}`));
-          } else if (item.Exception) {
-            const msg = item.Exception.Errors?.[0] ?? 'Erro ao obter valor do atributo AF';
-            storeAfCurrentValueError(results, binding, new Error(msg));
-          } else {
-            const pointValue = normalizeAfStreamsetValue(item);
-            storeAfCurrentValueResult(results, binding, pointValue);
+          for (const binding of batch) {
+            const item = itemsByWebId.get(binding.webId!);
+            if (!item) {
+              storeAfCurrentValueError(results, binding, new Error(`Sem valor retornado para ${binding.pointName}`));
+            } else if (item.Exception) {
+              const msg = item.Exception.Errors?.[0] ?? 'Erro ao obter valor do atributo AF';
+              storeAfCurrentValueError(results, binding, new Error(msg));
+            } else {
+              const pointValue = normalizeAfStreamsetValue(item);
+              storeAfCurrentValueResult(results, binding, pointValue);
+            }
           }
+        } catch {
+          await runQueryTasks(
+            batch.map((binding) => async () => {
+              try {
+                const single = await getPiResource<unknown>(
+                  dataSourceUid,
+                  `/streams/${encodeURIComponent(binding.webId!)}/value`,
+                  dataSourceSrv,
+                );
+                const pointValue = normalizeAfStreamsetValue(single);
+                storeAfCurrentValueResult(results, binding, pointValue);
+              } catch (singleErr) {
+                storeAfCurrentValueError(results, binding, toError(singleErr));
+              }
+            }),
+            4,
+          );
         }
-      } catch (batchError) {
-        for (const binding of batch) {
-          try {
-            const single = await getPiResource<unknown>(
-              dataSourceUid,
-              `/streams/${encodeURIComponent(binding.webId!)}/value`,
-              dataSourceSrv,
-            );
-            const pointValue = normalizeAfStreamsetValue(single);
-            storeAfCurrentValueResult(results, binding, pointValue);
-          } catch (singleErr) {
-            storeAfCurrentValueError(results, binding, toError(singleErr));
-          }
-        }
-      }
-    }
+      }),
+      4,
+    );
   }
 }
 
@@ -1932,6 +2056,7 @@ async function queryStandardPiCurrentValues(
           }
         }
       } catch (error) {
+        logPiQueryError(error);
         const batchError = toError(error);
         if (isCurrentValueTimeout(batchError)) {
           markCurrentValueErrors(results, batch, batchError);
@@ -2367,11 +2492,19 @@ async function queryPiTrendsHistory(
 }
 
 async function getResolvedPiDataSource(
-  dataSourceSrv: Pick<DataSourceSrv, 'get'>,
+  dataSourceSrv: Pick<DataSourceSrv, 'get'> & Partial<Pick<DataSourceSrv, 'getList'>>,
   identity: PiDataSourceIdentity,
 ): Promise<PiDataSourceApi> {
-  const instance = (await dataSourceSrv.get({ uid: identity.uid, type: identity.type })) as PiDataSourceApi;
-  if (instance.uid !== identity.uid || instance.type !== PI_DATASOURCE_TYPE) {
+  let resolvedIdentity = identity;
+  if (identity.uid === '__pims_import__') {
+    const listSrv = typeof dataSourceSrv.getList === 'function' ? dataSourceSrv : getDataSourceSrv();
+    resolvedIdentity = resolvePiDataSource(listSrv as Pick<DataSourceSrv, 'getList'>)
+      ?? cachedApiPiDataSource
+      ?? (await discoverPiDataSourceFromApi())
+      ?? identity;
+  }
+  const instance = (await dataSourceSrv.get({ uid: resolvedIdentity.uid, type: resolvedIdentity.type })) as PiDataSourceApi;
+  if (instance.uid !== resolvedIdentity.uid || instance.type !== PI_DATASOURCE_TYPE) {
     throw new Error('A Data Source selecionada não é compatível com OSIsoft-PI');
   }
   return instance;
@@ -2555,7 +2688,7 @@ function createPiQueryResponseError(status: number | undefined, body: unknown): 
   const message = typeof bodyRecord?.message === 'string'
     ? bodyRecord.message
     : typeof responseBodyRecord?.message === 'string' ? responseBodyRecord.message
-    : typeof body === 'string' ? body : 'Falha na consulta histórica do PI';
+      : typeof body === 'string' ? body : 'Falha na consulta histórica do PI';
   const error = new Error(message) as Error & { status?: number; responseBody?: unknown };
   error.status = status;
   error.responseBody = responseBody;
@@ -2586,6 +2719,38 @@ async function resolveQueryResponse(
 ): Promise<DataQueryResponse> {
   if (isPromiseLike(result)) {
     return result;
+  }
+  const subscribable = result as unknown as {
+    subscribe?: (observer: {
+      next?: (value: DataQueryResponse) => void;
+      error?: (err: unknown) => void;
+      complete?: () => void;
+    }) => { unsubscribe?: () => void } | void;
+  };
+  if (typeof subscribable?.subscribe === 'function') {
+    return new Promise<DataQueryResponse>((resolve, reject) => {
+      let settled = false;
+      let subscription: { unsubscribe?: () => void } | void;
+      subscription = subscribable.subscribe!({
+        next: (value) => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+          queueMicrotask(() => subscription?.unsubscribe?.());
+        },
+        error: (err) => {
+          if (settled) return;
+          settled = true;
+          reject(err);
+        },
+        complete: () => {
+          if (!settled) {
+            settled = true;
+            resolve({ data: [] });
+          }
+        },
+      });
+    });
   }
   return firstValueFrom(result);
 }
@@ -2704,9 +2869,9 @@ function normalizeTrendResponse(
       } else {
         results[key] = {
           status: 'success',
-            // The recorded request uses boundaryType "Inside"; only that
-            // contract permits treating returned values as archived events.
-            series: normalizeTrendFrame(frame, binding.pointName, mode === 'recorded' ? 'recorded' : undefined),
+          // The recorded request uses boundaryType "Inside"; only that
+          // contract permits treating returned values as archived events.
+          series: normalizeTrendFrame(frame, binding.pointName, mode === 'recorded' ? 'recorded' : undefined),
         };
       }
     } catch (error) {
