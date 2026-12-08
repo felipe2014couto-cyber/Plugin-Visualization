@@ -67,8 +67,18 @@ O menu do editor inclui cinco exemplos executáveis como rascunhos inertes: **Br
 - O código não recebe Three.js, shaders, DOM, rede, storage, Grafana, datasource, PI ou credenciais. O host converte somente descritores allowlisted em geometrias Three.js.
 - `SharedResourceCache` e `ResourceManager` compartilham e liberam geometrias e materiais. A prévia mantém referências temporárias e as libera ao descartar, aplicar, trocar de cena ou desmontar o motor.
 
-## Limites deste incremento
+## Biblioteca e edição visual disponíveis
 
-Este é o primeiro incremento de modelagem da Fase 5B. Um modelo aplicado funciona como um objeto editável pelo editor visual; seus subgrupos não têm seleção individual no inspetor ainda. A categoria de biblioteca Personalizados, salvar/versionar componentes para inserção posterior, parâmetros editáveis e animações por cor/visibilidade/trajetória ficam para incrementos seguintes. Formas extrudadas e de revolução são descritores limitados; malhas por vértices/índices ainda não estão habilitadas.
+Um modelo aplicado pode ser selecionado no canvas e na hierarquia. A hierarquia de subpartes expõe seleção individual; o canvas também seleciona o nó atingido. O inspetor permite editar nome, visibilidade, bloqueio, posição/rotação/escala locais, dimensões presentes no descritor, cor, opacity, metalness, roughness e emissividade. Os campos são limitados pelo schema e confirmados no histórico ao sair do campo. O gizmo se anexa ao nó selecionado e altera sua transformação local; grupos mantêm as partes filhas sob sua hierarquia. Pivôs explícitos distintos da origem local e dimensões de geometria dependentes de pontos ainda não estão disponíveis.
+
+Componentes personalizados podem ser salvos a partir da seleção, classificados, duplicados, versionados, exportados/importados e inseridos por clique ou arraste. A biblioteca gera miniaturas vetoriais diretamente dos descritores declarativos, sem renderer WebGL persistente; a miniatura muda junto com a definição.
+
+No inspetor de uma malha, **＋ Parâmetro** declara um parâmetro numérico para uma dimensão suportada ou de cor para o material. A definição armazena ID, nome, tipo, valor padrão, limites, unidade, descrição e alvo declarativo (nó/propriedade). Os campos aparecem como parâmetros da instância selecionada; cada instância é um clone profundo e as edições alteram apenas sua descrição de geometria/material. Nenhum JavaScript é reexecutado. O primeiro editor solicita nome, limites, unidade e descrição por prompts do navegador.
+
+Em uma subparte, **＋ Adicionar porta nesta subparte** define ID estável, nome, tipo (`fluid`, `shaft`, `material`, `load`), posição/direção locais e diâmetro opcional. As portas ficam vinculadas ao nó e acompanham sua hierarquia. Podem ser selecionadas nos controles existentes de conexão e tubulação, validadas pela compatibilidade de tipo/diâmetro e usadas pelo snap fluido. Conexões permanecem visuais, sem propagação física ou comandos industriais.
+
+Animações declarativas de grupos são armazenadas e executadas pelo SceneEngine; o inspetor permite editar propriedade, eixo, limites, duração e repetição, além de pausar/testar pela simulação.
+
+Formas extrudadas e de revolução são descritores limitados; malhas por vértices/índices não estão habilitadas. A documentação de armazenamento está em [PERSISTENCE.md](PERSISTENCE.md); a Fase 5B ainda requer homologação integrada e os itens pendentes descritos no [roadmap](ROADMAP.md).
 
 O modo **Construir cena** adiciona o resultado validado à cena atual. A criação de uma cena vazia é feita pela ação já existente **Nova cena**; substituir uma cena não é automático.

@@ -4,7 +4,7 @@
 
 O modo Construir cena usa o Worker QuickJS/WASM terminável e recebe um snapshot vazio; a API `model.*` produz somente descritores declarativos. `CustomModel.ts` valida IDs, pais, hierarquia, geometrias, materiais, animações e orçamento cumulativo antes de qualquer chamada ao Three.js. `Programming3DPanel` solicita uma prévia temporária ao `SceneEngine`; somente após confirmação cria um objeto `customModel` no documento. `SceneSerializer` persiste a descrição inerte no schema v6 e migra documentos v1 a v5.
 
-`EquipmentFactory` converte descritores aprovados em hierarquias Three.js, usando `SharedResourceCache`; `ResourceManager` libera referências temporárias quando a prévia é descartada, aplicada ou o motor desmonta. Animações declarativas são atualizadas pelo SceneEngine, não pelo Worker. O objeto aplicado pode ser selecionado e transformado no editor visual; a seleção individual de subpartes ainda não está implementada. API e pendências estão em [MODELING_API.md](MODELING_API.md).
+`EquipmentFactory` converte descritores aprovados em hierarquias Three.js, usando `SharedResourceCache`; `ResourceManager` libera referências temporárias quando a prévia é descartada, aplicada ou o motor desmonta. Animações declarativas são atualizadas pelo SceneEngine, não pelo Worker. O objeto aplicado pode ser selecionado e transformado no editor visual. A árvore permite selecionar subpartes e o inspetor edita nome, estado, transformações locais, dimensões suportadas, propriedades do material e animações de grupo. O gizmo pode se anexar ao nó escolhido e preserva sua coordenada local. Parâmetros limitados vinculam valores às propriedades geométricas e portas vinculadas a nós acompanham seus transforms e participam das conexões/tubulações existentes. API e pendências estão em [MODELING_API.md](MODELING_API.md).
 
 `src/vision3d/` isola o motor gráfico, componentes React, geometria, documento, simulação e bindings. O `Vision3DEditor` é importado com `React.lazy` pela aplicação. Three.js e os controles Orbit/Transform entram somente no chunk da Visão 3D; painéis tradicionais não criam renderer WebGL.
 
@@ -32,7 +32,11 @@ O painel de código 3D é carregado sob demanda. Sua aba JavaScript aceita somen
 
 ## Persistência
 
-Exportar/importar JSON funciona sem backend e inclui as ligações visuais. **Salvar local** mantém a cena no `localStorage` do navegador, separada por perfil/navegador. Persistência no backend de displays, migração de formatos antigos e compartilhamento de cenas 3D ficam para fase posterior.
+O projeto 3D validado vive em `DisplayDocument.vision3dProject`, ao lado dos dados tradicionais do display. O botão global **Salvar** envia o documento inteiro pelo endpoint padrão de dashboards do Grafana (`/api/dashboards/db`); isso preserva o display 2D no mesmo `pimsVision` e usa a versão do dashboard como controle otimista de concorrência. O Grafana continua responsável por permissões e autorização no servidor. Ao carregar, o plugin valida o projeto pelo `SceneProject` e reconstrói somente descritores declarativos; rascunhos de programação permanecem dados inertes.
+
+**Salvar como** cria um novo UID de dashboard e uma cópia JSON profunda com novo `projectId`, preservando IDs e referências internas entre cenas/componentes, sem compartilhar objetos mutáveis com o projeto de origem. Colisões de título na pasta são verificadas antes da gravação. Conflitos 409/412 são apresentados como conflito e não marcam o documento como salvo. Compartilhamento público de dashboards com projeto 3D permanece indisponível porque o painel público atual não renderiza a cena.
+
+O `localStorage` é recuperação auxiliar: a chave contextual inclui organização, usuário e UID (ou rótulo de projeto novo), e o envelope registra versão/fingerprint do servidor. Se o servidor divergir da base do rascunho, a cópia local fica preservada e pode ser exportada ou escolhida explicitamente. A chave legada `pims-vision-3d-scene-v1` é lida sem remoção automática; dados malformados não substituem o projeto do servidor. Limite/indisponibilidade de armazenamento é reportado na interface. A recuperação legada deve ser revisada pelo usuário antes de substituir um projeto salvo.
 
 ## Dados
 
