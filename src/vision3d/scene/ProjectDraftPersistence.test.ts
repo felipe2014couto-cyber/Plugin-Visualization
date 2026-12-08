@@ -38,12 +38,23 @@ describe('project draft reconciliation', () => {
     expect(result).toMatchObject({ project: local, status: 'local', conflict: false, appliedDraft: true });
   });
 
-  it('keeps a genuine contextual version conflict available for explicit resolution', () => {
+  it('applies a draft when only its server version is stale but the persisted baseline is identical', () => {
     const local = { ...server, scenes: [{ ...server.scenes[0], name: 'Rascunho divergente' }] };
     const result = resolveProjectDraft(server, {
       project: local,
       baseServerVersion: version - 1,
       baseServerFingerprint: serializeSceneProject(server),
+      legacy: false,
+    }, version);
+    expect(result).toMatchObject({ project: local, status: 'local', conflict: false, appliedDraft: true });
+  });
+
+  it('keeps a genuine contextual fingerprint conflict available for explicit resolution', () => {
+    const local = { ...server, scenes: [{ ...server.scenes[0], name: 'Rascunho divergente' }] };
+    const result = resolveProjectDraft(server, {
+      project: local,
+      baseServerVersion: version,
+      baseServerFingerprint: 'different-content',
       legacy: false,
     }, version);
     expect(result).toMatchObject({ project: server, recoveryProject: local, status: 'conflict', conflict: true, appliedDraft: false });

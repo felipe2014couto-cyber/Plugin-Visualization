@@ -36,7 +36,7 @@ export interface ProjectDraftResolution {
 export function resolveProjectDraft(
   serverProject: SceneProjectDocument | undefined,
   localDraft: BrowserProjectDraft | undefined,
-  serverVersion: number | undefined,
+  _serverVersion: number | undefined,
 ): ProjectDraftResolution {
   if (localDraft?.invalid) {
     return { project: serverProject, status: 'error', conflict: false, appliedDraft: false };
@@ -60,7 +60,7 @@ export function resolveProjectDraft(
     return { project: serverProject, recoveryProject: draftProject, status: 'recovery', conflict: false, appliedDraft: false };
   }
 
-  if (localDraft.baseServerVersion === serverVersion && localDraft.baseServerFingerprint === serverFingerprint) {
+  if (localDraft.baseServerFingerprint === serverFingerprint) {
     return { project: draftProject, status: 'local', conflict: false, appliedDraft: true };
   }
 

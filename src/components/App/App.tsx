@@ -59,7 +59,7 @@ import {
 import { cloneSceneProjectForSaveAs, serializeSceneProject, type SceneProjectDocument } from '../../vision3d/scene/SceneProject';
 import { getProjectDraftKey, serializeProjectDraftEnvelope } from '../../vision3d/scene/ProjectDraftPersistence';
 import { createDisplayShareLink } from '../../grafana/nativeShareLink';
-import { serializePersistableDocument } from './unsavedChanges';
+import { mergePersistableDocumentChanges, serializePersistableDocument } from './unsavedChanges';
 import { LibraryPanel } from '../Library/LibraryPanel';
 import { CalculationsPanel } from '../Calculations/CalculationsPanel';
 import { PiChatPopover, PiChatIcon } from '../PiChat';
@@ -252,6 +252,14 @@ function cacheDashboardDocument(uid: string, document: DisplayDocument): void {
   }
 }
 
+function downloadDashboardDocument(document: DisplayDocument, suffix: 'local' | 'servidor'): void {
+  const blob = new Blob([JSON.stringify(document, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = globalThis.document.createElement('a');
+  link.href = url; link.download = `dashboard-${suffix}-${Date.now()}.json`; link.click();
+  URL.revokeObjectURL(url);
+}
+
 function getProgrammingPiPointKey(point: PiPointSearchResult): string {
   return point.webId ?? `${point.dataSourceUid ?? ''}\u0000${point.path ?? ''}\u0000${point.name}`;
 }
@@ -319,6 +327,8 @@ export function App() {
   const [serverProjectBaseline, setServerProjectBaseline] = useState<SceneProjectDocument | undefined>(() => cachedDashboardDocument?.vision3dProject);
   const [storageContext, setStorageContext] = useState('context-unavailable');
   const [dashboardVersion, setDashboardVersion] = useState<number | undefined>();
+  const [dashboardLoadRevision, setDashboardLoadRevision] = useState(0);
+  const [dashboardLoadConflict, setDashboardLoadConflict] = useState<{ uid: string; localDocument: DisplayDocument; serverDocument: DisplayDocument; serverVersion?: number; fields: string[] }>();
   const [vision3DDraftStatus, setVision3DDraftStatus] = useState<'none' | 'local' | 'conflict' | 'recovery' | 'error'>('none');
   const [selectedElementIds, setSelectedElementIds] = useState<string[]>([]);
   const [piConnection, setPiConnection] = useState<PiConnectionState>({ status: 'checking' });
@@ -332,6 +342,8 @@ export function App() {
   const [programmingApplied, setProgrammingApplied] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
   const [programmingSession, setProgrammingSession] = useState<ProgrammingSession>({ mode: 'create', revision: 0 });
   const editingProgrammingElementId = programmingSession.mode === 'edit' ? programmingSession.elementId : null;
+  const effectiveDocumentRef = useRef(document);
+  effectiveDocumentRef.current = getDocumentWithProgrammingDraft(document, editingProgrammingElementId, programmingDraft);
   const programmingSipRuntime = useProgrammingSip(programmingDraft.sip, {
     automatic: false,
     range: { from: timeSelection.range.from, to: timeSelection.range.to },
@@ -730,36 +742,68 @@ export function App() {
     } else {
       setDashboardLoadState('loading');
     }
+    const requestDocument = effectiveDocumentRef.current;
+    const requestDocumentFingerprint = serializePersistableDocument(requestDocument);
     loadPimsVisionDashboard(uid)
       .then((savedDocument) => {
         if (!active) {
           return;
         }
+        if (getDashboardUidFromLocation() !== uid) {return;}
         if (!savedDocument) {
           setDashboardLoadState('not-found');
           return;
         }
-        setDocument(savedDocument.document);
+        const latestDocument = effectiveDocumentRef.current;
+        const changedDuringLoad = serializePersistableDocument(latestDocument) !== requestDocumentFingerprint;
+        let loadedDocument = savedDocument.document;
+        let mergeConflicts: string[] = [];
+        if (changedDuringLoad && cachedDocument) {
+          const merge = mergePersistableDocumentChanges(cachedDocument, latestDocument, savedDocument.document);
+          loadedDocument = merge.document;
+          mergeConflicts = merge.conflicts;
+        } else if (changedDuringLoad) {
+          mergeConflicts = ['document'];
+        }
+        if (mergeConflicts.length) {
+          setDashboardLoadConflict({ uid, localDocument: latestDocument, serverDocument: savedDocument.document, serverVersion: savedDocument.version, fields: mergeConflicts });
+          setSaveState('conflict');
+          try {globalThis.sessionStorage?.setItem(`${DISPLAY_CACHE_KEY_PREFIX}${encodeURIComponent(uid)}:conflict-local:${Date.now()}`, JSON.stringify(latestDocument));} catch { /* versões também permanecem em memória e o editor 3D mantém seu rascunho */ }
+          setDocument(latestDocument);
+        } else {
+          setDashboardLoadConflict(undefined);
+          setDocument(loadedDocument);
+          setSaveState(serializePersistableDocument(loadedDocument) === serializePersistableDocument(savedDocument.document) ? 'saved' : 'saved-dirty');
+          if (loadedDocument.programming && editingProgrammingElementId === null && JSON.stringify(loadedDocument.programming) !== JSON.stringify(programmingDraft)) {
+            setProgrammingDraft(loadedDocument.programming); setProgrammingApplied(loadedDocument.programming);
+            setProgrammingPiPoints((loadedDocument.programming.query ?? []).map(queryReferenceToPiPoint));
+          }
+        }
         setServerProjectBaseline(savedDocument.document.vision3dProject);
-        setTimeSelection(restoreDashboardTimeSelection(savedDocument.document.timeSelection));
-        clearProgrammingSip();
-        setProgrammingSession((current) => ({ mode: 'create', revision: current.revision + 1 }));
+        if (!changedDuringLoad) {
+          setTimeSelection(restoreDashboardTimeSelection(savedDocument.document.timeSelection));
+          clearProgrammingSip();
+          setProgrammingSession((current) => ({ mode: 'create', revision: current.revision + 1 }));
+        }
         cacheDashboardDocument(uid, savedDocument.document);
         baselineDocumentFingerprintRef.current = serializePersistableDocument(savedDocument.document);
-        const savedProgramming = savedDocument.document.programming;
-        if (savedProgramming) {
-          setProgrammingDraft(savedProgramming);
-          setProgrammingApplied(savedProgramming);
-          setProgrammingPiPoints((savedProgramming.query ?? []).map(queryReferenceToPiPoint));
-        } else {
-          const next = createDefaultProgrammingDocument();
-          setProgrammingDraft(next);
-          setProgrammingApplied(next);
-          setProgrammingPiPoints([]);
+        if (!changedDuringLoad) {
+          const savedProgramming = savedDocument.document.programming;
+          if (savedProgramming) {
+            setProgrammingDraft(savedProgramming);
+            setProgrammingApplied(savedProgramming);
+            setProgrammingPiPoints((savedProgramming.query ?? []).map(queryReferenceToPiPoint));
+          } else {
+            const next = createDefaultProgrammingDocument();
+            setProgrammingDraft(next);
+            setProgrammingApplied(next);
+            setProgrammingPiPoints([]);
+          }
         }
-        setProgrammingSelection(undefined);
+        if (!changedDuringLoad) {setProgrammingSelection(undefined);}
         setDashboardUid(uid);
         setDashboardVersion(savedDocument.version);
+        setDashboardLoadRevision((revision) => revision + 1);
         setSelectedFolderUid(savedDocument.folderUid);
         setDashboardLoadState('loaded');
       })
@@ -1024,10 +1068,22 @@ export function App() {
   const { startExpression, endExpression } = timeSelection;
 
   const handleVision3DProjectChange = useCallback((vision3dProject: SceneProjectDocument) => {
-    setDocument((current) => current.vision3dProject === vision3dProject ? current : { ...current, vision3dProject });
+    setDocument((current) => {
+      if (current.vision3dProject && serializeSceneProject(current.vision3dProject) === serializeSceneProject(vision3dProject)) {return current;}
+      return { ...current, vision3dProject };
+    });
   }, []);
 
+  const handleVision3DDraftStatusChange = useCallback((status: 'none' | 'local' | 'conflict' | 'recovery' | 'error') => {
+    setVision3DDraftStatus(status);
+    if (status !== 'conflict' && dashboardLoadConflict?.fields.length === 1 && dashboardLoadConflict.fields[0] === 'vision3dProject') {
+      setDashboardLoadConflict(undefined);
+      setSaveState(status === 'none' ? 'saved' : 'saved-dirty');
+    }
+  }, [dashboardLoadConflict]);
+
   const handleSaveDashboard = useCallback(async () => {
+    if (dashboardLoadConflict) {return;}
     if (!dashboardUid) {
       openSaveAsDialog();
       return;
@@ -1053,7 +1109,7 @@ export function App() {
     } catch (error) {
       setSaveState(error instanceof DashboardWriteConflictError ? 'conflict' : 'error');
     }
-  }, [dashboardUid, dashboardVersion, document, editingProgrammingElementId, endExpression, openSaveAsDialog, programmingDraft, selectedFolderUid, startExpression]);
+  }, [dashboardLoadConflict, dashboardUid, dashboardVersion, document, editingProgrammingElementId, endExpression, openSaveAsDialog, programmingDraft, selectedFolderUid, startExpression]);
 
   const handleSaveAsDashboard = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1098,7 +1154,13 @@ export function App() {
         if (savedProject && documentAfterSave.vision3dProject && serializeSceneProject(savedProject) !== serializeSceneProject(documentAfterSave.vision3dProject)) {
           try {
             const draftKey = getProjectDraftKey(storageContext, saved.uid);
-            localStorage.setItem(draftKey, serializeProjectDraftEnvelope(documentAfterSave.vision3dProject, saved.version, serializeSceneProject(savedProject)));
+            const pendingEnvelope = serializeProjectDraftEnvelope(documentAfterSave.vision3dProject, saved.version, serializeSceneProject(savedProject));
+            if (localStorage.getItem(draftKey)) {
+              localStorage.setItem(`${draftKey}:save-as-recovery:${Date.now()}`, pendingEnvelope);
+              setVision3DDraftStatus('recovery');
+            } else {
+              localStorage.setItem(draftKey, pendingEnvelope);
+            }
           } catch {setVision3DDraftStatus('error');}
         }
       }
@@ -1106,6 +1168,7 @@ export function App() {
       setServerProjectBaseline(documentToSave.vision3dProject);
       setDashboardUid(saved.uid);
       setDashboardVersion(saved.version);
+      setDashboardLoadConflict(undefined);
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
       setDashboardLoadState('loaded');
@@ -1118,6 +1181,19 @@ export function App() {
       setSaveState(error instanceof DashboardWriteConflictError ? 'conflict' : 'error');
     }
   }, [document, editingProgrammingElementId, endExpression, programmingDraft, saveFolderUid, saveName, startExpression, storageContext, updateDashboardUrl]);
+
+  const useLoadedServerDocument = () => {
+    if (!dashboardLoadConflict || !window.confirm('Substituir a versão local em memória pela versão recebida do Grafana? Exporte a versão local antes se quiser manter as duas.')) {return;}
+    const serverDocument = dashboardLoadConflict.serverDocument;
+    setDocument(serverDocument);
+    setServerProjectBaseline(serverDocument.vision3dProject);
+    setDashboardVersion(dashboardLoadConflict.serverVersion);
+    baselineDocumentFingerprintRef.current = serializePersistableDocument(serverDocument);
+    cacheDashboardDocument(dashboardLoadConflict.uid, serverDocument);
+    setDashboardLoadConflict(undefined); setSaveState('saved');
+    setDashboardLoadRevision((revision) => revision + 1);
+    setTimeSelection(restoreDashboardTimeSelection(serverDocument.timeSelection));
+  };
 
   if (authenticationState !== 'authenticated') {
     const loginUrl = `/login?redirect=${encodeURIComponent(globalThis.location?.href ?? '')}`;
@@ -1374,7 +1450,7 @@ export function App() {
               type="button"
               className={styles.saveButton}
               data-testid="pims-vision-save-dashboard"
-              disabled={saveState === 'saving'}
+              disabled={saveState === 'saving' || Boolean(dashboardLoadConflict)}
               onClick={handleSaveDashboard}
             >{saveState === 'saving' ? 'Salvando...' : hasUnsavedChanges ? 'Salvar*' : 'Salvar'}</button>
             <button
@@ -1389,9 +1465,14 @@ export function App() {
             </button>
             {saveState !== 'idle' && (
               <span className={saveState === 'error' ? styles.saveError : styles.saveStatus} role="status">
-                {saveState === 'saved' ? 'Salvo no Grafana' : saveState === 'saved-dirty' ? 'Versão salva; há novas alterações pendentes.' : saveState === 'error' ? 'Não foi possível salvar' : saveState === 'conflict' ? 'Conflito de versão. Recarregue antes de salvar.' : ''}
+                {dashboardLoadConflict ? `Conflito ao recarregar ${dashboardLoadConflict.uid}: edições locais e do servidor divergem em ${dashboardLoadConflict.fields.join(', ')}. Exporte as versões ou salve a local como novo dashboard.` : saveState === 'saved' ? 'Salvo no Grafana' : saveState === 'saved-dirty' ? 'Versão salva; há novas alterações pendentes.' : saveState === 'error' ? 'Não foi possível salvar' : saveState === 'conflict' ? 'Conflito de versão. Recarregue antes de salvar.' : ''}
               </span>
             )}
+            {dashboardLoadConflict && <div role="group" aria-label="Resolver conflito de carregamento do dashboard" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              <button type="button" className={styles.saveAsButton} onClick={() => downloadDashboardDocument(dashboardLoadConflict.localDocument, 'local')}>Exportar versão local</button>
+              <button type="button" className={styles.saveAsButton} onClick={() => downloadDashboardDocument(dashboardLoadConflict.serverDocument, 'servidor')}>Exportar versão do servidor</button>
+              <button type="button" className={styles.saveAsButton} onClick={useLoadedServerDocument}>Usar versão do servidor</button>
+            </div>}
             {activeModule === 'vision3d' && vision3DDraftStatus !== 'none' && <span role="status" className={vision3DDraftStatus === 'error' || vision3DDraftStatus === 'conflict' ? styles.saveError : styles.saveStatus}>{vision3DDraftStatus === 'local' ? 'Rascunho local · não salvo no servidor' : vision3DDraftStatus === 'conflict' ? 'Conflito de versão do rascunho · revisar em Arquivo' : vision3DDraftStatus === 'recovery' ? 'Rascunho antigo disponível para recuperação em Arquivo' : 'Erro no salvamento local · exporte o projeto'}</span>}
           </div>
         </div>
@@ -1657,7 +1738,7 @@ export function App() {
         </aside>
         <main className={styles.editorArea} data-testid="pims-vision-editor-area">
           <div style={{ display: activeModule === 'vision3d' ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }} data-testid="pims-vision-3d-workspace">
-            {loadedModulesRef.current.has('vision3d') && <Suspense fallback={<p>Carregando Visão 3D...</p>}><Vision3DEditor active={activeModule === 'vision3d'} theme={visualizationTheme} initialProject={serverProjectBaseline} onProjectChange={handleVision3DProjectChange} onDraftStatusChange={setVision3DDraftStatus} storageContextKey={storageContext} dashboardUid={dashboardUid} serverVersion={dashboardVersion} saving={saveState === 'saving'} /></Suspense>}
+            {loadedModulesRef.current.has('vision3d') && <Suspense fallback={<p>Carregando Visão 3D...</p>}><Vision3DEditor active={activeModule === 'vision3d'} theme={visualizationTheme} initialProject={serverProjectBaseline} onProjectChange={handleVision3DProjectChange} onDraftStatusChange={handleVision3DDraftStatusChange} storageContextKey={storageContext} dashboardUid={dashboardUid} serverVersion={dashboardVersion} projectLoadContextKey={`${storageContext}:${dashboardLoadRevision}`} saving={saveState === 'saving'} /></Suspense>}
           </div>
           <div style={{ display: activeModule === 'visualization' || activeModule === 'sql-query' ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}>
             <div className={styles.sqlDashboardWorkspace}>

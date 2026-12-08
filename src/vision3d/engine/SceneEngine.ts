@@ -41,7 +41,7 @@ export interface SceneEngineCallbacks {
   onTransformStart?: () => void;
   onTransformEnd?: () => void;
   onMetrics: (metrics: EngineMetrics) => void;
-  onCamera: (position: SceneDocument['camera']['position'], target: SceneDocument['camera']['target'], projection: SceneDocument['camera']['projection'], zoom: number) => void;
+  onCamera: (position: SceneDocument['camera']['position'], target: SceneDocument['camera']['target'], projection: SceneDocument['camera']['projection'], zoom: number, settled?: boolean) => void;
   onPortSnap?: (candidate?: Pick<PipePortCandidate, 'sourcePortId' | 'targetObjectId' | 'targetPortId' | 'compatibility'>) => void;
 }
 
@@ -1405,6 +1405,7 @@ export class SceneEngine {
       { x: this.orbit.target.x, y: this.orbit.target.y, z: this.orbit.target.z },
       this.camera instanceof THREE.OrthographicCamera ? 'orthographic' : 'perspective',
       this.camera.zoom,
+      force,
     );
   };
 

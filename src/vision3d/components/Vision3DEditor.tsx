@@ -115,6 +115,7 @@ interface Props {
   storageContextKey?: string;
   dashboardUid?: string;
   serverVersion?: number;
+  projectLoadContextKey?: string;
   saving?: boolean;
 }
 
@@ -149,7 +150,7 @@ function readBrowserProjectDraft(storageKey: string): BrowserProjectDraft | unde
   } catch {return { legacy, invalid: true, invalidRaw: raw };}
 }
 
-export function Vision3DEditor({ theme, active = true, initialProject: serverProject, onProjectChange, onDraftStatusChange, storageContextKey = 'context-unavailable', dashboardUid, serverVersion, saving = false }: Props) {
+export function Vision3DEditor({ theme, active = true, initialProject: serverProject, onProjectChange, onDraftStatusChange, storageContextKey = 'context-unavailable', dashboardUid, serverVersion, projectLoadContextKey, saving = false }: Props) {
   const dark = theme !== 'light';
   const storageKey = getProjectDraftKey(storageContextKey, dashboardUid);
   const serverProjectRef = useRef(serverProject);
@@ -167,7 +168,12 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const localDraftConflictRef = useRef(false);
   const invalidDraftBaselineRef = useRef<string>();
   const skipProjectWriteRef = useRef(true);
-  const projectLoadKey = `${storageKey}:${dashboardUid ?? 'new'}:${serverVersion ?? 'unknown'}:${serverProject?.projectId ?? 'none'}`;
+  const lastDraftStorageKeyRef = useRef(storageKey);
+  const protectedExistingDraftKeyRef = useRef<string>();
+  const projectLoadKey = projectLoadContextKey ?? `${storageContextKey}:${dashboardUid ?? 'new'}`;
+  const serverProjectFingerprint = serverProject ? serializeSceneProject(serverProject) : undefined;
+  const loadOptionsRef = useRef({ storageKey, serverVersion, onProjectChange, onDraftStatusChange });
+  loadOptionsRef.current = { storageKey, serverVersion, onProjectChange, onDraftStatusChange };
   const lastProjectLoadKeyRef = useRef('');
   const projectRef = useRef(project);
   const lastNotifiedProjectFingerprintRef = useRef<string>();
@@ -175,6 +181,8 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const startingScene = project.scenes.find((item) => item.id === project.activeSceneId) ?? createDefaultScene();
   const [scene, setScene] = useState<SceneDocument>(startingScene);
   const sceneRef = useRef(scene);
+  const cameraCommitTimerRef = useRef<number>();
+  const clearSceneTransientStateRef = useRef<() => void>(() => undefined);
   const historyRef = useRef<SceneHistory>();
   const sceneHistoriesRef = useRef(new Map<string, SceneHistory>());
   const projectImportRef = useRef<HTMLInputElement>(null);
@@ -418,6 +426,30 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     engineRef.current?.clearRuntimeOverrides();
   }, []);
 
+  useEffect(() => () => {if (cameraCommitTimerRef.current !== undefined) {window.clearTimeout(cameraCommitTimerRef.current);}}, []);
+
+  const clearSceneTransientState = () => {
+    if (cameraCommitTimerRef.current !== undefined) {window.clearTimeout(cameraCommitTimerRef.current); cameraCommitTimerRef.current = undefined;}
+    cancelBatchPreviewRef.current();
+    cancelPipeDraftRef.current();
+    engineRef.current?.cancelPlacement();
+    engineRef.current?.setCustomModelPreview?.(undefined);
+    engineRef.current?.clearPipePreview();
+    engineRef.current?.highlightCustomNode?.();
+    engineRef.current?.setPipeToolActive(false);
+    setSelection([], undefined);
+    setSelectedCustomNodeId(undefined);
+    setSelectedPipeId(undefined);
+    setPlacementCoordinates(undefined);
+    setPlacementCollisionNames([]);
+    setPortSnapMessage('');
+    setAlignmentPreview(undefined);
+    setConnectionFrom(''); setConnectionTo(''); setEditingConnectionId(undefined);
+    setPipeDraftPoints([]); setPipeToolActive(false); setConnectionToolActive(false);
+    setAreaSelection(false); setActiveTool('select'); setMessage('');
+  };
+  clearSceneTransientStateRef.current = clearSceneTransientState;
+
   const applyRuntimePatch = useCallback((id: string, patch: RuntimePatch) => {
     engineRef.current?.applyRuntimeOverride(id, patch);
   }, []);
@@ -454,10 +486,14 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   useEffect(() => {
     if (lastProjectLoadKeyRef.current === projectLoadKey) {return;}
     lastProjectLoadKeyRef.current = projectLoadKey;
+    const { storageKey: currentStorageKey, serverVersion: currentServerVersion, onProjectChange: notifyProjectChange, onDraftStatusChange: notifyDraftStatus } = loadOptionsRef.current;
+    clearSceneTransientStateRef.current();
+    lastDraftStorageKeyRef.current = currentStorageKey;
+    protectedExistingDraftKeyRef.current = undefined;
     skipProjectWriteRef.current = true;
     const server = serverProjectRef.current;
-    const localDraft = readBrowserProjectDraft(storageKey);
-    const resolution = resolveProjectDraft(server, localDraft, serverVersion);
+    const localDraft = readBrowserProjectDraft(currentStorageKey);
+    const resolution = resolveProjectDraft(server, localDraft, currentServerVersion);
     const nextProject = resolution.project ?? projectRef.current;
     if (localDraft?.invalid) {setInvalidDraftRaw(localDraft.invalidRaw); setMessage('O rascunho armazenado está inválido e foi preservado no navegador; ele não foi aplicado à cena.');}
     setRecoveryProject(resolution.recoveryProject);
@@ -465,16 +501,16 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     invalidDraftBaselineRef.current = localDraft?.invalid ? serializeSceneProject(nextProject) : undefined;
     if (localDraft?.invalid) {localDraftConflictRef.current = true;}
     setDraftStatus(resolution.status);
-    onDraftStatusChange?.(resolution.status);
+    notifyDraftStatus?.(resolution.status);
     projectRef.current = nextProject; setProject(nextProject); setActiveSceneId(nextProject.activeSceneId);
     lastNotifiedProjectFingerprintRef.current = serializeSceneProject(nextProject);
-    if (resolution.appliedDraft) {onProjectChange?.(nextProject);}
+    if (resolution.appliedDraft) {notifyProjectChange?.(nextProject);}
     const nextScene = nextProject.scenes.find((item) => item.id === nextProject.activeSceneId) ?? createDefaultScene();
     sceneRef.current = nextScene; setScene(nextScene);
     sceneHistoriesRef.current = new Map(nextProject.scenes.map((item) => [item.id, new SceneHistory(item)]));
     historyRef.current = sceneHistoriesRef.current.get(nextProject.activeSceneId);
     engineRef.current?.setScene(nextScene);
-  }, [projectLoadKey, storageKey, serverVersion, onDraftStatusChange, onProjectChange]);
+  }, [projectLoadKey]);
   useEffect(() => {
     projectRef.current = project;
     if (skipProjectWriteRef.current) {skipProjectWriteRef.current = false; return;}
@@ -485,8 +521,35 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     if (localDraftConflictRef.current && invalidDraftBaselineRef.current === projectFingerprint) {return;}
     if (localDraftConflictRef.current) {return;}
     try {
+      if (lastDraftStorageKeyRef.current !== storageKey) {
+        lastDraftStorageKeyRef.current = storageKey;
+        protectedExistingDraftKeyRef.current = undefined;
+        const existingRaw = localStorage.getItem(storageKey);
+        if (existingRaw) {
+          const existingDraft = readBrowserProjectDraft(storageKey);
+          if (existingDraft?.invalid) {
+            protectedExistingDraftKeyRef.current = storageKey;
+            setInvalidDraftRaw(existingDraft.invalidRaw);
+            setDraftStatus('error'); onDraftStatusChange?.('error');
+            return;
+          }
+          const existingFingerprint = existingDraft?.project ? serializeSceneProject(existingDraft.project) : undefined;
+          if (existingFingerprint && existingFingerprint !== projectFingerprint) {
+            const existingWithoutId = { ...existingDraft!.project!, projectId: project.projectId };
+            const differsOnlyByProjectId = serializeSceneProject(existingWithoutId) === projectFingerprint;
+            protectedExistingDraftKeyRef.current = storageKey;
+            if (!differsOnlyByProjectId) {
+              setRecoveryProject(existingDraft!.project);
+              setDraftStatus('recovery'); onDraftStatusChange?.('recovery');
+              localStorage.setItem(`${storageKey}:save-as-recovery:${Date.now()}`, serializeProjectDraftEnvelope(project, serverVersion, serverProjectFingerprint));
+            }
+            return;
+          }
+        }
+      }
+      if (protectedExistingDraftKeyRef.current === storageKey) {return;}
       const serializedProject = projectFingerprint;
-      const serverFingerprint = serverProjectRef.current ? serializeSceneProject(serverProjectRef.current) : undefined;
+      const serverFingerprint = serverProjectFingerprint;
       const isServerSaved = Boolean(serverFingerprint && serializedProject === serverFingerprint);
       localStorage.setItem(storageKey, serializeProjectDraftEnvelope(project, serverVersion, serverFingerprint));
       const nextStatus = isServerSaved ? 'none' : 'local';
@@ -495,7 +558,14 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
       setDraftStatus('error'); onDraftStatusChange?.('error');
       setMessage('Falha ao salvar o rascunho local. Exporte o projeto; o botão global Salvar grava no servidor Grafana.');
     }
-  }, [project, projectLoadKey, storageKey, serverVersion, onProjectChange, onDraftStatusChange]);
+  }, [project, projectLoadKey, storageKey, serverVersion, serverProjectFingerprint, onProjectChange, onDraftStatusChange]);
+  useEffect(() => {
+    const confirmedProjectId = serverProjectRef.current?.projectId;
+    if (!confirmedProjectId || projectRef.current.projectId === confirmedProjectId) {return;}
+    const rebased = { ...projectRef.current, projectId: confirmedProjectId };
+    projectRef.current = rebased;
+    setProject(rebased);
+  }, [serverProject?.projectId]);
 
   const patchSceneObject = useCallback((id: string, patch: Partial<SceneObjectDocument>, recordHistory = true) => {
     const current = sceneRef.current;
@@ -570,6 +640,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     const currentProject = projectRef.current;
     const target = currentProject.scenes.find((item) => item.id === sceneId);
     if (!target || sceneId === activeSceneId) {return;}
+    clearSceneTransientState();
     const scenes = currentProject.scenes.map((item) => item.id === activeSceneId ? sceneRef.current : item);
     const nextProject = { ...currentProject, activeSceneId: sceneId, scenes };
     projectRef.current = nextProject; setProject(nextProject);
@@ -578,13 +649,13 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     sceneHistoriesRef.current.set(sceneId, historyRef.current);
     stopRuntime();
     sceneRef.current = target; setScene(target); setActiveSceneId(sceneId);
-    setSelection([], undefined); setSelectedCustomNodeId(undefined); engineRef.current?.highlightCustomNode?.(); setSelectedPipeId(undefined); setPlacementCoordinates(undefined); setAreaSelection(false);
     engineRef.current?.setScene(target);
   };
 
   const addProjectScene = (source: SceneDocument, suffix: string) => {
     const currentProject = projectRef.current;
     if (currentProject.scenes.length >= SCENE_PROJECT_LIMITS.scenes) {setMessage(`Um projeto suporta até ${SCENE_PROJECT_LIMITS.scenes} cenas.`); return;}
+    clearSceneTransientState();
     const newId = `scene-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const nextScene = normalizeSceneStructure({ ...source, id: newId, name: `${source.name}${suffix}`.slice(0, 120) });
     const scenes = currentProject.scenes.map((item) => item.id === activeSceneId ? sceneRef.current : item).concat(nextScene);
@@ -594,7 +665,6 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     if (historyRef.current) {sceneHistoriesRef.current.set(activeSceneId, historyRef.current);}
     historyRef.current = new SceneHistory(nextScene); sceneHistoriesRef.current.set(newId, historyRef.current);
     stopRuntime(); sceneRef.current = nextScene; setScene(nextScene); setActiveSceneId(newId);
-    setSelection([], undefined); setSelectedCustomNodeId(undefined); engineRef.current?.highlightCustomNode?.(); setSelectedPipeId(undefined); setPlacementCoordinates(undefined); setAreaSelection(false);
     engineRef.current?.setScene(nextScene);
     setMessage(nextScene.objects.length ? `Cena “${nextScene.name}” criada com ${nextScene.objects.length} objetos copiados.` : `Cena vazia “${nextScene.name}” criada.`);
   };
@@ -623,6 +693,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     const currentProject = projectRef.current;
     const target = currentProject.scenes.find((item) => item.id === sceneId);
     if (!target || !window.confirm(`Excluir a cena “${target.name}”? As alterações são salvas automaticamente neste navegador. A ação não exclui o projeto nem os componentes da biblioteca.`)) {return;}
+    if (sceneId === activeSceneId) {clearSceneTransientState();}
     let scenes = currentProject.scenes.filter((item) => item.id !== sceneId);
     if (!scenes.length) {scenes = [createEmptyScene()];}
     const nextActiveId = sceneId === activeSceneId ? scenes[0].id : activeSceneId;
@@ -634,9 +705,9 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   };
 
   const activateProjectSceneAfterRemoval = (target: SceneDocument, nextProject: SceneProjectDocument) => {
+    clearSceneTransientState();
     const nextHistory = new SceneHistory(target); sceneHistoriesRef.current.set(target.id, nextHistory); historyRef.current = nextHistory;
     stopRuntime(); sceneRef.current = target; setScene(target); setActiveSceneId(nextProject.activeSceneId);
-    setSelection([], undefined); setSelectedPipeId(undefined); setPlacementCoordinates(undefined); setAreaSelection(false);
     engineRef.current?.setScene(target);
   };
 
@@ -802,10 +873,19 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
           },
           onTransformEnd: () => {historyRef.current?.push(sceneRef.current);},
           onMetrics: setMetrics,
-          onCamera: (position, target, projection, zoom) => {
-            const next = { ...sceneRef.current, camera: { ...sceneRef.current.camera, position, target, projection, zoom } };
-            sceneRef.current = next;
-            setScene(next);
+          onCamera: (position, target, projection, zoom, settled) => {
+            const commitCamera = () => {
+              cameraCommitTimerRef.current = undefined;
+              const previous = sceneRef.current.camera;
+              const sameVector = (left: Vector3Value, right: Vector3Value) => Math.abs(left.x - right.x) < 0.0001 && Math.abs(left.y - right.y) < 0.0001 && Math.abs(left.z - right.z) < 0.0001;
+              if (previous.projection === projection && Math.abs((previous.zoom ?? 1) - zoom) < 0.0001 && sameVector(previous.position, position) && sameVector(previous.target, target)) {return;}
+              const next = { ...sceneRef.current, camera: { ...previous, position, target, projection, zoom } };
+              sceneRef.current = next;
+              setScene(next);
+            };
+            if (cameraCommitTimerRef.current !== undefined) {window.clearTimeout(cameraCommitTimerRef.current); cameraCommitTimerRef.current = undefined;}
+            if (settled) {commitCamera();}
+            else {cameraCommitTimerRef.current = window.setTimeout(commitCamera, 220);}
           },
           onPortSnap: (candidate) => {
             if (!candidate) {setPortSnapMessage(''); return;}
@@ -1648,7 +1728,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
         <span aria-hidden="true" style={{ flex: '1 1 16px', minWidth: 16 }} />
         {editMode && <>
           <details data-vision3d-top-menu="true" onToggle={(event) => handleTopMenuToggle(event.currentTarget)} style={ui.menu}><summary>Arquivo</summary><div data-vision3d-menu-popover="true" style={ui.menuPopover}>
-            {draftStatus !== 'none' && <p role="status" style={ui.menuHint}>{draftStatus === 'local' ? 'Rascunho local: ainda não confirmado pelo servidor.' : draftStatus === 'conflict' ? 'Conflito: a versão contextual do servidor mudou. O rascunho foi preservado para recuperação.' : draftStatus === 'recovery' ? 'Rascunho legado sem contexto identificado; não foi aplicado ao dashboard aberto.' : 'Falha no rascunho local. Exporte antes de continuar.'}</p>}
+            {draftStatus !== 'none' && <p role="status" style={ui.menuHint}>{draftStatus === 'local' ? 'Rascunho local: ainda não confirmado pelo servidor.' : draftStatus === 'conflict' ? 'Conflito: a versão contextual do servidor mudou. O rascunho foi preservado para recuperação.' : draftStatus === 'recovery' ? 'Rascunho fora do contexto ativo; não foi aplicado e está disponível para recuperação.' : 'Falha no rascunho local. Exporte antes de continuar.'}</p>}
             {recoveryProject && <><button type="button" style={ui.menuAction} onClick={exportRecoveryProject}>Exportar rascunho recuperado</button><button type="button" style={ui.menuAction} onClick={useRecoveryProject}>Usar rascunho local</button>{serverProjectRef.current && <button type="button" style={ui.menuAction} onClick={discardRecoveryProject}>Manter versão do servidor</button>}</>}
             {invalidDraftRaw && <button type="button" style={ui.menuAction} onClick={exportInvalidDraft}>Exportar rascunho inválido preservado</button>}
             <label style={ui.field}>Cenário demonstrativo<select aria-label="Cenário demonstrativo" style={ui.input} value={selectedExampleId} onChange={(event) => setSelectedExampleId(event.currentTarget.value as SceneExampleId)}>{SCENE_EXAMPLES.map((example) => <option key={example.id} value={example.id}>{example.label}</option>)}</select></label>

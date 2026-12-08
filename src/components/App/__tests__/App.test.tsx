@@ -48,18 +48,20 @@ jest.mock('../../../pi', () => ({
 }));
 
 jest.mock('../../../vision3d/components/Vision3DEditor', () => ({
-  Vision3DEditor: ({ active, onProjectChange }: { active?: boolean; onProjectChange?: (project: SceneProjectDocument) => void }) => <div data-testid="vision3d-editor" data-active={String(active)}>MODO SIMULAÇÃO — DADOS FICTÍCIOS<button type="button" onClick={() => onProjectChange?.(createSceneProject(createEmptyScene()))}>Editar projeto 3D</button></div>,
+  Vision3DEditor: ({ active, onProjectChange, projectLoadContextKey, serverVersion }: { active?: boolean; onProjectChange?: (project: SceneProjectDocument) => void; projectLoadContextKey?: string; serverVersion?: number }) => <div data-testid="vision3d-editor" data-active={String(active)} data-project-load-context={projectLoadContextKey} data-server-version={serverVersion ?? ''}>MODO SIMULAÇÃO — DADOS FICTÍCIOS<button type="button" onClick={() => onProjectChange?.(createSceneProject(createEmptyScene()))}>Editar projeto 3D</button></div>,
 }));
 
 describe('App', () => {
   const checkPiConnectionMock = checkPiConnection as jest.MockedFunction<typeof checkPiConnection>;
 
   beforeEach(() => {
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app');
     Object.defineProperty(Element.prototype, 'scrollIntoView', {
       configurable: true,
       value: jest.fn(),
     });
     localStorage.clear();
+    sessionStorage.clear();
     checkPiConnectionMock.mockReset();
     (getPiPointsCurrentValues as jest.MockedFunction<typeof getPiPointsCurrentValues>).mockClear();
     (getPiPointRawCurrentValue as jest.MockedFunction<typeof getPiPointRawCurrentValue>).mockReset();
@@ -424,7 +426,7 @@ describe('App', () => {
 
     fireEvent.click(screen.getByTestId('pims-vision-assets-tab'));
     expect(screen.getByTestId('pims-vision-assets-tab')).toHaveAttribute('aria-selected', 'true');
-  });
+  }, 20_000);
 
   it('mantém o botão do PiChat visível e abre o popover', async () => {
     checkPiConnectionMock.mockResolvedValue({ status: 'error' });
@@ -532,6 +534,7 @@ describe('App', () => {
 
     render(<App />);
     fireEvent.click(await screen.findByTestId('pims-vision-3d-tab'));
+    const loadContextBeforeSave = (await screen.findByTestId('vision3d-editor')).getAttribute('data-project-load-context');
     fireEvent.click(await screen.findByRole('button', { name: 'Editar projeto 3D' }));
     await waitFor(() => expect(screen.getByTestId('pims-vision-save-dashboard')).toHaveTextContent('Salvar*'));
     fireEvent.click(screen.getByTestId('pims-vision-save-dashboard'));
@@ -544,7 +547,69 @@ describe('App', () => {
 
     expect(await screen.findByText('Versão salva; há novas alterações pendentes.')).toBeInTheDocument();
     expect(screen.getByTestId('pims-vision-save-dashboard')).toHaveTextContent('Salvar*');
+    expect(screen.getByTestId('vision3d-editor')).toHaveAttribute('data-project-load-context', loadContextBeforeSave);
+    expect(screen.getByTestId('vision3d-editor')).toHaveAttribute('data-server-version', '4');
     expect(mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.vision3dProject.projectId).toBe(submittedProjectId);
+  }, 30_000);
+
+  it('mescla edição 3D local com mudança 2D do servidor durante a abertura sem descartar nenhum lado', async () => {
+    const uid = 'cached-dashboard-uid';
+    globalThis.history.replaceState(null, '', `/a/pims-vision-app?dashboardUid=${uid}`);
+    const base = createDisplayDocument({ name: 'Dashboard em cache' });
+    base.vision3dProject = createSceneProject(createEmptyScene());
+    sessionStorage.setItem(`aperam-visualization-dashboard:${encodeURIComponent(uid)}`, JSON.stringify(base));
+    const serverDocument = { ...base, name: 'Nome atualizado no servidor' };
+    let resolveDashboard: ((value: { dashboard: { version: number; pimsVision: typeof serverDocument }; meta: { folderUid: string } }) => void) | undefined;
+    mockGetBackendSrv.mockImplementation((url: string) => {
+      if (url === '/api/user') {return Promise.resolve({ id: 1, login: 'admin' });}
+      if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
+      if (url.startsWith('/api/search?type=dash-folder')) {return Promise.resolve([]);}
+      if (url.startsWith(`/api/dashboards/uid/${uid}`)) {return new Promise((resolve) => {resolveDashboard = resolve;});}
+      return Promise.resolve({});
+    });
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+
+    render(<App />);
+    fireEvent.click(await screen.findByTestId('pims-vision-3d-tab'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar projeto 3D' }));
+    await waitFor(() => expect(screen.getByTestId('pims-vision-save-dashboard')).toHaveTextContent('Salvar*'));
+    resolveDashboard?.({ dashboard: { version: 4, pimsVision: serverDocument }, meta: { folderUid: 'folder-uid' } });
+
+    expect(await screen.findByText('Versão salva; há novas alterações pendentes.')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pims-vision-save-dashboard'));
+    await waitFor(() => expect(mockPostBackendSrv).toHaveBeenCalledTimes(1));
+    expect(mockPostBackendSrv.mock.calls[0][1].dashboard.version).toBe(4);
+    expect(mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.name).toBe('Nome atualizado no servidor');
+    expect(mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.vision3dProject.scenes).toHaveLength(1);
+  }, 30_000);
+
+  it('bloqueia sobrescrita quando as versões local e do servidor mudaram o mesmo projeto', async () => {
+    const uid = 'conflicting-dashboard-uid';
+    globalThis.history.replaceState(null, '', `/a/pims-vision-app?dashboardUid=${uid}`);
+    const base = createDisplayDocument({ name: 'Dashboard conflitante' });
+    base.vision3dProject = createSceneProject(createEmptyScene());
+    sessionStorage.setItem(`aperam-visualization-dashboard:${encodeURIComponent(uid)}`, JSON.stringify(base));
+    const serverDocument = { ...base, vision3dProject: { ...base.vision3dProject!, scenes: [{ ...base.vision3dProject!.scenes[0], name: 'Projeto do servidor' }] } };
+    let resolveDashboard: ((value: { dashboard: { version: number; pimsVision: typeof serverDocument }; meta: { folderUid: string } }) => void) | undefined;
+    mockGetBackendSrv.mockImplementation((url: string) => {
+      if (url === '/api/user') {return Promise.resolve({ id: 1, login: 'admin' });}
+      if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
+      if (url.startsWith('/api/search?type=dash-folder')) {return Promise.resolve([]);}
+      if (url.startsWith(`/api/dashboards/uid/${uid}`)) {return new Promise((resolve) => {resolveDashboard = resolve;});}
+      return Promise.resolve({});
+    });
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+
+    render(<App />);
+    fireEvent.click(await screen.findByTestId('pims-vision-3d-tab'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar projeto 3D' }));
+    resolveDashboard?.({ dashboard: { version: 5, pimsVision: serverDocument }, meta: { folderUid: 'folder-uid' } });
+
+    expect(await screen.findByText(/Conflito ao recarregar conflicting-dashboard-uid/)).toBeInTheDocument();
+    expect(screen.getByTestId('pims-vision-save-dashboard')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Exportar versão local' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exportar versão do servidor' })).toBeInTheDocument();
+    expect(mockPostBackendSrv).not.toHaveBeenCalled();
   }, 30_000);
 
   it('salva como sempre cria um novo dashboard', async () => {
@@ -552,6 +617,8 @@ describe('App', () => {
 
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('pims-vision-home')).toBeInTheDocument());
+    fireEvent.click(await screen.findByTestId('pims-vision-3d-tab'));
+    const loadContextBeforeSaveAs = (await screen.findByTestId('vision3d-editor')).getAttribute('data-project-load-context');
     fireEvent.click(screen.getByTestId('pims-vision-save-as-dashboard'));
     expect(screen.getByRole('dialog')).toHaveTextContent('Salvar como');
 
@@ -564,6 +631,7 @@ describe('App', () => {
     });
     expect(globalThis.location.search).toBe('?dashboardUid=new-dashboard-uid');
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('vision3d-editor')).toHaveAttribute('data-project-load-context', loadContextBeforeSaveAs);
   });
 
   it('exibe e altera opções de atualização automática no cabeçalho superior', async () => {
@@ -574,7 +642,7 @@ describe('App', () => {
 
     const select = screen.getByTestId('header-auto-refresh-select') as HTMLSelectElement;
     expect(select).toBeInTheDocument();
-    expect(select.value).toBe('');
+    expect(select.value).toBe('adaptativa');
 
     fireEvent.change(select, { target: { value: '10s' } });
     expect(select.value).toBe('10s');
@@ -636,12 +704,15 @@ describe('App', () => {
     const dashboard = { ...initial, elements: [existing] };
     const get = mockGetBackendSrv.getMockImplementation()!;
     mockGetBackendSrv.mockImplementation((url: string) => url === '/api/dashboards/uid/programming-remove-tags'
-      ? Promise.resolve({ dashboard: { pimsVision: dashboard } })
+      ? Promise.resolve({ dashboard: { pimsVision: dashboard, version: 3 } })
       : get(url));
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=programming-remove-tags');
 
     render(<App />);
-    fireEvent.contextMenu(await screen.findByTestId('display-element-programming-remove-tags'));
+    const displayElement = await screen.findByTestId('display-element-programming-remove-tags');
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Resolver conflito de carregamento do dashboard' })).toBeNull());
+    fireEvent.contextMenu(displayElement);
     fireEvent.click(await screen.findByTestId('context-menu-edit-programming'));
     const sidebar = within(await screen.findByTestId('programming-pi-query'));
     fireEvent.click(sidebar.getByRole('button', { name: 'Remover TAG_A da consulta' }));

@@ -1,13 +1,14 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createEmptyScene, createSceneObject, type SceneObjectDocument } from '../scene/SceneDocument';
 import { serializeScene } from '../scene/SceneSerializer';
-import { createSceneProject, deserializeSceneProject, type CustomComponentDefinition } from '../scene/SceneProject';
+import { createSceneProject, deserializeSceneProject, serializeSceneProject, type CustomComponentDefinition, type SceneProjectDocument } from '../scene/SceneProject';
 import { getProjectDraftKey, serializeProjectDraftEnvelope } from '../scene/ProjectDraftPersistence';
 
 jest.setTimeout(30_000);
 
 let mockPlacement: SceneObjectDocument | undefined;
+let mockSceneEngineCallbacks: { onCamera: (position: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }, projection: 'perspective' | 'orthographic', zoom: number, settled?: boolean) => void } | undefined;
 const originalRequestAnimationFrame = window.requestAnimationFrame;
 const originalCancelAnimationFrame = window.cancelAnimationFrame;
 
@@ -23,7 +24,7 @@ jest.mock('../engine/SceneEngine', () => {
     startPlacement: jest.fn(), updatePlacementAt: jest.fn(), confirmPlacement: jest.fn(), cancelPlacement: jest.fn(),
     getWorldBounds: jest.fn(() => []), getOverlayPosition: jest.fn(), getPortOverlayPosition: jest.fn(),
   };
-  return { SceneEngine: { create: () => mockEngine }, __mockEngine: mockEngine };
+  return { SceneEngine: { create: (_host: unknown, _scene: unknown, callbacks: typeof mockSceneEngineCallbacks) => { mockSceneEngineCallbacks = callbacks; return mockEngine; } }, __mockEngine: mockEngine };
 });
 jest.mock('../../pi/PiPointSearch', () => ({ PiPointSearch: () => null }));
 
@@ -38,9 +39,11 @@ const readSavedProject = () => {
 describe('Vision3DEditor construction interactions', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    localStorage.clear();
     window.requestAnimationFrame = jest.fn(() => 1) as unknown as typeof window.requestAnimationFrame;
     window.cancelAnimationFrame = jest.fn() as unknown as typeof window.cancelAnimationFrame;
     mockPlacement = undefined;
+    mockSceneEngineCallbacks = undefined;
     mockEngine.startPlacement.mockImplementation((document) => { mockPlacement = document; });
     mockEngine.updatePlacementAt.mockImplementation(() => ({ ...mockPlacement!, position: { x: 1, y: 0.4, z: 2 } }));
     mockEngine.confirmPlacement.mockImplementation(() => ({ ...mockPlacement!, position: { x: 1, y: 0.4, z: 2 } }));
@@ -135,6 +138,103 @@ describe('Vision3DEditor construction interactions', () => {
     await waitFor(() => expect(onProjectChange).toHaveBeenLastCalledWith(expect.objectContaining({ scenes: [expect.objectContaining({ name: 'Edição após conflito' })] })));
     expect(JSON.parse(localStorage.getItem(draftKey)!).project.scenes[0].name).toBe('Rascunho recuperável');
     expect(onProjectChange).toHaveBeenLastCalledWith(expect.objectContaining({ scenes: [expect.objectContaining({ name: 'Edição após conflito' })] }));
+  });
+
+  it('keeps edits made during a save when the server version confirms that save', async () => {
+    const serverScene = createEmptyScene(); serverScene.name = 'Cena confirmada';
+    const serverProject = createSceneProject(serverScene);
+    const context = 'save-session'; const uid = 'saved-dashboard';
+    const onProjectChange = jest.fn();
+    const view = render(<Vision3DEditor theme="dark" initialProject={serverProject} onProjectChange={onProjectChange} storageContextKey={context} dashboardUid={uid} serverVersion={3} />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByLabelText('Nome da cena'), { target: { value: 'Edição durante POST' } });
+    await waitFor(() => expect(onProjectChange).toHaveBeenLastCalledWith(expect.objectContaining({ scenes: [expect.objectContaining({ name: 'Edição durante POST' })] })));
+    fireEvent.click(screen.getByTitle(/Carcaça voluta/));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Desfazer' })).not.toBeDisabled());
+    const cameraPosition = { x: 9, y: 8, z: 11 };
+    act(() => mockSceneEngineCallbacks?.onCamera(cameraPosition, { x: 0, y: 0.7, z: 0 }, 'perspective', 1, true));
+    await waitFor(() => expect(onProjectChange.mock.calls[onProjectChange.mock.calls.length - 1][0].scenes[0].camera.position).toEqual(cameraPosition));
+
+    view.rerender(<Vision3DEditor theme="dark" initialProject={serverProject} onProjectChange={onProjectChange} storageContextKey={context} dashboardUid={uid} serverVersion={4} />);
+
+    await waitFor(() => expect(screen.getByLabelText('Nome da cena')).toHaveValue('Edição durante POST'));
+    expect(screen.queryByText(/Conflito: a versão contextual/)).not.toBeInTheDocument();
+    const draft = JSON.parse(localStorage.getItem(getProjectDraftKey(context, uid))!) as { baseServerVersion?: number; baseServerFingerprint?: string; project: SceneProjectDocument };
+    expect(draft.baseServerVersion).toBe(4);
+    expect(draft.baseServerFingerprint).toBe(serializeSceneProject(serverProject));
+    expect(draft.project.scenes[0].name).toBe('Edição durante POST');
+    expect(draft.project.scenes[0].objects).toHaveLength(1);
+    expect(draft.project.scenes[0].camera.position).toEqual(cameraPosition);
+    expect(screen.getByRole('button', { name: 'Desfazer' })).not.toBeDisabled();
+
+    const secondSavedProject = onProjectChange.mock.calls[onProjectChange.mock.calls.length - 1][0] as SceneProjectDocument;
+    view.rerender(<Vision3DEditor theme="dark" initialProject={secondSavedProject} onProjectChange={onProjectChange} storageContextKey={context} dashboardUid={uid} serverVersion={5} />);
+    await waitFor(() => expect(screen.getByLabelText('Nome da cena')).toHaveValue('Edição durante POST'));
+    const secondDraft = JSON.parse(localStorage.getItem(getProjectDraftKey(context, uid))!) as { baseServerVersion?: number; baseServerFingerprint?: string };
+    expect(secondDraft.baseServerVersion).toBe(5);
+    expect(secondDraft.baseServerFingerprint).toBe(serializeSceneProject(secondSavedProject));
+    expect(screen.queryByText(/Conflito: a versão contextual/)).not.toBeInTheDocument();
+  });
+
+  it('persists deliberate camera changes only when settled and ignores numeric jitter', async () => {
+    const project = createSceneProject(createEmptyScene());
+    const onProjectChange = jest.fn();
+    render(<Vision3DEditor theme="dark" initialProject={project} onProjectChange={onProjectChange} />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    await waitFor(() => expect(mockSceneEngineCallbacks?.onCamera).toBeDefined());
+    onProjectChange.mockClear();
+    const position = { x: 12, y: 8, z: 11 };
+    const target = { x: 0, y: 0.7, z: 0 };
+
+    act(() => mockSceneEngineCallbacks?.onCamera(position, target, 'perspective', 1, false));
+    expect(onProjectChange).not.toHaveBeenCalled();
+    act(() => mockSceneEngineCallbacks?.onCamera(position, target, 'perspective', 1, true));
+    await waitFor(() => expect(onProjectChange).toHaveBeenCalledTimes(1));
+    expect(onProjectChange.mock.calls[0][0].scenes[0].camera.position).toEqual(position);
+
+    act(() => mockSceneEngineCallbacks?.onCamera({ x: position.x + 0.00001, y: position.y, z: position.z }, target, 'perspective', 1, true));
+    expect(onProjectChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a draft already stored under a Save As destination', async () => {
+    const context = 'save-as-session';
+    const serverProject = createSceneProject(createEmptyScene());
+    const existingScene = createEmptyScene(); existingScene.name = 'Rascunho preexistente';
+    const existingProject = createSceneProject(existingScene);
+    const destinationKey = getProjectDraftKey(context, 'destination-dashboard');
+    const existingEnvelope = serializeProjectDraftEnvelope(existingProject, 2, serializeSceneProject(serverProject));
+    localStorage.setItem(destinationKey, existingEnvelope);
+    const view = render(<Vision3DEditor theme="dark" initialProject={serverProject} storageContextKey={context} dashboardUid="new" serverVersion={3} projectLoadContextKey="save-as-session" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByLabelText('Nome da cena'), { target: { value: 'Projeto atual' } });
+    await waitFor(() => expect(screen.getByLabelText('Nome da cena')).toHaveValue('Projeto atual'));
+    const savedServerProject = { ...serverProject, projectId: 'saved-as-project-id' };
+    view.rerender(<Vision3DEditor theme="dark" initialProject={savedServerProject} storageContextKey={context} dashboardUid="destination-dashboard" serverVersion={3} projectLoadContextKey="save-as-session" />);
+
+    expect(localStorage.getItem(destinationKey)).toBe(existingEnvelope);
+    expect(await screen.findByText(/Rascunho fora do contexto ativo/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Nome da cena')).toHaveValue('Projeto atual');
+    expect(Object.keys(localStorage).some((key) => key.startsWith(`${destinationKey}:save-as-recovery:`))).toBe(true);
+  });
+
+  it('clears placement collision notices and previews when switching scenes', async () => {
+    mockEngine.getPlacementOverlaps.mockReturnValue(['Célula industrial robotizada']);
+    render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    const equipment = await screen.findByTitle(/Carcaça voluta/);
+    const dataTransfer = { effectAllowed: '', types: [] as string[], data: new Map<string, string>(), setData(type: string, value: string) { this.types.push(type); this.data.set(type, value); }, getData(type: string) { return this.data.get(type) ?? ''; } };
+    fireEvent.dragStart(equipment, { dataTransfer });
+    fireEvent.dragOver(screen.getByRole('region', { name: 'Viewport 3D' }), { dataTransfer, clientX: 400, clientY: 300 });
+    expect(await screen.findByText(/Sobreposição AABB: 1/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Arquivo'));
+    fireEvent.click(screen.getByRole('button', { name: 'Nova cena vazia' }));
+
+    expect(screen.queryByText(/Sobreposição AABB/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Inserção bloqueada por sobreposição.*Célula industrial robotizada/)).not.toBeInTheDocument();
+    expect(mockEngine.cancelPlacement).toHaveBeenCalled();
   });
 
   it('edits custom subpart local transforms and material properties from the inspector', async () => {
