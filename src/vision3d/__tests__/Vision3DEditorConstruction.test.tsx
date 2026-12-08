@@ -2,7 +2,8 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createEmptyScene, createSceneObject, type SceneObjectDocument } from '../scene/SceneDocument';
 import { serializeScene } from '../scene/SceneSerializer';
-import { createSceneProject, deserializeSceneProject } from '../scene/SceneProject';
+import { createSceneProject, deserializeSceneProject, type CustomComponentDefinition } from '../scene/SceneProject';
+import { getProjectDraftKey, serializeProjectDraftEnvelope } from '../scene/ProjectDraftPersistence';
 
 jest.setTimeout(30_000);
 
@@ -91,6 +92,49 @@ describe('Vision3DEditor construction interactions', () => {
     expect(screen.queryByRole('region', { name: 'Editor de conexões' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Editor de tubulações' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Velocidade da linha')).not.toBeInTheDocument();
+  });
+
+  it('separates native, custom, and favorite library entries and persists custom favorites', async () => {
+    const model = { version: 1 as const, name: 'Pórtico', nodes: [{ id: 'beam', kind: 'mesh' as const, name: 'Viga', parentId: 'root', position: { x: 0, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, visible: true, geometry: { kind: 'box' as const, width: 2, height: 0.2, depth: 0.2 }, material: { color: '#718797', metalness: 0.4, roughness: 0.5, opacity: 1 } }] };
+    const component: CustomComponentDefinition = { id: 'component-portal', name: 'Pórtico teste', description: 'Estrutura de teste', category: 'Estruturas', version: 1, source: '', definition: model };
+    const project = { ...createSceneProject(createEmptyScene()), components: [component] };
+    render(<Vision3DEditor theme="dark" initialProject={project} />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Nativos' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Inserir componente Pórtico teste' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Personalizados' }));
+    expect(await screen.findByRole('button', { name: 'Inserir componente Pórtico teste' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar aos favoritos: Pórtico teste' }));
+    const scopedDraftKey = getProjectDraftKey('context-unavailable');
+    await waitFor(() => {
+      const savedDraft = JSON.parse(localStorage.getItem(scopedDraftKey) ?? '{}') as { project?: unknown };
+      expect(deserializeSceneProject(JSON.stringify(savedDraft.project)).components[0].favorite).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Favoritos' }));
+    expect(screen.getByRole('button', { name: 'Inserir componente Pórtico teste' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Nativos' }));
+    expect(screen.queryByRole('button', { name: 'Inserir componente Pórtico teste' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('vision3d-equipment-grid')).toBeInTheDocument();
+  });
+
+  it('keeps a contextual conflict draft intact while forwarding edits of the server scene to the host document', async () => {
+    const serverScene = createEmptyScene(); serverScene.name = 'Versão servidor';
+    const serverProject = createSceneProject(serverScene);
+    const staleProject = { ...serverProject, scenes: [{ ...serverScene, name: 'Rascunho recuperável' }] };
+    const context = 'org-1-user-2'; const uid = 'dashboard-test';
+    const draftKey = getProjectDraftKey(context, uid);
+    localStorage.setItem(draftKey, serializeProjectDraftEnvelope(staleProject, 4, 'different-server-baseline'));
+    const onProjectChange = jest.fn();
+
+    render(<Vision3DEditor theme="dark" initialProject={serverProject} onProjectChange={onProjectChange} storageContextKey={context} dashboardUid={uid} serverVersion={5} />);
+    await waitFor(() => expect(screen.getByText(/Conflito: a versão contextual/)).toBeInTheDocument());
+    const sceneName = screen.getByLabelText('Nome da cena');
+    fireEvent.change(sceneName, { target: { value: 'Edição após conflito' } });
+    await waitFor(() => expect(onProjectChange).toHaveBeenLastCalledWith(expect.objectContaining({ scenes: [expect.objectContaining({ name: 'Edição após conflito' })] })));
+    expect(JSON.parse(localStorage.getItem(draftKey)!).project.scenes[0].name).toBe('Rascunho recuperável');
+    expect(onProjectChange).toHaveBeenLastCalledWith(expect.objectContaining({ scenes: [expect.objectContaining({ name: 'Edição após conflito' })] }));
   });
 
   it('edits custom subpart local transforms and material properties from the inspector', async () => {

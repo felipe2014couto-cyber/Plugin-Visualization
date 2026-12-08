@@ -23,6 +23,7 @@ import { alignByBounds, distributeByBounds, duplicateSceneObjectsAt, type EditAx
 import { getScenePivot, transformSceneObjects, type SceneTransformOperation } from '../scene/ScenePrecisionTools';
 import { createSceneProject, deserializeSceneProject, SCENE_PROJECT_LIMITS, serializeSceneProject, validateSceneProject, type CustomComponentDefinition, type SceneProjectDocument } from '../scene/SceneProject';
 import { getSceneObjectPorts } from '../scene/ScenePorts';
+import { getProjectDraftKey, resolveProjectDraft, serializeProjectDraftEnvelope, type BrowserProjectDraft, type ProjectDraftStatus } from '../scene/ProjectDraftPersistence';
 
 const Programming3DPanel = React.lazy(() => import('../programming/Programming3DPanel').then((module) => ({ default: module.Programming3DPanel })));
 
@@ -110,26 +111,11 @@ interface Props {
   active?: boolean;
   initialProject?: SceneProjectDocument;
   onProjectChange?: (project: SceneProjectDocument) => void;
-  onDraftStatusChange?: (status: 'none' | 'local' | 'conflict' | 'error') => void;
+  onDraftStatusChange?: (status: ProjectDraftStatus) => void;
   storageContextKey?: string;
   dashboardUid?: string;
   serverVersion?: number;
   saving?: boolean;
-}
-
-const PROJECT_DRAFT_PREFIX = 'aperam-visualization-3d-draft:';
-
-interface BrowserProjectDraft {
-  project?: SceneProjectDocument;
-  baseServerVersion?: number;
-  baseServerFingerprint?: string;
-  legacy: boolean;
-  invalid?: boolean;
-  invalidRaw?: string;
-}
-
-function getProjectDraftKey(context: string, dashboardUid?: string): string {
-  return `${PROJECT_DRAFT_PREFIX}${encodeURIComponent(`${context}:${dashboardUid ?? 'new'}`)}`;
 }
 
 const loadInitialProject = (serverProject: SceneProjectDocument | undefined, storageKey: string): SceneProjectDocument => {
@@ -156,7 +142,7 @@ function readBrowserProjectDraft(storageKey: string): BrowserProjectDraft | unde
         project: deserializeSceneProject(JSON.stringify(parsed.project)),
         ...(typeof parsed.baseServerVersion === 'number' ? { baseServerVersion: parsed.baseServerVersion } : {}),
         ...(typeof parsed.baseServerFingerprint === 'string' ? { baseServerFingerprint: parsed.baseServerFingerprint } : {}),
-        legacy: false,
+        legacy,
       };
     }
     return { project: deserializeSceneProject(raw), legacy };
@@ -175,7 +161,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const projectInitial = useRef<SceneProjectDocument>();
   if (!projectInitial.current) {projectInitial.current = loadInitialProject(serverProject, storageKey);}
   const [project, setProject] = useState<SceneProjectDocument>(projectInitial.current);
-  const [draftStatus, setDraftStatus] = useState<'none' | 'local' | 'conflict' | 'error'>('none');
+  const [draftStatus, setDraftStatus] = useState<ProjectDraftStatus>('none');
   const [recoveryProject, setRecoveryProject] = useState<SceneProjectDocument>();
   const [invalidDraftRaw, setInvalidDraftRaw] = useState<string>();
   const localDraftConflictRef = useRef(false);
@@ -232,13 +218,13 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const [bindingField, setBindingField] = useState('lineSpeed');
   const [equipmentSearch, setEquipmentSearch] = useState('');
   const [selectedExampleId, setSelectedExampleId] = useState<SceneExampleId>('steel');
-  const [equipmentCategory, setEquipmentCategory] = useState<EquipmentCategory | 'custom' | 'all'>('all');
+  const [equipmentCategory, setEquipmentCategory] = useState<EquipmentCategory | 'all'>('all');
+  const [libraryTab, setLibraryTab] = useState<'native' | 'custom' | 'favorites'>('native');
   const [connectionFrom, setConnectionFrom] = useState('');
   const [connectionTo, setConnectionTo] = useState('');
   const [alignmentPreview, setAlignmentPreview] = useState<{ from: [string, string]; to: [string, string]; result: PortAlignmentResult }>();
   const [editingConnectionId, setEditingConnectionId] = useState<string>();
   const [favorites, setFavorites] = useState<EquipmentType[]>(() => { try { return JSON.parse(localStorage.getItem('pims-vision-3d-favorites') ?? '[]') as EquipmentType[]; } catch { return []; } });
-  const [showFavorites, setShowFavorites] = useState(false);
   const [message, setMessage] = useState('');
   const [mode, setMode] = useState<TransformMode>('translate');
   const [editMode, setEditMode] = useState(true);
@@ -471,28 +457,18 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     skipProjectWriteRef.current = true;
     const server = serverProjectRef.current;
     const localDraft = readBrowserProjectDraft(storageKey);
-    let nextProject = server ? deserializeSceneProject(JSON.stringify(server)) : localDraft?.project ?? projectRef.current;
-    let nextStatus: 'none' | 'local' | 'conflict' | 'error' = localDraft?.invalid ? 'error' : server ? 'none' : localDraft?.project ? 'local' : 'none';
+    const resolution = resolveProjectDraft(server, localDraft, serverVersion);
+    const nextProject = resolution.project ?? projectRef.current;
     if (localDraft?.invalid) {setInvalidDraftRaw(localDraft.invalidRaw); setMessage('O rascunho armazenado está inválido e foi preservado no navegador; ele não foi aplicado à cena.');}
-    let conflict = false;
-    if (server && localDraft?.project) {
-      const serverFingerprint = serializeSceneProject(server);
-      const localFingerprint = serializeSceneProject(localDraft.project);
-      if (serverFingerprint === localFingerprint) {nextStatus = 'none';}
-      else if (localDraft.baseServerVersion === serverVersion && localDraft.baseServerFingerprint === serverFingerprint) {
-        nextProject = localDraft.project; nextStatus = 'local';
-      } else {setRecoveryProject(localDraft.project); nextStatus = 'conflict'; conflict = true;}
-    } else if (!server && localDraft?.legacy && localDraft.project) {
-      setRecoveryProject(localDraft.project); nextStatus = 'local';
-    }
-    localDraftConflictRef.current = conflict;
+    setRecoveryProject(resolution.recoveryProject);
+    localDraftConflictRef.current = resolution.conflict;
     invalidDraftBaselineRef.current = localDraft?.invalid ? serializeSceneProject(nextProject) : undefined;
     if (localDraft?.invalid) {localDraftConflictRef.current = true;}
-    setDraftStatus(nextStatus);
-    onDraftStatusChange?.(nextStatus);
+    setDraftStatus(resolution.status);
+    onDraftStatusChange?.(resolution.status);
     projectRef.current = nextProject; setProject(nextProject); setActiveSceneId(nextProject.activeSceneId);
     lastNotifiedProjectFingerprintRef.current = serializeSceneProject(nextProject);
-    if (localDraft?.project && (!server || serializeSceneProject(nextProject) !== serializeSceneProject(server))) {onProjectChange?.(nextProject);}
+    if (resolution.appliedDraft) {onProjectChange?.(nextProject);}
     const nextScene = nextProject.scenes.find((item) => item.id === nextProject.activeSceneId) ?? createDefaultScene();
     sceneRef.current = nextScene; setScene(nextScene);
     sceneHistoriesRef.current = new Map(nextProject.scenes.map((item) => [item.id, new SceneHistory(item)]));
@@ -504,15 +480,15 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     if (skipProjectWriteRef.current) {skipProjectWriteRef.current = false; return;}
     if (lastProjectLoadKeyRef.current !== projectLoadKey) {return;}
     const projectFingerprint = serializeSceneProject(project);
+    if (lastNotifiedProjectFingerprintRef.current !== projectFingerprint) {onProjectChange?.(project); lastNotifiedProjectFingerprintRef.current = projectFingerprint;}
     if (invalidDraftBaselineRef.current && invalidDraftBaselineRef.current !== projectFingerprint) {localDraftConflictRef.current = false;}
     if (localDraftConflictRef.current && invalidDraftBaselineRef.current === projectFingerprint) {return;}
     if (localDraftConflictRef.current) {return;}
-    if (lastNotifiedProjectFingerprintRef.current !== projectFingerprint) {onProjectChange?.(project); lastNotifiedProjectFingerprintRef.current = projectFingerprint;}
     try {
       const serializedProject = projectFingerprint;
       const serverFingerprint = serverProjectRef.current ? serializeSceneProject(serverProjectRef.current) : undefined;
       const isServerSaved = Boolean(serverFingerprint && serializedProject === serverFingerprint);
-      localStorage.setItem(storageKey, JSON.stringify({ draftVersion: 1, project, baseServerVersion: serverVersion, baseServerFingerprint: serverFingerprint, updatedAt: Date.now() }));
+      localStorage.setItem(storageKey, serializeProjectDraftEnvelope(project, serverVersion, serverFingerprint));
       const nextStatus = isServerSaved ? 'none' : 'local';
       setDraftStatus(nextStatus); onDraftStatusChange?.(nextStatus);
     } catch {
@@ -955,9 +931,14 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
 
   const duplicateComponentDefinition = (component: CustomComponentDefinition) => {
     if (projectRef.current.components.length >= SCENE_PROJECT_LIMITS.components) {setMessage('Limite de componentes atingido.'); return;}
-    const copy: CustomComponentDefinition = { ...component, id: `component-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, name: `${component.name} — cópia`, version: 1, definition: JSON.parse(JSON.stringify(component.definition)) as CustomModelDescription };
+    const copy: CustomComponentDefinition = { ...component, id: `component-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, name: `${component.name} — cópia`, version: 1, favorite: false, definition: JSON.parse(JSON.stringify(component.definition)) as CustomModelDescription };
     const next = { ...projectRef.current, components: [...projectRef.current.components, copy] };
     projectRef.current = next; setProject(next); setMessage(`Definição “${copy.name}” duplicada como v1 independente.`);
+  };
+
+  const toggleCustomComponentFavorite = (component: CustomComponentDefinition) => {
+    const next = { ...projectRef.current, components: projectRef.current.components.map((item) => item.id === component.id ? { ...item, favorite: !item.favorite } : item) };
+    projectRef.current = next; setProject(next);
   };
 
   const deleteComponentDefinition = (component: CustomComponentDefinition) => {
@@ -1180,10 +1161,18 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
 
   const discardRecoveryProject = () => {
     if (!recoveryProject || !window.confirm('Descartar somente a cópia recuperada em memória e manter o projeto servidor ativo? A cópia local no navegador não será apagada.')) {return;}
-    try {localStorage.setItem(`${storageKey}:recovery:${Date.now()}`, JSON.stringify({ draftVersion: 1, project: recoveryProject, updatedAt: Date.now() }));}
-    catch {setMessage('Não foi possível arquivar o rascunho recuperado. Exporte-o antes de continuar.'); return;}
-    localDraftConflictRef.current = false; setRecoveryProject(undefined); setDraftStatus('none');
-    setMessage('Projeto do servidor mantido. O rascunho recuperado foi arquivado separadamente e o original continua no navegador.');
+    try {
+      localStorage.setItem(`${storageKey}:recovery:${Date.now()}`, serializeProjectDraftEnvelope(recoveryProject));
+      const serverProject = serverProjectRef.current ? deserializeSceneProject(serializeSceneProject(serverProjectRef.current)) : projectSnapshot();
+      const serverFingerprint = serverProjectRef.current ? serializeSceneProject(serverProjectRef.current) : undefined;
+      localStorage.setItem(storageKey, serializeProjectDraftEnvelope(serverProject, serverVersion, serverFingerprint));
+      projectRef.current = serverProject; setProject(serverProject); setActiveSceneId(serverProject.activeSceneId);
+      const nextScene = serverProject.scenes.find((item) => item.id === serverProject.activeSceneId) ?? createDefaultScene();
+      sceneRef.current = nextScene; setScene(nextScene); engineRef.current?.setScene(nextScene);
+    } catch {setMessage('Não foi possível arquivar o rascunho recuperado. Exporte-o antes de continuar.'); return;}
+    localDraftConflictRef.current = false; setRecoveryProject(undefined); setDraftStatus('none'); onDraftStatusChange?.('none');
+    lastNotifiedProjectFingerprintRef.current = serializeSceneProject(projectRef.current);
+    setMessage('Versão do servidor mantida. O rascunho alternativo foi arquivado e a cópia original não foi apagada.');
   };
 
   const importProject = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1234,7 +1223,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
       const snapshot = projectSnapshot();
       const serializedProject = serializeSceneProject(snapshot);
       const baseServerFingerprint = serverProjectRef.current ? serializeSceneProject(serverProjectRef.current) : undefined;
-      localStorage.setItem(storageKey, JSON.stringify({ draftVersion: 1, project: snapshot, baseServerVersion: serverVersion, baseServerFingerprint, updatedAt: Date.now() }));
+      localStorage.setItem(storageKey, serializeProjectDraftEnvelope(snapshot, serverVersion, baseServerFingerprint));
       projectRef.current = snapshot; setProject(snapshot);
       setDraftStatus(serverProjectRef.current && serializedProject === baseServerFingerprint ? 'none' : 'local');
       setMessage('Rascunho local atualizado. Use Salvar no cabeçalho para persistir o projeto no Grafana; exporte JSON para backup.');
@@ -1495,9 +1484,9 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
       return next;
     });
   };
-  const filteredEquipment = equipmentCategory === 'custom' ? [] : filterEquipmentDefinitions(equipmentSearch, equipmentCategory, showFavorites ? favorites : undefined);
-  const filteredComponents = equipmentCategory === 'custom' || equipmentCategory === 'all'
-    ? project.components.filter((component) => (!showFavorites) && `${component.name} ${component.description}`.toLocaleLowerCase().includes(equipmentSearch.toLocaleLowerCase()))
+  const filteredEquipment = libraryTab === 'custom' ? [] : filterEquipmentDefinitions(equipmentSearch, libraryTab === 'favorites' ? 'all' : equipmentCategory, libraryTab === 'favorites' ? favorites : undefined);
+  const filteredComponents = libraryTab === 'custom' || libraryTab === 'favorites'
+    ? project.components.filter((component) => (libraryTab !== 'favorites' || component.favorite === true) && `${component.name} ${component.description} ${component.category}`.toLocaleLowerCase().includes(equipmentSearch.toLocaleLowerCase()))
     : [];
 
   useEffect(() => {
@@ -1645,7 +1634,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
         <strong style={{ color: dark ? '#e4edf3' : '#293c48', fontSize: 14, whiteSpace: 'nowrap' }}>Visão 3D</strong>
         {!compact && leftCollapsed && <button type="button" style={ui.iconButton} title="Expandir biblioteca" aria-label="Expandir painel esquerdo" onClick={() => setLeftCollapsed(false)}>◧</button>}
         {!compact && rightCollapsed && <button type="button" style={ui.iconButton} title="Expandir inspetor" aria-label="Expandir painel direito" onClick={() => setRightCollapsed(false)}>◨</button>}
-        {editMode && <input aria-label="Nome da cena" style={{ ...ui.input, width: 170, flex: '0 1 170px' }} maxLength={120} value={scene.name} onChange={(event) => setScene((current) => ({ ...current, name: event.currentTarget.value }))} />}
+        {editMode && <input aria-label="Nome da cena" style={{ ...ui.input, width: 170, flex: '0 1 170px' }} maxLength={120} value={scene.name} onChange={(event) => {const name = event.currentTarget.value; setScene((current) => ({ ...current, name }));}} />}
         <div role="group" aria-label="Modo do editor 3D" style={ui.modeGroup}>
           <button type="button" style={ui.modeButton(editMode && !showProgramming)} aria-pressed={editMode && !showProgramming} onClick={() => leaveProgrammingMode(true)}>Editor visual</button>
           <button type="button" style={ui.modeButton(showProgramming)} aria-pressed={showProgramming} onClick={enterProgrammingMode}>Código</button>
@@ -1659,8 +1648,8 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
         <span aria-hidden="true" style={{ flex: '1 1 16px', minWidth: 16 }} />
         {editMode && <>
           <details data-vision3d-top-menu="true" onToggle={(event) => handleTopMenuToggle(event.currentTarget)} style={ui.menu}><summary>Arquivo</summary><div data-vision3d-menu-popover="true" style={ui.menuPopover}>
-            {draftStatus !== 'none' && <p role="status" style={ui.menuHint}>{draftStatus === 'local' ? 'Rascunho local: ainda não confirmado pelo servidor.' : draftStatus === 'conflict' ? 'Conflito: o servidor mudou. O rascunho local foi preservado para recuperação.' : 'Falha no rascunho local. Exporte antes de continuar.'}</p>}
-            {recoveryProject && <><button type="button" style={ui.menuAction} onClick={exportRecoveryProject}>Exportar rascunho recuperado</button><button type="button" style={ui.menuAction} onClick={useRecoveryProject}>Usar rascunho local</button>{draftStatus === 'conflict' && <button type="button" style={ui.menuAction} onClick={discardRecoveryProject}>Manter versão do servidor</button>}</>}
+            {draftStatus !== 'none' && <p role="status" style={ui.menuHint}>{draftStatus === 'local' ? 'Rascunho local: ainda não confirmado pelo servidor.' : draftStatus === 'conflict' ? 'Conflito: a versão contextual do servidor mudou. O rascunho foi preservado para recuperação.' : draftStatus === 'recovery' ? 'Rascunho legado sem contexto identificado; não foi aplicado ao dashboard aberto.' : 'Falha no rascunho local. Exporte antes de continuar.'}</p>}
+            {recoveryProject && <><button type="button" style={ui.menuAction} onClick={exportRecoveryProject}>Exportar rascunho recuperado</button><button type="button" style={ui.menuAction} onClick={useRecoveryProject}>Usar rascunho local</button>{serverProjectRef.current && <button type="button" style={ui.menuAction} onClick={discardRecoveryProject}>Manter versão do servidor</button>}</>}
             {invalidDraftRaw && <button type="button" style={ui.menuAction} onClick={exportInvalidDraft}>Exportar rascunho inválido preservado</button>}
             <label style={ui.field}>Cenário demonstrativo<select aria-label="Cenário demonstrativo" style={ui.input} value={selectedExampleId} onChange={(event) => setSelectedExampleId(event.currentTarget.value as SceneExampleId)}>{SCENE_EXAMPLES.map((example) => <option key={example.id} value={example.id}>{example.label}</option>)}</select></label>
             <button type="button" style={ui.menuAction} onClick={() => createProjectScene('empty')}>Nova cena vazia</button>
@@ -1733,8 +1722,10 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
           <nav aria-label="Abas do painel esquerdo" style={{ display: 'flex', gap: 3, marginBottom: 10, minWidth: 0, overflow: 'hidden' }}>{([['library', 'Biblioteca'], ['scene', 'Cena'], ['layers', 'Camadas']] as const).map(([tab, label]) => <button key={tab} type="button" style={{ ...ui.button, flex: '1 1 0', minWidth: 0, padding: '5px 4px', fontSize: 10, whiteSpace: 'nowrap', borderColor: leftPanelTab === tab ? '#d82b91' : undefined }} aria-pressed={leftPanelTab === tab} onClick={() => setLeftPanelTab(tab)}>{label}</button>)}</nav>
           <div style={{ display: leftPanelTab === 'library' ? 'block' : 'none' }}>
           <label style={ui.field}>Pesquisar equipamentos<input aria-label="Pesquisar equipamentos" value={equipmentSearch} onChange={(event) => setEquipmentSearch(event.currentTarget.value)} style={ui.input} placeholder="Nome ou descrição" /></label>
-          <label style={ui.field}>Categoria<select aria-label="Categoria de equipamentos" style={{ ...ui.input, color: dark ? '#dce5ec' : '#1d2b36', backgroundColor: dark ? '#17232c' : '#ffffff', colorScheme: dark ? 'dark' : 'light' }} value={equipmentCategory} onChange={(event) => setEquipmentCategory(event.currentTarget.value as EquipmentCategory | 'custom' | 'all')}><option style={{ color: dark ? '#dce5ec' : '#1d2b36', backgroundColor: dark ? '#17232c' : '#ffffff' }} value="all">Todas</option><option style={{ color: dark ? '#dce5ec' : '#1d2b36', backgroundColor: dark ? '#17232c' : '#ffffff' }} value="custom">Personalizados</option>{EQUIPMENT_CATEGORIES.map((category) => <option style={{ color: dark ? '#dce5ec' : '#1d2b36', backgroundColor: dark ? '#17232c' : '#ffffff' }} key={category.id} value={category.id}>{category.label}</option>)}</select></label>
-          <button type="button" aria-pressed={showFavorites} style={ui.rowButton} onClick={() => setShowFavorites((current) => !current)}>★ Favoritos</button>
+          <nav aria-label="Filtros da biblioteca" style={{ display: 'flex', gap: 3, marginBottom: 8 }}>
+            {([['native', 'Nativos'], ['custom', 'Personalizados'], ['favorites', 'Favoritos']] as const).map(([tab, label]) => <button key={tab} type="button" style={{ ...ui.button, flex: '1 1 0', minWidth: 0, padding: '5px 3px', fontSize: 10, borderColor: libraryTab === tab ? '#d82b91' : undefined }} aria-pressed={libraryTab === tab} onClick={() => setLibraryTab(tab)}>{label}</button>)}
+          </nav>
+          {libraryTab === 'native' && <label style={ui.field}>Categoria<select aria-label="Categoria de equipamentos" style={{ ...ui.input, color: dark ? '#dce5ec' : '#1d2b36', backgroundColor: dark ? '#17232c' : '#ffffff', colorScheme: dark ? 'dark' : 'light' }} value={equipmentCategory} onChange={(event) => setEquipmentCategory(event.currentTarget.value as EquipmentCategory | 'all')}><option style={{ color: dark ? '#dce5ec' : '#1d2b36', backgroundColor: dark ? '#17232c' : '#ffffff' }} value="all">Todas</option>{EQUIPMENT_CATEGORIES.map((category) => <option style={{ color: dark ? '#dce5ec' : '#1d2b36', backgroundColor: dark ? '#17232c' : '#ffffff' }} key={category.id} value={category.id}>{category.label}</option>)}</select></label>}
           <div data-testid="vision3d-equipment-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 88px), 1fr))', gap: 5, minWidth: 0, overflowX: 'hidden' }}>
             {filteredEquipment.map((item) => <div key={item.type} style={{ position: 'relative', minWidth: 0, marginBottom: 3, border: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}`, borderRadius: 5 }}>
               <button type="button" draggable aria-label={`Inserir ${item.label}`} title={`${item.label} — ${item.description} · ${item.animations.join(', ') || 'sem animações'} · ${item.ports?.length ?? 0} portas · arraste ou clique para inserir`} onDragStart={(event) => beginEquipmentDrag(event, item.type)} onDragEnd={() => {if (placementCoordinates) {engineRef.current?.cancelPlacement(); setPlacementCoordinates(undefined);}}} style={{ ...ui.rowButton, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: '24px auto', justifyItems: 'center', textAlign: 'center', alignItems: 'center', gap: 1, minWidth: 0, minHeight: 54, margin: 0, padding: '20px 3px 3px' }} onClick={() => addEquipment(item.type)}>
@@ -1744,15 +1735,17 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
               <button type="button" aria-label={`${favorites.includes(item.type) ? 'Remover dos' : 'Adicionar aos'} favoritos: ${item.label}`} title="Favorito" style={{ ...ui.button, position: 'absolute', top: 2, right: 2, width: 18, height: 18, display: 'grid', placeItems: 'center', margin: 0, padding: 0, border: 0, fontSize: 11, background: 'transparent' }} onClick={() => toggleFavorite(item.type)}>{favorites.includes(item.type) ? '★' : '☆'}</button>
             </div>)}
           </div>
-          {(equipmentCategory === 'custom' || equipmentCategory === 'all') && <section aria-label="Biblioteca personalizada" style={{ marginTop: 10, borderTop: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, paddingTop: 8 }}>
+          {(libraryTab === 'custom' || libraryTab === 'favorites') && <section aria-label="Biblioteca personalizada" style={{ marginTop: 10, borderTop: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, paddingTop: 8 }}>
             <strong style={{ display: 'block', marginBottom: 6 }}>Biblioteca personalizada · {project.components.length}</strong>
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               <button type="button" style={ui.button} disabled={!selected?.customModel} onClick={saveSelectedAsComponent}>Salvar seleção</button>
-              <button type="button" style={ui.button} onClick={() => componentImportRef.current?.click()}>Importar definição</button>
+              <button type="button" style={ui.button} onClick={() => {setLibraryTab('custom'); enterProgrammingMode();}}>Criar componente por código</button>
+              <button type="button" style={ui.button} onClick={() => componentImportRef.current?.click()}>Importar componente</button>
             </div>
             <input ref={componentImportRef} type="file" accept="application/json,.json" hidden aria-label="Importar componente personalizado" onChange={importComponentDefinition} />
             {filteredComponents.map((component) => <div key={component.id} style={{ position: 'relative', marginTop: 6, padding: 6, border: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}`, borderRadius: 5 }}>
               <button type="button" draggable aria-label={`Inserir componente ${component.name}`} title={`${component.description} · v${component.version} · código armazenado sem execução`} style={{ ...ui.rowButton, display: 'flex', alignItems: 'center', gap: 7, width: '100%', textAlign: 'left', margin: 0, padding: '3px 2px' }} onClick={() => insertCustomComponent(component)} onDragStart={(event) => beginCustomComponentDrag(event, component)} onDragEnd={() => {if (placementCoordinates) {engineRef.current?.cancelPlacement(); setPlacementCoordinates(undefined);}}}><CustomComponentThumbnail definition={component.definition} /><span style={{ minWidth: 0 }}><strong>{component.name}</strong><small style={{ display: 'block', opacity: .75 }}>v{component.version} · {component.description || component.category}</small></span></button>
+              <button type="button" style={ui.button} aria-label={`${component.favorite ? 'Remover dos' : 'Adicionar aos'} favoritos: ${component.name}`} aria-pressed={component.favorite === true} onClick={() => toggleCustomComponentFavorite(component)}>{component.favorite ? '★ Favorito' : '☆ Favorito'}</button>
               <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}><button type="button" style={ui.button} onClick={() => duplicateComponentDefinition(component)}>Duplicar definição</button><button type="button" style={ui.button} onClick={() => editComponentMetadata(component)}>Editar metadados</button><button type="button" style={ui.button} disabled={!selected?.customModel} onClick={() => updateComponentFromSelection(component)}>Atualizar da seleção</button><button type="button" style={ui.button} onClick={() => exportComponentDefinition(component)}>Exportar</button><button type="button" style={ui.button} onClick={() => deleteComponentDefinition(component)}>Excluir definição</button></div>
             </div>)}
             {!project.components.length && <small>Nenhum componente salvo. Selecione um modelo procedural aplicado à cena para criar uma definição reutilizável.</small>}

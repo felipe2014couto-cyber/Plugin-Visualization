@@ -516,6 +516,37 @@ describe('App', () => {
     });
   }, 30_000);
 
+  it('preserva alterações 3D feitas enquanto o POST de salvamento está pendente', async () => {
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=current-dashboard-uid');
+    const document = createDisplayDocument({ name: 'Dashboard com edição concorrente' });
+    mockGetBackendSrv.mockImplementation((url: string) => {
+      if (url === '/api/user') {return Promise.resolve({ id: 1, login: 'admin' });}
+      if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
+      if (url.startsWith('/api/search?type=dash-folder')) {return Promise.resolve([]);}
+      if (url.startsWith('/api/dashboards/uid/current-dashboard-uid')) {return Promise.resolve({ dashboard: { version: 3, pimsVision: document }, meta: { folderUid: 'folder-uid' } });}
+      return Promise.resolve({});
+    });
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+    let resolveSave: ((value: { uid: string; url: string; version: number }) => void) | undefined;
+    mockPostBackendSrv.mockImplementation(() => new Promise((resolve) => {resolveSave = resolve;}));
+
+    render(<App />);
+    fireEvent.click(await screen.findByTestId('pims-vision-3d-tab'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar projeto 3D' }));
+    await waitFor(() => expect(screen.getByTestId('pims-vision-save-dashboard')).toHaveTextContent('Salvar*'));
+    fireEvent.click(screen.getByTestId('pims-vision-save-dashboard'));
+    await waitFor(() => expect(mockPostBackendSrv).toHaveBeenCalledTimes(1));
+    const submittedProjectId = mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.vision3dProject.projectId;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Editar projeto 3D' }));
+    await waitFor(() => expect(resolveSave).toBeDefined());
+    resolveSave?.({ uid: 'current-dashboard-uid', url: '/d/current-dashboard-uid', version: 4 });
+
+    expect(await screen.findByText('Versão salva; há novas alterações pendentes.')).toBeInTheDocument();
+    expect(screen.getByTestId('pims-vision-save-dashboard')).toHaveTextContent('Salvar*');
+    expect(mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.vision3dProject.projectId).toBe(submittedProjectId);
+  }, 30_000);
+
   it('salva como sempre cria um novo dashboard', async () => {
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
 

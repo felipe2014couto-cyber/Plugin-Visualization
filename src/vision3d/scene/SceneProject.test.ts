@@ -2,7 +2,7 @@ import { createEmptyScene, createSceneObject } from './SceneDocument';
 import { cloneSceneProjectForSaveAs, createSceneProject, deserializeSceneProject, serializeSceneProject, validateSceneProject, type CustomComponentDefinition } from './SceneProject';
 
 const model = { version: 1 as const, name: 'Pilar', nodes: [{ id: 'n1', kind: 'mesh' as const, name: 'Corpo', parentId: 'root', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, visible: true, geometry: { kind: 'box' as const, width: 1, height: 2, depth: 1 }, material: { color: '#718797', metalness: 0.5, roughness: 0.4, opacity: 1 } }] };
-const component: CustomComponentDefinition = { id: 'component-1', name: 'Pilar', description: 'Pilar estrutural', category: 'Estruturas', version: 1, source: 'model.scene("Pilar");', definition: model };
+const component: CustomComponentDefinition = { id: 'component-1', name: 'Pilar', description: 'Pilar estrutural', category: 'Estruturas', version: 1, favorite: true, source: 'model.scene("Pilar");', definition: model };
 
 describe('project document', () => {
   it('round trips multiple independent scenes and inert custom component definitions', () => {

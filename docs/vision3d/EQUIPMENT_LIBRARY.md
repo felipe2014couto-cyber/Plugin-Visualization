@@ -24,7 +24,7 @@ O catálogo completo planejado ainda não inclui todas as peças de infraestrutu
 
 ## Componentes personalizados
 
-Modelos procedurais validados podem ser salvos na biblioteca do projeto e inseridos como instâncias independentes. A miniatura vetorial é calculada a partir da descrição declarativa, sem manter um renderer WebGL por item. Cada instância guarda seus valores de parâmetros; alterar dimensões ou cor em uma instância não modifica as demais.
+Modelos procedurais validados podem ser salvos na biblioteca do projeto e inseridos como instâncias independentes. As abas Nativos, Personalizados e Favoritos mantêm a lista customizada acessível sem rolar todo o catálogo nativo. Favoritos de componentes fazem parte do projeto; favoritos nativos continuam preferências locais. A miniatura vetorial é calculada a partir da descrição declarativa, sem manter um renderer WebGL por item. Cada instância guarda seus valores de parâmetros; alterar dimensões ou cor em uma instância não modifica as demais.
 
 Descritores podem definir parâmetros numéricos ou de cor associados a propriedades permitidas de uma subparte, além de portas `fluid`, `shaft`, `material` ou `load` ligadas a um nó. Portas acompanham a transformação do nó e participam do snap e das conexões visuais. Ligações não executam comandos nem propagam propriedades físicas.
 

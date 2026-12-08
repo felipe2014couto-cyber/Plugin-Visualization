@@ -56,7 +56,8 @@ import {
   savePimsVisionDashboard,
   type GrafanaDashboardFolder,
 } from '../../grafana/dashboardPersistence';
-import { cloneSceneProjectForSaveAs, type SceneProjectDocument } from '../../vision3d/scene/SceneProject';
+import { cloneSceneProjectForSaveAs, serializeSceneProject, type SceneProjectDocument } from '../../vision3d/scene/SceneProject';
+import { getProjectDraftKey, serializeProjectDraftEnvelope } from '../../vision3d/scene/ProjectDraftPersistence';
 import { createDisplayShareLink } from '../../grafana/nativeShareLink';
 import { serializePersistableDocument } from './unsavedChanges';
 import { LibraryPanel } from '../Library/LibraryPanel';
@@ -313,10 +314,12 @@ export function App() {
   const initialDashboardUid = getDashboardUidFromLocation();
   const cachedDashboardDocument = initialDashboardUid ? getCachedDashboardDocument(initialDashboardUid) : undefined;
   const [document, setDocument] = useState(() => cachedDashboardDocument ?? createDisplayDocument({ name: 'Visualization' }));
+  const documentRef = useRef(document);
+  documentRef.current = document;
   const [serverProjectBaseline, setServerProjectBaseline] = useState<SceneProjectDocument | undefined>(() => cachedDashboardDocument?.vision3dProject);
   const [storageContext, setStorageContext] = useState('context-unavailable');
   const [dashboardVersion, setDashboardVersion] = useState<number | undefined>();
-  const [vision3DDraftStatus, setVision3DDraftStatus] = useState<'none' | 'local' | 'conflict' | 'error'>('none');
+  const [vision3DDraftStatus, setVision3DDraftStatus] = useState<'none' | 'local' | 'conflict' | 'recovery' | 'error'>('none');
   const [selectedElementIds, setSelectedElementIds] = useState<string[]>([]);
   const [piConnection, setPiConnection] = useState<PiConnectionState>({ status: 'checking' });
   const [selectedPiPoint, setSelectedPiPoint] = useState<PiPointSearchResult | null>(null);
@@ -590,7 +593,7 @@ export function App() {
     }
   }, [dashboardUid, sharingDisplay]);
 
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error' | 'conflict'>('idle');
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'saved-dirty' | 'error' | 'conflict'>('idle');
 
   const baselineDocumentFingerprintRef = useRef<string>(
     serializePersistableDocument(cachedDashboardDocument ?? document)
@@ -1031,20 +1034,22 @@ export function App() {
     }
 
     setSaveState('saving');
+    const capturedDocumentFingerprint = serializePersistableDocument(document);
     try {
       const documentToSave = {
         ...getDocumentWithProgrammingDraft(document, editingProgrammingElementId, programmingDraft),
         timeSelection: { startExpression, endExpression },
       };
       const saved = await savePimsVisionDashboard(documentToSave, dashboardUid, selectedFolderUid, dashboardVersion);
-      setDocument(documentToSave);
+      const changedDuringSave = serializePersistableDocument(documentRef.current) !== capturedDocumentFingerprint;
+      setDocument((current) => serializePersistableDocument(current) === capturedDocumentFingerprint ? documentToSave : current);
       setServerProjectBaseline(documentToSave.vision3dProject);
       setDashboardUid(saved.uid);
       setDashboardVersion(saved.version ?? (dashboardVersion === undefined ? undefined : dashboardVersion + 1));
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
       setDashboardLoadState('loaded');
-      setSaveState('saved');
+      setSaveState(changedDuringSave ? 'saved-dirty' : 'saved');
     } catch (error) {
       setSaveState(error instanceof DashboardWriteConflictError ? 'conflict' : 'error');
     }
@@ -1059,6 +1064,7 @@ export function App() {
     }
 
     setSaveState('saving');
+    const capturedDocumentFingerprint = serializePersistableDocument(document);
     try {
       if (await hasDashboardTitleConflict(title, saveFolderUid)) {
         setSaveValidationError('Já existe um dashboard com esse nome nesta pasta.');
@@ -1077,7 +1083,26 @@ export function App() {
         ...(documentWithDraft.vision3dProject ? { vision3dProject: cloneSceneProjectForSaveAs(documentWithDraft.vision3dProject) } : {}),
       };
       const saved = await savePimsVisionDashboard(documentToSave, undefined, saveFolderUid);
-      setDocument(documentToSave);
+      const latestDocument = documentRef.current;
+      const changedDuringSave = serializePersistableDocument(latestDocument) !== capturedDocumentFingerprint;
+      let documentAfterSave = documentToSave;
+      if (changedDuringSave) {
+        const savedProject = documentToSave.vision3dProject;
+        const latestProject = latestDocument.vision3dProject;
+        documentAfterSave = {
+          ...latestDocument,
+          id: documentToSave.id,
+          name: title,
+          ...(savedProject && latestProject ? { vision3dProject: { ...latestProject, projectId: savedProject.projectId } } : {}),
+        };
+        if (savedProject && documentAfterSave.vision3dProject && serializeSceneProject(savedProject) !== serializeSceneProject(documentAfterSave.vision3dProject)) {
+          try {
+            const draftKey = getProjectDraftKey(storageContext, saved.uid);
+            localStorage.setItem(draftKey, serializeProjectDraftEnvelope(documentAfterSave.vision3dProject, saved.version, serializeSceneProject(savedProject)));
+          } catch {setVision3DDraftStatus('error');}
+        }
+      }
+      setDocument((current) => serializePersistableDocument(current) === capturedDocumentFingerprint ? documentToSave : documentAfterSave);
       setServerProjectBaseline(documentToSave.vision3dProject);
       setDashboardUid(saved.uid);
       setDashboardVersion(saved.version);
@@ -1088,11 +1113,11 @@ export function App() {
       setIsSaveDialogOpen(false);
       setSaveValidationError('');
       updateDashboardUrl(saved.uid);
-      setSaveState('saved');
+      setSaveState(changedDuringSave ? 'saved-dirty' : 'saved');
     } catch (error) {
       setSaveState(error instanceof DashboardWriteConflictError ? 'conflict' : 'error');
     }
-  }, [document, editingProgrammingElementId, endExpression, programmingDraft, saveFolderUid, saveName, startExpression, updateDashboardUrl]);
+  }, [document, editingProgrammingElementId, endExpression, programmingDraft, saveFolderUid, saveName, startExpression, storageContext, updateDashboardUrl]);
 
   if (authenticationState !== 'authenticated') {
     const loginUrl = `/login?redirect=${encodeURIComponent(globalThis.location?.href ?? '')}`;
@@ -1364,10 +1389,10 @@ export function App() {
             </button>
             {saveState !== 'idle' && (
               <span className={saveState === 'error' ? styles.saveError : styles.saveStatus} role="status">
-                {saveState === 'saved' ? 'Salvo no Grafana' : saveState === 'error' ? 'Não foi possível salvar' : saveState === 'conflict' ? 'Conflito de versão. Recarregue antes de salvar.' : ''}
+                {saveState === 'saved' ? 'Salvo no Grafana' : saveState === 'saved-dirty' ? 'Versão salva; há novas alterações pendentes.' : saveState === 'error' ? 'Não foi possível salvar' : saveState === 'conflict' ? 'Conflito de versão. Recarregue antes de salvar.' : ''}
               </span>
             )}
-            {activeModule === 'vision3d' && vision3DDraftStatus !== 'none' && <span role="status" className={vision3DDraftStatus === 'error' || vision3DDraftStatus === 'conflict' ? styles.saveError : styles.saveStatus}>{vision3DDraftStatus === 'local' ? 'Rascunho local · não salvo no servidor' : vision3DDraftStatus === 'conflict' ? 'Conflito de rascunho · revisar no menu Arquivo' : 'Erro no salvamento local · exporte o projeto'}</span>}
+            {activeModule === 'vision3d' && vision3DDraftStatus !== 'none' && <span role="status" className={vision3DDraftStatus === 'error' || vision3DDraftStatus === 'conflict' ? styles.saveError : styles.saveStatus}>{vision3DDraftStatus === 'local' ? 'Rascunho local · não salvo no servidor' : vision3DDraftStatus === 'conflict' ? 'Conflito de versão do rascunho · revisar em Arquivo' : vision3DDraftStatus === 'recovery' ? 'Rascunho antigo disponível para recuperação em Arquivo' : 'Erro no salvamento local · exporte o projeto'}</span>}
           </div>
         </div>
       </header>}

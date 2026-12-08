@@ -11,6 +11,7 @@ export interface CustomComponentDefinition {
   description: string;
   category: string;
   version: number;
+  favorite?: boolean;
   source: string;
   definition: CustomModelDescription;
 }
@@ -55,6 +56,7 @@ export function validateSceneProject(value: unknown): value is SceneProjectDocum
     if (!record(item) || !boundedText(item.id, 120) || componentIds.has(item.id as string)
       || !boundedText(item.name, 120) || typeof item.description !== 'string' || item.description.length > 1000
       || !boundedText(item.category, 80) || !Number.isSafeInteger(item.version) || Number(item.version) < 1
+      || (item.favorite !== undefined && typeof item.favorite !== 'boolean')
       || typeof item.source !== 'string' || item.source.length > SCENE_PROJECT_LIMITS.sourceChars
       || !validateCustomModel(item.definition)) {return false;}
     componentIds.add(item.id as string);
