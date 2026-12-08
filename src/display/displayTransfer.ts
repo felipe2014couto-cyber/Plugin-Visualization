@@ -13,6 +13,7 @@ import {
   type ValueVisualOptions,
 } from './createValue';
 import type { DisplayDocument } from './displayDocument';
+import { deserializeSceneProject, serializeSceneProject } from '../vision3d/scene/SceneProject';
 import type { DisplayElement } from './displayElement';
 import type { PiPointBinding } from '../pi/piPointBinding';
 import { DEFAULT_TEXT_PROPERTIES, TEXT_TYPE } from './createText';
@@ -189,6 +190,11 @@ function portableDocument(input: unknown): DisplayDocument {
     ids.add(parsedElement.id);
     return parsedElement;
   });
+  let vision3dProject: DisplayDocument['vision3dProject'];
+  if (input.vision3dProject !== undefined) {
+    try {vision3dProject = deserializeSceneProject(JSON.stringify(input.vision3dProject)); serializeSceneProject(vision3dProject);}
+    catch {throw new DisplayImportError('Projeto 3D inválido ou acima dos limites permitidos.');}
+  }
   return {
     schemaVersion: DISPLAY_SCHEMA_VERSION,
     id: input.id,
@@ -196,6 +202,7 @@ function portableDocument(input: unknown): DisplayDocument {
     surface: { width: surface.width, height: surface.height, backgroundColor: surface.backgroundColor },
     elements,
     calculations: portableCalculations(input.calculations),
+    ...(vision3dProject ? { vision3dProject } : {}),
     ...(input.programming === undefined ? {} : { programming: portableProgrammingModule(input.programming) }),
   };
 }

@@ -3,6 +3,7 @@ import { COMMON_BINDING_PROPERTIES, EQUIPMENT_DEFINITIONS, EQUIPMENT_REGISTRY } 
 import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
 import { isEquipmentMaterialId } from '../equipment/MaterialLibrary';
 import { validateCustomModel } from '../programming/CustomModel';
+import { getSceneObjectPorts } from './ScenePorts';
 
 const EQUIPMENT_TYPES: EquipmentType[] = EQUIPMENT_DEFINITIONS.map((definition) => definition.type);
 const BINDING_PROPERTIES: SceneBindingProperty[] = [...new Set(EQUIPMENT_DEFINITIONS.flatMap((definition) => definition.bindings))];
@@ -88,7 +89,7 @@ function isGroup(value: unknown): value is SceneGroupDocument {
 function isEndpoint(value: unknown, objects: SceneObjectDocument[], diameter: number): boolean {
   if (!isRecord(value) || !isText(value.objectId) || !isText(value.portId)) {return false;}
   const object = objects.find((item) => item.id === value.objectId);
-  const port = object && EQUIPMENT_REGISTRY.get(object.type)?.ports?.find((item) => item.id === value.portId);
+  const port = object && getSceneObjectPorts(object).find((item) => item.id === value.portId);
   if (!port || port.kind !== 'fluid') {return false;}
   return Number.isFinite(diameter) && diameter > 0;
 }
@@ -199,8 +200,8 @@ function validateConnections(value: unknown, objects: SceneObjectDocument[]): va
     const leftObject = objectById.get(fromObjectId);
     const rightObject = objectById.get(toObjectId);
     if (!leftObject || !rightObject) {return false;}
-    const leftPort = EQUIPMENT_REGISTRY.get(leftObject.type)?.ports?.find((port) => port.id === fromPortId);
-    const rightPort = EQUIPMENT_REGISTRY.get(rightObject.type)?.ports?.find((port) => port.id === toPortId);
+    const leftPort = getSceneObjectPorts(leftObject).find((port) => port.id === fromPortId);
+    const rightPort = getSceneObjectPorts(rightObject).find((port) => port.id === toPortId);
     if (!leftPort || !rightPort || evaluatePortCompatibility(leftPort, rightPort).status === 'incompatible') {return false;}
     const endpoints = [`${fromObjectId}:${fromPortId}`, `${toObjectId}:${toPortId}`].sort();
     const pair = endpoints.join('|');

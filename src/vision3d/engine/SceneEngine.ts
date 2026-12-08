@@ -33,6 +33,8 @@ export interface EngineMetrics {
 
 export interface SceneEngineCallbacks {
   onSelect: (id: string | undefined) => void;
+  onCustomNodeSelect?: (objectId: string, nodeId: string) => void;
+  onCustomNodeTransform?: (objectId: string, nodeId: string, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number }, scale: { x: number; y: number; z: number }, commit: boolean) => void;
   onSelectionChange?: (ids: string[], primaryId: string | undefined) => void;
   onTransform: (id: string, position: SceneObjectDocument['position'], rotation: SceneObjectDocument['rotation'], scale: SceneObjectDocument['scale']) => void;
   onTransformBatch?: (transforms: Array<{ id: string; position: SceneObjectDocument['position']; rotation: SceneObjectDocument['rotation']; scale: SceneObjectDocument['scale'] }>) => void;
@@ -89,6 +91,7 @@ export class SceneEngine {
   private orthoFrustum = 9;
   private readonly callbacks: SceneEngineCallbacks;
   private selectedId?: string;
+  private customTransformTarget?: { objectId: string; nodeId: string; target: THREE.Object3D };
   private selectedIds: string[] = [];
   private placement?: { document: SceneObjectDocument; group: THREE.Group; snapStep?: number; workPlane: SceneWorkPlane };
   private areaSelectionEnabled = false;
@@ -222,7 +225,9 @@ export class SceneEngine {
     this.transform.addEventListener('mouseDown', () => { this.beginMultiTransform(); this.callbacks.onTransformStart?.(); });
     this.transform.addEventListener('mouseUp', () => {
       this.multiTransformBaseline = undefined;
-      this.callbacks.onTransformEnd?.();
+      const customTransform = Boolean(this.customTransformTarget);
+      this.emitCustomNodeTransform(true);
+      if (!customTransform) {this.callbacks.onTransformEnd?.();}
     });
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -369,6 +374,30 @@ export class SceneEngine {
     this.scene.add(this.customNodeOutline);
   }
 
+  setCustomNodeTransformTarget(objectId?: string, nodeId?: string): void {
+    this.customTransformTarget = undefined;
+    if (!objectId || !nodeId || !this.editMode) {return;}
+    const entry = this.objects.get(objectId);
+    const nodeDocument = entry?.document.customModel?.nodes.find((node) => node.id === nodeId);
+    if (!entry || !nodeDocument || nodeDocument.locked || isObjectLocked({ ...this.structure, objects: [entry.document] } as SceneDocument, entry.document)) {return;}
+    let target: THREE.Object3D | undefined;
+    entry.group.traverse((object) => {if (object.userData.customNodeId === nodeId) {target = object;}});
+    if (target) {
+      this.customTransformTarget = { objectId, nodeId, target };
+      this.transform.attach(target);
+    }
+  }
+
+  private emitCustomNodeTransform(commit: boolean): void {
+    const selected = this.customTransformTarget;
+    if (!selected) {return;}
+    const { position, rotation, scale } = selected.target;
+    this.callbacks.onCustomNodeTransform?.(selected.objectId, selected.nodeId,
+      { x: position.x, y: position.y, z: position.z },
+      { x: rotation.x, y: rotation.y, z: rotation.z },
+      { x: scale.x, y: scale.y, z: scale.z }, commit);
+  }
+
   private clearCustomNodeHighlight(): void {
     if (!this.customNodeOutline) {return;}
     this.scene.remove(this.customNodeOutline);
@@ -407,6 +436,7 @@ export class SceneEngine {
     const current = this.objects.get(document.id);
     if (!current || current.document.type !== document.type || current.document.color !== document.color
       || JSON.stringify(current.document.customModel) !== JSON.stringify(document.customModel)) {
+      if (this.customTransformTarget?.objectId === document.id) {this.transform.detach(); this.customTransformTarget = undefined;}
       if (current) {
         this.scene.remove(current.group);
         disposeSceneResources(current.group);
@@ -1057,6 +1087,7 @@ export class SceneEngine {
     // A prior single selection can leave TransformControls attached when the new
     // selection is empty. Always detach before computing and attaching the next one.
     this.transform.detach();
+    this.customTransformTarget = undefined;
     if (this.selectionOutline) {
       this.scene.remove(this.selectionOutline);
       this.selectionOutline.geometry.dispose();
@@ -1253,16 +1284,20 @@ export class SceneEngine {
     this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects(Array.from(this.objects.values()).map((item) => item.group), true);
-    const selected = hits[0]?.object.userData.objectId as string | undefined;
+    const hit = hits[0]?.object;
+    const selected = hit?.userData.objectId as string | undefined;
+    const customNodeId = hit?.userData.customNodeId as string | undefined;
     if (event.ctrlKey || event.metaKey || event.shiftKey) {
       const next = toggleObjectSelection(this.selectedIds, selected, true);
       this.selectMany(next, selected && next.includes(selected) ? selected : this.selectedId);
     } else {
       this.select(selected);
     }
+    if (selected && customNodeId && !(event.ctrlKey || event.metaKey || event.shiftKey)) {this.callbacks.onCustomNodeSelect?.(selected, customNodeId);}
   }
 
   private emitTransform(): void {
+    if (this.customTransformTarget) {this.emitCustomNodeTransform(false); return;}
     if (this.selectionPivot) {this.emitMultiTransform(); return;}
     const entry = this.selectedId ? this.objects.get(this.selectedId) : undefined;
     if (!entry) {return;}

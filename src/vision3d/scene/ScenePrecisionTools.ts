@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { evaluatePortCompatibility, type PortCompatibility } from '../equipment/ConnectionRules';
-import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import { calculatePortAlignment, type PortAlignmentResult } from '../equipment/PortAlignment';
 import type { SceneDocument, SceneObjectDocument, SceneWorkPlane, Vector3Value } from './SceneDocument';
 import { isObjectEffectivelyVisible, isObjectLocked } from './SceneStructure';
+import { getSceneObjectPorts } from './ScenePorts';
 
 export type SceneTransformOperation =
   | { kind: 'translate'; value: Vector3Value }
@@ -73,11 +73,11 @@ export function findPipePortCandidates(scene: SceneDocument, movingId: string, r
   if (!Number.isFinite(radius) || radius <= 0) {return [];}
   const moving = scene.objects.find((object) => object.id === movingId);
   if (!moving || isObjectLocked(scene, moving)) {return [];}
-  const sourcePorts = EQUIPMENT_REGISTRY.get(moving.type)?.ports?.filter((port) => port.kind === 'fluid') ?? [];
+  const sourcePorts = getSceneObjectPorts(moving).filter((port) => port.kind === 'fluid');
   const candidates: PipePortCandidate[] = [];
   for (const target of scene.objects) {
     if (target.id === movingId || !isObjectEffectivelyVisible(scene, target)) {continue;}
-    const targetPorts = EQUIPMENT_REGISTRY.get(target.type)?.ports?.filter((port) => port.kind === 'fluid') ?? [];
+    const targetPorts = getSceneObjectPorts(target).filter((port) => port.kind === 'fluid');
     for (const sourcePort of sourcePorts) {
       for (const targetPort of targetPorts) {
         const compatibility = evaluatePortCompatibility(sourcePort, targetPort);

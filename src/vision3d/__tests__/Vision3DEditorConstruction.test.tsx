@@ -1,8 +1,8 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createEmptyScene, type SceneObjectDocument } from '../scene/SceneDocument';
+import { createEmptyScene, createSceneObject, type SceneObjectDocument } from '../scene/SceneDocument';
 import { serializeScene } from '../scene/SceneSerializer';
-import { deserializeSceneProject } from '../scene/SceneProject';
+import { createSceneProject, deserializeSceneProject } from '../scene/SceneProject';
 
 jest.setTimeout(30_000);
 
@@ -28,6 +28,11 @@ jest.mock('../../pi/PiPointSearch', () => ({ PiPointSearch: () => null }));
 
 import { Vision3DEditor } from '../components/Vision3DEditor';
 const { __mockEngine: mockEngine } = jest.requireMock('../engine/SceneEngine') as { __mockEngine: Record<string, jest.Mock> };
+const readSavedProject = () => {
+  const key = Object.keys(localStorage).find((item) => item.startsWith('aperam-visualization-3d-draft:'));
+  const draft = key ? JSON.parse(localStorage.getItem(key)!) as { project?: unknown } : undefined;
+  return deserializeSceneProject(JSON.stringify(draft?.project ?? JSON.parse(localStorage.getItem('pims-vision-3d-scene-v1')!)));
+};
 
 describe('Vision3DEditor construction interactions', () => {
   beforeEach(() => {
@@ -86,6 +91,34 @@ describe('Vision3DEditor construction interactions', () => {
     expect(screen.queryByRole('region', { name: 'Editor de conexões' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Editor de tubulações' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Velocidade da linha')).not.toBeInTheDocument();
+  });
+
+  it('edits custom subpart local transforms and material properties from the inspector', async () => {
+    const scene = createEmptyScene();
+    const object = createSceneObject('motor', 1);
+    object.id = 'custom-test';
+    object.name = 'Modelo de teste';
+    object.customModel = { version: 1, name: object.name, nodes: [
+      { id: 'frame', kind: 'group', name: 'Estrutura', parentId: 'root', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, visible: true },
+      { id: 'panel', kind: 'mesh', name: 'Painel', parentId: 'frame', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, visible: true, geometry: { kind: 'box', width: 1, height: 2, depth: 0.5 }, material: { color: '#718797', metalness: 0.4, roughness: 0.6, opacity: 1 } },
+    ] };
+    scene.objects = [object];
+    render(<Vision3DEditor theme="dark" initialProject={createSceneProject(scene)} />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Abas do painel esquerdo' })).getByRole('button', { name: 'Cena' }));
+    fireEvent.click(screen.getAllByRole('button', { name: /Modelo de teste/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Expandir subpartes Estrutura' }));
+    fireEvent.click(screen.getAllByRole('button', { name: /Painel/ })[0]);
+    const inspector = await screen.findByRole('region', { name: 'Propriedades da subparte Painel' });
+    const localX = within(inspector).getByRole('spinbutton', { name: 'Posição local X' });
+    fireEvent.change(localX, { target: { value: '1.5' } });
+    fireEvent.blur(localX);
+    const width = within(inspector).getByRole('spinbutton', { name: 'Geometria width' });
+    fireEvent.change(width, { target: { value: '3' } });
+    fireEvent.blur(width);
+    fireEvent.change(within(inspector).getByRole('spinbutton', { name: 'Material roughness' }), { target: { value: '0.25' } });
+    expect(within(inspector).getByRole('spinbutton', { name: 'Posição local X' })).toHaveValue(1.5);
+    expect(screen.getByRole('button', { name: 'Desfazer' })).not.toBeDisabled();
   });
 
   it('collapses the library and inspector in Code mode and restores them in the visual editor', async () => {
@@ -158,7 +191,7 @@ describe('Vision3DEditor construction interactions', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Editor visual' }));
     fireEvent.click(screen.getByText('Arquivo'));
     fireEvent.click(screen.getByRole('button', { name: 'Salvar local' }));
-    const saved = deserializeSceneProject(localStorage.getItem('pims-vision-3d-scene-v1')!);
+    const saved = readSavedProject();
     expect(saved.scenes.find((scene) => scene.id === saved.activeSceneId)?.cameraViews?.[0].name).toBe('Vista de teste');
   });
 
@@ -175,7 +208,7 @@ describe('Vision3DEditor construction interactions', () => {
     expect(mockEngine.setPipes).toHaveBeenCalled();
     fireEvent.click(screen.getByText('Arquivo'));
     fireEvent.click(screen.getByRole('button', { name: 'Salvar local' }));
-    const saved = deserializeSceneProject(localStorage.getItem('pims-vision-3d-scene-v1')!);
+    const saved = readSavedProject();
     const activeScene = saved.scenes.find((scene) => scene.id === saved.activeSceneId)!;
     expect(activeScene.pipes).toHaveLength(1);
     expect(activeScene.pipes?.[0].points).toHaveLength(2);
@@ -187,7 +220,7 @@ describe('Vision3DEditor construction interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cena' }));
     fireEvent.click(screen.getByRole('button', { name: '＋ Vazia' }));
     expect(screen.getByLabelText('Nome da cena')).toHaveValue('Nova cena 3D');
-    let project = deserializeSceneProject(localStorage.getItem('pims-vision-3d-scene-v1')!);
+    let project = readSavedProject();
     expect(project.scenes).toHaveLength(2);
     expect(project.scenes.find((scene) => scene.id === project.activeSceneId)?.objects).toHaveLength(0);
     const original = project.scenes.find((scene) => scene.id !== project.activeSceneId)!;
@@ -195,7 +228,7 @@ describe('Vision3DEditor construction interactions', () => {
     expect(originalSceneButton).toBeDefined();
     fireEvent.click(originalSceneButton!);
     expect(screen.getByLabelText('Nome da cena')).toHaveValue(original.name);
-    project = deserializeSceneProject(localStorage.getItem('pims-vision-3d-scene-v1')!);
+    project = readSavedProject();
     expect(project.activeSceneId).toBe(original.id);
   });
 });

@@ -17,6 +17,7 @@ export function serializePersistableDocument(document: DisplayDocument): string 
     calculations,
     miniSheets,
     programming,
+    vision3dProject,
   } = document;
 
   return JSON.stringify({
@@ -28,5 +29,6 @@ export function serializePersistableDocument(document: DisplayDocument): string 
     calculations,
     miniSheets,
     programming,
+    vision3dProject,
   });
 }

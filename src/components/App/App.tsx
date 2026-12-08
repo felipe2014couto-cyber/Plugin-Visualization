@@ -47,13 +47,16 @@ import type { OracleQueryResponse } from '../SqlQuery/oracleApi';
 import { createDefaultTimeSelection, getRefreshIntervalMs, moveTimeSelectionToNow, REFRESH_INTERVAL_OPTIONS, resolveTimeSelection } from '../../time/timeRange';
 import { visualizationThemeDark, visualizationThemeLight } from '../../display/visualizationTheme';
 import {
+  DashboardWriteConflictError,
   hasDashboardTitleConflict,
   isGrafanaUserAuthenticated,
+  getPimsVisionStorageContext,
   loadPimsVisionDashboard,
   loadPimsVisionFolders,
   savePimsVisionDashboard,
   type GrafanaDashboardFolder,
 } from '../../grafana/dashboardPersistence';
+import { cloneSceneProjectForSaveAs, type SceneProjectDocument } from '../../vision3d/scene/SceneProject';
 import { createDisplayShareLink } from '../../grafana/nativeShareLink';
 import { serializePersistableDocument } from './unsavedChanges';
 import { LibraryPanel } from '../Library/LibraryPanel';
@@ -310,6 +313,10 @@ export function App() {
   const initialDashboardUid = getDashboardUidFromLocation();
   const cachedDashboardDocument = initialDashboardUid ? getCachedDashboardDocument(initialDashboardUid) : undefined;
   const [document, setDocument] = useState(() => cachedDashboardDocument ?? createDisplayDocument({ name: 'Visualization' }));
+  const [serverProjectBaseline, setServerProjectBaseline] = useState<SceneProjectDocument | undefined>(() => cachedDashboardDocument?.vision3dProject);
+  const [storageContext, setStorageContext] = useState('context-unavailable');
+  const [dashboardVersion, setDashboardVersion] = useState<number | undefined>();
+  const [vision3DDraftStatus, setVision3DDraftStatus] = useState<'none' | 'local' | 'conflict' | 'error'>('none');
   const [selectedElementIds, setSelectedElementIds] = useState<string[]>([]);
   const [piConnection, setPiConnection] = useState<PiConnectionState>({ status: 'checking' });
   const [selectedPiPoint, setSelectedPiPoint] = useState<PiPointSearchResult | null>(null);
@@ -583,7 +590,7 @@ export function App() {
     }
   }, [dashboardUid, sharingDisplay]);
 
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error' | 'conflict'>('idle');
 
   const baselineDocumentFingerprintRef = useRef<string>(
     serializePersistableDocument(cachedDashboardDocument ?? document)
@@ -655,6 +662,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (authenticationState !== 'authenticated') {return undefined;}
+    let active = true;
+    getPimsVisionStorageContext().then((context) => {if (active) {setStorageContext(context);}}).catch(() => {if (active) {setStorageContext('context-unavailable');}});
+    return () => {active = false;};
+  }, [authenticationState]);
+
+  useEffect(() => {
     if (authenticationState !== 'authenticated') {
       return;
     }
@@ -723,6 +737,7 @@ export function App() {
           return;
         }
         setDocument(savedDocument.document);
+        setServerProjectBaseline(savedDocument.document.vision3dProject);
         setTimeSelection(restoreDashboardTimeSelection(savedDocument.document.timeSelection));
         clearProgrammingSip();
         setProgrammingSession((current) => ({ mode: 'create', revision: current.revision + 1 }));
@@ -741,6 +756,7 @@ export function App() {
         }
         setProgrammingSelection(undefined);
         setDashboardUid(uid);
+        setDashboardVersion(savedDocument.version);
         setSelectedFolderUid(savedDocument.folderUid);
         setDashboardLoadState('loaded');
       })
@@ -1004,6 +1020,10 @@ export function App() {
 
   const { startExpression, endExpression } = timeSelection;
 
+  const handleVision3DProjectChange = useCallback((vision3dProject: SceneProjectDocument) => {
+    setDocument((current) => current.vision3dProject === vision3dProject ? current : { ...current, vision3dProject });
+  }, []);
+
   const handleSaveDashboard = useCallback(async () => {
     if (!dashboardUid) {
       openSaveAsDialog();
@@ -1016,17 +1036,19 @@ export function App() {
         ...getDocumentWithProgrammingDraft(document, editingProgrammingElementId, programmingDraft),
         timeSelection: { startExpression, endExpression },
       };
-      const saved = await savePimsVisionDashboard(documentToSave, dashboardUid, selectedFolderUid);
+      const saved = await savePimsVisionDashboard(documentToSave, dashboardUid, selectedFolderUid, dashboardVersion);
       setDocument(documentToSave);
+      setServerProjectBaseline(documentToSave.vision3dProject);
       setDashboardUid(saved.uid);
+      setDashboardVersion(saved.version ?? (dashboardVersion === undefined ? undefined : dashboardVersion + 1));
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
       setDashboardLoadState('loaded');
       setSaveState('saved');
-    } catch {
-      setSaveState('error');
+    } catch (error) {
+      setSaveState(error instanceof DashboardWriteConflictError ? 'conflict' : 'error');
     }
-  }, [dashboardUid, document, editingProgrammingElementId, endExpression, openSaveAsDialog, programmingDraft, selectedFolderUid, startExpression]);
+  }, [dashboardUid, dashboardVersion, document, editingProgrammingElementId, endExpression, openSaveAsDialog, programmingDraft, selectedFolderUid, startExpression]);
 
   const handleSaveAsDashboard = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1044,14 +1066,21 @@ export function App() {
         return;
       }
 
-      const documentToSave = {
+      const documentWithDraft = {
         ...getDocumentWithProgrammingDraft(document, editingProgrammingElementId, programmingDraft),
         name: title,
         timeSelection: { startExpression, endExpression },
       };
+      const documentToSave: DisplayDocument = {
+        ...documentWithDraft,
+        id: createDisplayDocument({ name: title }).id,
+        ...(documentWithDraft.vision3dProject ? { vision3dProject: cloneSceneProjectForSaveAs(documentWithDraft.vision3dProject) } : {}),
+      };
       const saved = await savePimsVisionDashboard(documentToSave, undefined, saveFolderUid);
       setDocument(documentToSave);
+      setServerProjectBaseline(documentToSave.vision3dProject);
       setDashboardUid(saved.uid);
+      setDashboardVersion(saved.version);
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
       setDashboardLoadState('loaded');
@@ -1060,8 +1089,8 @@ export function App() {
       setSaveValidationError('');
       updateDashboardUrl(saved.uid);
       setSaveState('saved');
-    } catch {
-      setSaveState('error');
+    } catch (error) {
+      setSaveState(error instanceof DashboardWriteConflictError ? 'conflict' : 'error');
     }
   }, [document, editingProgrammingElementId, endExpression, programmingDraft, saveFolderUid, saveName, startExpression, updateDashboardUrl]);
 
@@ -1330,14 +1359,15 @@ export function App() {
               disabled={saveState === 'saving'}
               onClick={openSaveAsDialog}
             >Salvar como</button>
-            <button type="button" className={styles.saveAsButton} disabled={!dashboardUid || sharingDisplay || saveState === 'saving'} onClick={handleShareDisplay}>
-              {sharingDisplay ? 'Gerando link…' : 'Compartilhar'}
+            <button type="button" className={styles.saveAsButton} disabled={!dashboardUid || sharingDisplay || saveState === 'saving' || Boolean(document.vision3dProject)} title={document.vision3dProject ? 'Compartilhamento público de projetos 3D será disponibilizado na Fase 8.' : undefined} onClick={handleShareDisplay}>
+              {sharingDisplay ? 'Gerando link…' : document.vision3dProject ? 'Compartilhamento 3D indisponível' : 'Compartilhar'}
             </button>
             {saveState !== 'idle' && (
               <span className={saveState === 'error' ? styles.saveError : styles.saveStatus} role="status">
-                {saveState === 'saved' ? 'Salvo no Grafana' : saveState === 'error' ? 'Não foi possível salvar' : ''}
+                {saveState === 'saved' ? 'Salvo no Grafana' : saveState === 'error' ? 'Não foi possível salvar' : saveState === 'conflict' ? 'Conflito de versão. Recarregue antes de salvar.' : ''}
               </span>
             )}
+            {activeModule === 'vision3d' && vision3DDraftStatus !== 'none' && <span role="status" className={vision3DDraftStatus === 'error' || vision3DDraftStatus === 'conflict' ? styles.saveError : styles.saveStatus}>{vision3DDraftStatus === 'local' ? 'Rascunho local · não salvo no servidor' : vision3DDraftStatus === 'conflict' ? 'Conflito de rascunho · revisar no menu Arquivo' : 'Erro no salvamento local · exporte o projeto'}</span>}
           </div>
         </div>
       </header>}
@@ -1602,7 +1632,7 @@ export function App() {
         </aside>
         <main className={styles.editorArea} data-testid="pims-vision-editor-area">
           <div style={{ display: activeModule === 'vision3d' ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }} data-testid="pims-vision-3d-workspace">
-            {loadedModulesRef.current.has('vision3d') && <Suspense fallback={<p>Carregando Visão 3D...</p>}><Vision3DEditor active={activeModule === 'vision3d'} theme={visualizationTheme} /></Suspense>}
+            {loadedModulesRef.current.has('vision3d') && <Suspense fallback={<p>Carregando Visão 3D...</p>}><Vision3DEditor active={activeModule === 'vision3d'} theme={visualizationTheme} initialProject={serverProjectBaseline} onProjectChange={handleVision3DProjectChange} onDraftStatusChange={setVision3DDraftStatus} storageContextKey={storageContext} dashboardUid={dashboardUid} serverVersion={dashboardVersion} saving={saveState === 'saving'} /></Suspense>}
           </div>
           <div style={{ display: activeModule === 'visualization' || activeModule === 'sql-query' ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}>
             <div className={styles.sqlDashboardWorkspace}>

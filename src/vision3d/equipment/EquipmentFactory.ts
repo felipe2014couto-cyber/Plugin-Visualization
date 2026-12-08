@@ -548,6 +548,15 @@ export function createCustomModelGroup(description: CustomModelDescription): THR
     groups.set(node.id, object);
     if (object instanceof THREE.Mesh || object instanceof THREE.Line) {object.castShadow = true; object.receiveShadow = true;}
   });
+  description.ports?.forEach((port) => {
+    const target = groups.get(port.nodeId);
+    if (!target) {return;}
+    const marker = new THREE.Mesh(sphereGeometry(0.12, 12, 8), standardMaterial({ color: '#f2b544', emissive: '#a66c17', emissiveIntensity: 0.35 }));
+    marker.position.set(port.position.x, port.position.y, port.position.z);
+    marker.name = `connection-port:${port.id}`;
+    marker.userData.connectionPort = { id: port.id, label: port.name, kind: port.kind, diameter: port.diameter };
+    target.add(marker);
+  });
   root.userData.customModelV1 = true;
   return root;
 }

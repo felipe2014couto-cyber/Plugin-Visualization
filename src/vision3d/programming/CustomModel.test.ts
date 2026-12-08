@@ -2,6 +2,7 @@ import { getSharedResourceCounts } from '../equipment/SharedResourceCache';
 import { createCustomModelGroup, createEquipmentMesh, updateCustomModelAnimations } from '../equipment/EquipmentFactory';
 import { disposeSceneResources } from '../engine/ResourceManager';
 import { createEmptyScene, createSceneObject } from '../scene/SceneDocument';
+import { getSceneObjectPorts } from '../scene/ScenePorts';
 import { deserializeScene, serializeScene, validateSceneDocument } from '../scene/SceneSerializer';
 import { parseCustomModel, validateCustomModel, type CustomModelDescription } from './CustomModel';
 
@@ -19,6 +20,20 @@ describe('bounded declarative custom models', () => {
   it('accepts nested groups, transforms, custom materials, and persistent declarative animation', () => {
     expect(validateCustomModel(baseModel())).toBe(true);
     expect(parseCustomModel(baseModel())).toEqual(baseModel());
+  });
+
+  it('validates bounded parameters and node-relative ports and follows their parent transforms', () => {
+    const model = baseModel();
+    model.parameters = [{ id: 'length', name: 'Comprimento', type: 'number', defaultValue: 2, minimum: 0.5, maximum: 10, unit: 'm', description: 'Comprimento ilustrativo', targetNodeId: 'segment', property: 'geometry.width' }];
+    model.ports = [{ id: 'inlet-custom', name: 'Entrada', kind: 'fluid', nodeId: 'segment', position: { x: 0.5, y: 0, z: 0 }, direction: { x: 1, y: 0, z: 0 }, diameter: 0.3 }];
+    expect(validateCustomModel(model)).toBe(true);
+    const object = createSceneObject('motor', 1); object.customModel = model;
+    expect(getSceneObjectPorts(object)[0].position).toEqual([1.5, 1, 0]);
+    model.ports[0].direction = { x: 0, y: 0, z: 0 };
+    expect(validateCustomModel(model)).toBe(false);
+    model.ports[0].direction = { x: 1, y: 0, z: 0 };
+    model.parameters![0].maximum = 1_001;
+    expect(validateCustomModel(model)).toBe(false);
   });
 
   it('rejects missing parents, unknown node properties, unsupported geometry, and excessive tessellation', () => {
@@ -51,12 +66,14 @@ describe('bounded declarative custom models', () => {
     const before = getSharedResourceCounts();
     const document = createSceneObject('motor', 1);
     document.customModel = baseModel();
+    document.customModel.ports = [{ id: 'test-port', name: 'Porta', kind: 'fluid', nodeId: 'segment', position: { x: 0, y: 0, z: 0 }, direction: { x: 1, y: 0, z: 0 }, diameter: 0.3 }];
     document.bindings = [];
     document.parameters = {};
     const built = createEquipmentMesh(document);
     expect(built.userData.customModelV1).toBe(true);
     expect(built.getObjectByName('motor-housing')).toBeUndefined();
     expect(built.getObjectByName('Segmento')).toBeDefined();
+    expect(built.getObjectByName('connection-port:test-port')).toBeDefined();
     expect(getSharedResourceCounts().geometries).toBeGreaterThan(before.geometries);
     disposeSceneResources(built);
     expect(getSharedResourceCounts()).toEqual(before);

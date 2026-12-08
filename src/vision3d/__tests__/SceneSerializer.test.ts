@@ -105,6 +105,21 @@ describe('vision3d scene documents', () => {
     expect(validateSceneDocument({ ...scene, connections: [...scene.connections, { ...scene.connections[0], id: 'link-2', from: scene.connections[0].to, to: scene.connections[0].from }] })).toBe(false);
   });
 
+  it('persists custom component ports in visual connections after descriptor validation', () => {
+    const scene = createEmptyScene();
+    const custom = createSceneObject('motor', 1);
+    custom.id = 'custom-port-object';
+    custom.customModel = { version: 1, name: 'Componente com porta', nodes: [
+      { id: 'mesh', kind: 'mesh', name: 'Corpo', parentId: 'root', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, visible: true, geometry: { kind: 'box', width: 1, height: 1, depth: 1 }, material: { color: '#718797', metalness: 0.5, roughness: 0.4, opacity: 1 } },
+    ], ports: [{ id: 'out', name: 'Saída', kind: 'fluid', nodeId: 'mesh', position: { x: 0.5, y: 0, z: 0 }, direction: { x: 1, y: 0, z: 0 }, diameter: 0.3 }] };
+    const pump = createSceneObject('centrifugalPump', 1); pump.id = 'pump-target';
+    scene.objects = [custom, pump];
+    scene.connections = [{ id: 'custom-connection', from: { objectId: custom.id, portId: 'out' }, to: { objectId: pump.id, portId: 'inlet' } }];
+    expect(validateSceneDocument(scene)).toBe(true);
+    expect(deserializeScene(serializeScene(scene)).connections).toEqual(scene.connections);
+    expect(validateSceneDocument({ ...scene, connections: [{ ...scene.connections[0], from: { objectId: custom.id, portId: 'missing' } }] })).toBe(false);
+  });
+
   it('rejects connections across incompatible port kinds and self connections', () => {
     const scene = createEmptyScene();
     const pump = createSceneObject('centrifugalPump', 1);

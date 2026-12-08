@@ -16,6 +16,28 @@ export interface ModelAnimation {
   durationMs: number;
   repeat: 'none' | 'loop' | 'yoyo';
 }
+export type ModelParameterProperty = 'geometry.width' | 'geometry.height' | 'geometry.depth' | 'geometry.radius' | 'geometry.radiusTop' | 'geometry.radiusBottom' | 'geometry.tube' | 'material.color';
+export interface ModelParameterDefinition {
+  id: string;
+  name: string;
+  type: 'number' | 'color';
+  defaultValue: number | string;
+  minimum?: number;
+  maximum?: number;
+  unit?: string;
+  description: string;
+  targetNodeId: string;
+  property: ModelParameterProperty;
+}
+export interface ModelPortDefinition {
+  id: string;
+  name: string;
+  kind: 'fluid' | 'shaft' | 'material' | 'load';
+  nodeId: string;
+  position: ModelVector;
+  direction: ModelVector;
+  diameter?: number;
+}
 export interface ModelGeometry {
   kind: ModelGeometryKind;
   width?: number;
@@ -47,6 +69,8 @@ export interface CustomModelDescription {
   version: 1;
   name: string;
   nodes: CustomModelNode[];
+  parameters?: ModelParameterDefinition[];
+  ports?: ModelPortDefinition[];
 }
 
 export const MODEL_LIMITS = {
@@ -59,11 +83,13 @@ export const MODEL_LIMITS = {
   animations: 16,
   segments: 64,
   serializedChars: 128_000,
+  parameters: 32,
 } as const;
 
 const geometries: ModelGeometryKind[] = ['box', 'cylinder', 'cone', 'sphere', 'hemisphere', 'torus', 'capsule', 'plane', 'circle', 'ring', 'tube', 'line', 'polygon', 'extrude', 'revolve'];
 const vectorKeys = ['x', 'y', 'z'];
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const boundedText = (value: unknown, limit: number): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= limit;
 const finite = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 
 function validVector(value: unknown, maximum = 10_000): value is ModelVector {
@@ -133,7 +159,8 @@ function validMaterial(value: unknown): value is ModelMaterial {
 }
 
 export function validateCustomModel(value: unknown): value is CustomModelDescription {
-  if (!record(value) || value.version !== 1 || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 120
+  if (!record(value) || Object.keys(value).some((key) => !['version', 'name', 'nodes', 'parameters', 'ports'].includes(key))
+    || value.version !== 1 || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 120
     || !Array.isArray(value.nodes) || value.nodes.length < 1 || value.nodes.length > MODEL_LIMITS.nodes
     || JSON.stringify(value).length > MODEL_LIMITS.serializedChars) {return false;}
   const ids = new Set<string>();
@@ -169,6 +196,49 @@ export function validateCustomModel(value: unknown): value is CustomModelDescrip
   if (vertices > MODEL_LIMITS.vertices || triangles > MODEL_LIMITS.triangles || segments > MODEL_LIMITS.vertices || materialKeys.size > MODEL_LIMITS.materials) {return false;}
   if ((value.nodes as CustomModelNode[]).filter((node) => node.animation !== undefined).length > MODEL_LIMITS.animations) {return false;}
   const nodeById = new Map((value.nodes as CustomModelNode[]).map((node) => [node.id, node]));
+  if (value.parameters !== undefined && !Array.isArray(value.parameters)) {return false;}
+  const parameters = value.parameters ?? [];
+  const parameterIds = new Set<string>();
+  const parameterTargets = new Set<string>();
+  if (!Array.isArray(parameters) || parameters.length > MODEL_LIMITS.parameters) {return false;}
+  for (const parameter of parameters) {
+    if (!record(parameter) || Object.keys(parameter).some((key) => !['id', 'name', 'type', 'defaultValue', 'minimum', 'maximum', 'unit', 'description', 'targetNodeId', 'property'].includes(key))
+      || !boundedText(parameter.id, 64) || !/^[a-zA-Z0-9_-]+$/.test(parameter.id) || parameterIds.has(parameter.id)
+      || !boundedText(parameter.name, 80) || typeof parameter.description !== 'string' || parameter.description.length > 500
+      || (parameter.unit !== undefined && (typeof parameter.unit !== 'string' || parameter.unit.length > 24))
+      || !['number', 'color'].includes(String(parameter.type)) || typeof parameter.targetNodeId !== 'string'
+      || !['geometry.width', 'geometry.height', 'geometry.depth', 'geometry.radius', 'geometry.radiusTop', 'geometry.radiusBottom', 'geometry.tube', 'material.color'].includes(String(parameter.property))) {return false;}
+    const target = nodeById.get(parameter.targetNodeId);
+    if (!target || target.kind !== 'mesh') {return false;}
+    if (parameter.type === 'color') {
+      if (parameter.property !== 'material.color' || !target.material || typeof parameter.defaultValue !== 'string' || !/^#[0-9a-f]{6}$/i.test(parameter.defaultValue) || parameter.minimum !== undefined || parameter.maximum !== undefined) {return false;}
+    } else {
+      const property = String(parameter.property).replace('geometry.', '') as keyof ModelGeometry;
+      const actual = String(parameter.property).startsWith('geometry.') ? target.geometry?.[property] : undefined;
+      const maximumForProperty = parameter.property === 'geometry.tube' ? 250 : ['geometry.radius', 'geometry.radiusTop', 'geometry.radiusBottom'].includes(String(parameter.property)) ? 500 : 1_000;
+      if (parameter.property === 'material.color' || !finite(parameter.defaultValue, -10_000, 10_000)
+        || !finite(parameter.minimum, 0.001, maximumForProperty) || !finite(parameter.maximum, 0.001, maximumForProperty)
+        || Number(parameter.minimum) > Number(parameter.maximum) || typeof actual !== 'number'
+        || Number(parameter.defaultValue) < Number(parameter.minimum) || Number(parameter.defaultValue) > Number(parameter.maximum)) {return false;}
+    }
+    const targetKey = `${parameter.targetNodeId}:${parameter.property}`;
+    if (parameterTargets.has(targetKey)) {return false;}
+    parameterTargets.add(targetKey); parameterIds.add(parameter.id);
+  }
+  if (value.ports !== undefined && !Array.isArray(value.ports)) {return false;}
+  const ports = value.ports ?? [];
+  const portIds = new Set<string>();
+  if (!Array.isArray(ports) || ports.length > 64) {return false;}
+  for (const port of ports) {
+    if (!record(port) || Object.keys(port).some((key) => !['id', 'name', 'kind', 'nodeId', 'position', 'direction', 'diameter'].includes(key))
+      || !boundedText(port.id, 64) || !/^[a-zA-Z0-9_-]+$/.test(port.id) || portIds.has(port.id)
+      || !boundedText(port.name, 80) || !['fluid', 'shaft', 'material', 'load'].includes(String(port.kind))
+      || typeof port.nodeId !== 'string' || !nodeById.has(port.nodeId)
+      || !validVector(port.position, 1_000) || !validVector(port.direction, 1_000)
+      || Math.hypot(Number(port.direction.x), Number(port.direction.y), Number(port.direction.z)) < 1e-6
+      || (port.diameter !== undefined && !finite(port.diameter, 0.001, 1_000))) {return false;}
+    portIds.add(port.id);
+  }
   for (const node of value.nodes as CustomModelNode[]) {
     let parent = node.parentId; let depth = 1;
     while (parent !== 'root') {

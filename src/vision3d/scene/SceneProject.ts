@@ -17,6 +17,7 @@ export interface CustomComponentDefinition {
 
 export interface SceneProjectDocument {
   projectVersion: typeof SCENE_PROJECT_VERSION;
+  projectId?: string;
   activeSceneId: string;
   scenes: SceneDocument[];
   components: CustomComponentDefinition[];
@@ -26,11 +27,22 @@ const record = (value: unknown): value is Record<string, unknown> => Boolean(val
 const boundedText = (value: unknown, limit: number) => typeof value === 'string' && value.length > 0 && value.length <= limit;
 
 export function createSceneProject(scene: SceneDocument = createEmptyScene()): SceneProjectDocument {
-  return { projectVersion: SCENE_PROJECT_VERSION, activeSceneId: scene.id, scenes: [scene], components: [] };
+  return { projectVersion: SCENE_PROJECT_VERSION, projectId: createSceneProjectId(), activeSceneId: scene.id, scenes: [scene], components: [] };
+}
+
+export function createSceneProjectId(): string {
+  return `vision3d-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export function cloneSceneProjectForSaveAs(project: SceneProjectDocument): SceneProjectDocument {
+  const copy = JSON.parse(JSON.stringify(project)) as SceneProjectDocument;
+  copy.projectId = createSceneProjectId();
+  return copy;
 }
 
 export function validateSceneProject(value: unknown): value is SceneProjectDocument {
-  if (!record(value) || value.projectVersion !== SCENE_PROJECT_VERSION || !boundedText(value.activeSceneId, 120)) {return false;}
+  if (!record(value) || value.projectVersion !== SCENE_PROJECT_VERSION || !boundedText(value.activeSceneId, 120)
+    || (value.projectId !== undefined && !boundedText(value.projectId, 120))) {return false;}
   if (!Array.isArray(value.scenes) || value.scenes.length < 1 || value.scenes.length > SCENE_PROJECT_LIMITS.scenes || !Array.isArray(value.components) || value.components.length > SCENE_PROJECT_LIMITS.components) {return false;}
   const sceneIds = new Set<string>();
   for (const scene of value.scenes) {
@@ -64,7 +76,7 @@ export function deserializeSceneProject(json: string): SceneProjectDocument {
   try {parsed = JSON.parse(json) as unknown;} catch {throw new Error('Projeto inválido: arquivo JSON malformado.');}
   if (record(parsed) && parsed.projectVersion === SCENE_PROJECT_VERSION) {
     if (!validateSceneProject(parsed)) {throw new Error('Projeto inválido: cenas ou componentes não passaram pela validação.');}
-    return parsed;
+    return { ...parsed, projectId: parsed.projectId ?? createSceneProjectId() };
   }
   const scene = deserializeScene(json);
   return createSceneProject(scene);

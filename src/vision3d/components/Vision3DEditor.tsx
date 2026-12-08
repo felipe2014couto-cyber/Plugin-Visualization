@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineMetrics, SceneEngine, TransformMode } from '../engine/SceneEngine';
 import type { RuntimePatch } from '../programming/ProgrammingRuntime';
-import { validateCustomModel, type CustomModelDescription } from '../programming/CustomModel';
+import { validateCustomModel, type CustomModelDescription, type ModelAnimation, type ModelParameterDefinition, type ModelParameterProperty, type ModelPortDefinition } from '../programming/CustomModel';
 import { DEFAULT_PROGRAMMING_DRAFT } from '../programming/ProgrammingDraft';
 import type { GraphicsQualityProfile } from '../engine/GraphicsQuality';
 import { SceneHistory } from '../scene/SceneHistory';
@@ -22,10 +22,11 @@ import { calculatePortAlignment, type PortAlignmentResult } from '../equipment/P
 import { alignByBounds, distributeByBounds, duplicateSceneObjectsAt, type EditAxis } from '../scene/SceneEditingTools';
 import { getScenePivot, transformSceneObjects, type SceneTransformOperation } from '../scene/ScenePrecisionTools';
 import { createSceneProject, deserializeSceneProject, SCENE_PROJECT_LIMITS, serializeSceneProject, validateSceneProject, type CustomComponentDefinition, type SceneProjectDocument } from '../scene/SceneProject';
+import { getSceneObjectPorts } from '../scene/ScenePorts';
 
 const Programming3DPanel = React.lazy(() => import('../programming/Programming3DPanel').then((module) => ({ default: module.Programming3DPanel })));
 
-const STORAGE_KEY = 'pims-vision-3d-scene-v1';
+const LEGACY_STORAGE_KEY = 'pims-vision-3d-scene-v1';
 const QUALITY_STORAGE_KEY = 'pims-vision-3d-quality-v1';
 const EDITING_STORAGE_KEY = 'pims-vision-3d-editing-v1';
 const initialQuality = (): GraphicsQualityProfile => {
@@ -82,30 +83,108 @@ function EquipmentThumbnail({ type, color, compact = false }: { type: EquipmentT
   return <svg aria-label={`Miniatura ${definitionFor(type).label}`} role="img" viewBox="0 0 48 48" width={size} height={size} style={{ flex: `0 0 ${size}px`, borderRadius: 4, background: '#243541' }}>{shape}</svg>;
 }
 
+function CustomComponentThumbnail({ definition }: { definition: CustomModelDescription }) {
+  const meshes = definition.nodes.filter((node) => node.kind === 'mesh' && node.geometry && node.material).slice(0, 12);
+  return <svg aria-label={`Miniatura ${definition.name}`} role="img" viewBox="0 0 48 48" width={38} height={38} style={{ flex: '0 0 38px', borderRadius: 4, background: '#243541' }}>
+    <path d="M4 39 24 10l20 29z" fill="none" stroke="#607987" strokeWidth="1" />
+    {meshes.map((node) => {
+      const geometry = node.geometry!;
+      const x = Math.max(8, Math.min(40, 24 + node.position.x * 4));
+      const y = Math.max(8, Math.min(40, 30 - node.position.y * 4 - node.position.z * 2));
+      const radiusDiameter = geometry.radius !== undefined ? geometry.radius * 2 : 8;
+      const width = Math.max(4, Math.min(22, (geometry.width ?? radiusDiameter) * node.scale.x * 5));
+      const height = Math.max(4, Math.min(22, (geometry.height ?? radiusDiameter) * node.scale.y * 5));
+      const color = node.material!.color;
+      if (geometry.kind === 'cylinder' || geometry.kind === 'sphere' || geometry.kind === 'hemisphere' || geometry.kind === 'circle') {
+        return <circle key={node.id} cx={x} cy={y} r={Math.max(2, Math.min(11, width / 2))} fill={color} stroke="#d7e3e9" strokeWidth=".7" />;
+      }
+      if (geometry.kind === 'cone') {return <path key={node.id} d={`M${x} ${y - height / 2} L${x + width / 2} ${y + height / 2} L${x - width / 2} ${y + height / 2} Z`} fill={color} stroke="#d7e3e9" strokeWidth=".7" />;}
+      if (geometry.kind === 'torus' || geometry.kind === 'ring') {return <circle key={node.id} cx={x} cy={y} r={Math.max(2, Math.min(10, width / 2))} fill="none" stroke={color} strokeWidth="3" />;}
+      return <rect key={node.id} x={x - width / 2} y={y - height / 2} width={width} height={height} rx="1" fill={color} stroke="#d7e3e9" strokeWidth=".7" />;
+    })}
+  </svg>;
+}
+
 interface Props {
   theme: 'dark' | 'light';
   active?: boolean;
+  initialProject?: SceneProjectDocument;
+  onProjectChange?: (project: SceneProjectDocument) => void;
+  onDraftStatusChange?: (status: 'none' | 'local' | 'conflict' | 'error') => void;
+  storageContextKey?: string;
+  dashboardUid?: string;
+  serverVersion?: number;
+  saving?: boolean;
 }
 
-const initialProject = (): SceneProjectDocument => {
+const PROJECT_DRAFT_PREFIX = 'aperam-visualization-3d-draft:';
+
+interface BrowserProjectDraft {
+  project?: SceneProjectDocument;
+  baseServerVersion?: number;
+  baseServerFingerprint?: string;
+  legacy: boolean;
+  invalid?: boolean;
+  invalidRaw?: string;
+}
+
+function getProjectDraftKey(context: string, dashboardUid?: string): string {
+  return `${PROJECT_DRAFT_PREFIX}${encodeURIComponent(`${context}:${dashboardUid ?? 'new'}`)}`;
+}
+
+const loadInitialProject = (serverProject: SceneProjectDocument | undefined, storageKey: string): SceneProjectDocument => {
+  if (serverProject) {return deserializeSceneProject(JSON.stringify(serverProject));}
   try {
-    const saved = globalThis.localStorage?.getItem(STORAGE_KEY);
-    return saved ? deserializeSceneProject(saved) : createSceneProject(createDefaultScene());
+    return readBrowserProjectDraft(storageKey)?.project ?? createSceneProject(createDefaultScene());
   } catch {
     return createSceneProject(createDefaultScene());
   }
 };
 
-export function Vision3DEditor({ theme, active = true }: Props) {
+function readBrowserProjectDraft(storageKey: string): BrowserProjectDraft | undefined {
+  let legacy = false;
+  let raw = '';
+  try {
+    const contextual = globalThis.localStorage?.getItem(storageKey);
+    const legacyRaw = contextual ? undefined : globalThis.localStorage?.getItem(LEGACY_STORAGE_KEY);
+    legacy = !contextual;
+    raw = contextual ?? legacyRaw ?? '';
+    if (!raw) {return undefined;}
+    const parsed = JSON.parse(raw) as { draftVersion?: unknown; project?: unknown; baseServerVersion?: unknown; baseServerFingerprint?: unknown };
+    if (parsed?.draftVersion === 1 && parsed.project) {
+      return {
+        project: deserializeSceneProject(JSON.stringify(parsed.project)),
+        ...(typeof parsed.baseServerVersion === 'number' ? { baseServerVersion: parsed.baseServerVersion } : {}),
+        ...(typeof parsed.baseServerFingerprint === 'string' ? { baseServerFingerprint: parsed.baseServerFingerprint } : {}),
+        legacy: false,
+      };
+    }
+    return { project: deserializeSceneProject(raw), legacy };
+  } catch {return { legacy, invalid: true, invalidRaw: raw };}
+}
+
+export function Vision3DEditor({ theme, active = true, initialProject: serverProject, onProjectChange, onDraftStatusChange, storageContextKey = 'context-unavailable', dashboardUid, serverVersion, saving = false }: Props) {
   const dark = theme !== 'light';
+  const storageKey = getProjectDraftKey(storageContextKey, dashboardUid);
+  const serverProjectRef = useRef(serverProject);
+  serverProjectRef.current = serverProject;
   const canvasRef = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<SceneEngine>();
   const importRef = useRef<HTMLInputElement>(null);
   const projectInitial = useRef<SceneProjectDocument>();
-  if (!projectInitial.current) {projectInitial.current = initialProject();}
+  if (!projectInitial.current) {projectInitial.current = loadInitialProject(serverProject, storageKey);}
   const [project, setProject] = useState<SceneProjectDocument>(projectInitial.current);
+  const [draftStatus, setDraftStatus] = useState<'none' | 'local' | 'conflict' | 'error'>('none');
+  const [recoveryProject, setRecoveryProject] = useState<SceneProjectDocument>();
+  const [invalidDraftRaw, setInvalidDraftRaw] = useState<string>();
+  const localDraftConflictRef = useRef(false);
+  const invalidDraftBaselineRef = useRef<string>();
+  const skipProjectWriteRef = useRef(true);
+  const projectLoadKey = `${storageKey}:${dashboardUid ?? 'new'}:${serverVersion ?? 'unknown'}:${serverProject?.projectId ?? 'none'}`;
+  const lastProjectLoadKeyRef = useRef('');
   const projectRef = useRef(project);
+  const lastNotifiedProjectFingerprintRef = useRef<string>();
   const [activeSceneId, setActiveSceneId] = useState(project.activeSceneId);
   const startingScene = project.scenes.find((item) => item.id === project.activeSceneId) ?? createDefaultScene();
   const [scene, setScene] = useState<SceneDocument>(startingScene);
@@ -218,7 +297,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
   const selected = scene.objects.find((object) => object.id === selectedId);
   const selectedCustomNode = selected?.customModel?.nodes.find((node) => node.id === selectedCustomNodeId);
   const selectedObjects = scene.objects.filter((object) => selectedIds.includes(object.id));
-  const selectionHasPorts = selectedObjects.some((object) => Boolean(definitionFor(object.type).ports?.length));
+  const selectionHasPorts = selectedObjects.some((object) => getSceneObjectPorts(object).length > 0);
   const selectionHasPipe = (scene.pipes ?? []).some((route) => [route.from?.objectId, route.to?.objectId].some((id) => id && selectedIds.includes(id)));
   const canUndo = historyRef.current?.canUndo ?? false;
   const canRedo = historyRef.current?.canRedo ?? false;
@@ -387,10 +466,60 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     setProject(next);
   }, [scene, activeSceneId]);
   useEffect(() => {
+    if (lastProjectLoadKeyRef.current === projectLoadKey) {return;}
+    lastProjectLoadKeyRef.current = projectLoadKey;
+    skipProjectWriteRef.current = true;
+    const server = serverProjectRef.current;
+    const localDraft = readBrowserProjectDraft(storageKey);
+    let nextProject = server ? deserializeSceneProject(JSON.stringify(server)) : localDraft?.project ?? projectRef.current;
+    let nextStatus: 'none' | 'local' | 'conflict' | 'error' = localDraft?.invalid ? 'error' : server ? 'none' : localDraft?.project ? 'local' : 'none';
+    if (localDraft?.invalid) {setInvalidDraftRaw(localDraft.invalidRaw); setMessage('O rascunho armazenado está inválido e foi preservado no navegador; ele não foi aplicado à cena.');}
+    let conflict = false;
+    if (server && localDraft?.project) {
+      const serverFingerprint = serializeSceneProject(server);
+      const localFingerprint = serializeSceneProject(localDraft.project);
+      if (serverFingerprint === localFingerprint) {nextStatus = 'none';}
+      else if (localDraft.baseServerVersion === serverVersion && localDraft.baseServerFingerprint === serverFingerprint) {
+        nextProject = localDraft.project; nextStatus = 'local';
+      } else {setRecoveryProject(localDraft.project); nextStatus = 'conflict'; conflict = true;}
+    } else if (!server && localDraft?.legacy && localDraft.project) {
+      setRecoveryProject(localDraft.project); nextStatus = 'local';
+    }
+    localDraftConflictRef.current = conflict;
+    invalidDraftBaselineRef.current = localDraft?.invalid ? serializeSceneProject(nextProject) : undefined;
+    if (localDraft?.invalid) {localDraftConflictRef.current = true;}
+    setDraftStatus(nextStatus);
+    onDraftStatusChange?.(nextStatus);
+    projectRef.current = nextProject; setProject(nextProject); setActiveSceneId(nextProject.activeSceneId);
+    lastNotifiedProjectFingerprintRef.current = serializeSceneProject(nextProject);
+    if (localDraft?.project && (!server || serializeSceneProject(nextProject) !== serializeSceneProject(server))) {onProjectChange?.(nextProject);}
+    const nextScene = nextProject.scenes.find((item) => item.id === nextProject.activeSceneId) ?? createDefaultScene();
+    sceneRef.current = nextScene; setScene(nextScene);
+    sceneHistoriesRef.current = new Map(nextProject.scenes.map((item) => [item.id, new SceneHistory(item)]));
+    historyRef.current = sceneHistoriesRef.current.get(nextProject.activeSceneId);
+    engineRef.current?.setScene(nextScene);
+  }, [projectLoadKey, storageKey, serverVersion, onDraftStatusChange, onProjectChange]);
+  useEffect(() => {
     projectRef.current = project;
-    try {localStorage.setItem(STORAGE_KEY, serializeSceneProject(project));}
-    catch {setMessage('O projeto foi mantido nesta sessão, mas o salvamento automático local falhou. Exporte o projeto para preservar as alterações.');}
-  }, [project]);
+    if (skipProjectWriteRef.current) {skipProjectWriteRef.current = false; return;}
+    if (lastProjectLoadKeyRef.current !== projectLoadKey) {return;}
+    const projectFingerprint = serializeSceneProject(project);
+    if (invalidDraftBaselineRef.current && invalidDraftBaselineRef.current !== projectFingerprint) {localDraftConflictRef.current = false;}
+    if (localDraftConflictRef.current && invalidDraftBaselineRef.current === projectFingerprint) {return;}
+    if (localDraftConflictRef.current) {return;}
+    if (lastNotifiedProjectFingerprintRef.current !== projectFingerprint) {onProjectChange?.(project); lastNotifiedProjectFingerprintRef.current = projectFingerprint;}
+    try {
+      const serializedProject = projectFingerprint;
+      const serverFingerprint = serverProjectRef.current ? serializeSceneProject(serverProjectRef.current) : undefined;
+      const isServerSaved = Boolean(serverFingerprint && serializedProject === serverFingerprint);
+      localStorage.setItem(storageKey, JSON.stringify({ draftVersion: 1, project, baseServerVersion: serverVersion, baseServerFingerprint: serverFingerprint, updatedAt: Date.now() }));
+      const nextStatus = isServerSaved ? 'none' : 'local';
+      setDraftStatus(nextStatus); onDraftStatusChange?.(nextStatus);
+    } catch {
+      setDraftStatus('error'); onDraftStatusChange?.('error');
+      setMessage('Falha ao salvar o rascunho local. Exporte o projeto; o botão global Salvar grava no servidor Grafana.');
+    }
+  }, [project, projectLoadKey, storageKey, serverVersion, onProjectChange, onDraftStatusChange]);
 
   const patchSceneObject = useCallback((id: string, patch: Partial<SceneObjectDocument>, recordHistory = true) => {
     const current = sceneRef.current;
@@ -624,7 +753,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!active || !editMode) {return;}
+      if (saving || !active || !editMode) {return;}
       const target = event.target as HTMLElement | null;
       if (target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) {return;}
       const command = event.ctrlKey || event.metaKey;
@@ -652,7 +781,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [areaSelection, batchPreviewBefore, copySelection, deleteObjects, duplicateSelection, active, editMode, groupSelection, pasteSelection, pipeToolActive, placementCoordinates, redo, selectedIds, setSelection, ungroupSelection, undo]);
+  }, [areaSelection, batchPreviewBefore, copySelection, deleteObjects, duplicateSelection, active, editMode, groupSelection, pasteSelection, pipeToolActive, placementCoordinates, redo, selectedIds, setSelection, ungroupSelection, undo, saving]);
 
 
   useEffect(() => {
@@ -664,6 +793,19 @@ export function Vision3DEditor({ theme, active = true }: Props) {
       try {
         const engine = Engine.create(canvasRef.current, scene, {
           onSelect: (id) => {setSelectedId(id); setSelectedIds(id ? [id] : []);},
+          onCustomNodeSelect: (objectId, nodeId) => {setSelectedCustomNodeId(nodeId); engineRef.current?.highlightCustomNode?.(objectId, nodeId); engineRef.current?.setCustomNodeTransformTarget?.(objectId, nodeId);},
+          onCustomNodeTransform: (objectId, nodeId, position, rotation, scale, commit) => {
+            if (!commit) {return;}
+            const current = sceneRef.current;
+            const object = current.objects.find((item) => item.id === objectId);
+            if (!object?.customModel) {return;}
+            const customModel = { ...object.customModel, nodes: object.customModel.nodes.map((node) => node.id === nodeId ? { ...node, position, rotation, scale } : node) };
+            const updated = { ...object, customModel };
+            const next = { ...current, objects: current.objects.map((item) => item.id === objectId ? updated : item) };
+            commitDocument(next);
+            engineRef.current?.update(updated);
+            engineRef.current?.setCustomNodeTransformTarget?.(objectId, nodeId);
+          },
           onSelectionChange: (ids, primaryId) => {setSelectedIds(ids); setSelectedId(primaryId);},
           onTransform: (id, position, rotation, scale) => {
             const next = {
@@ -880,17 +1022,84 @@ export function Vision3DEditor({ theme, active = true }: Props) {
   const updateSelected = (patch: Partial<SceneObjectDocument>) => {
     if (selected) {patchSceneObject(selected.id, patch);}
   };
-  const patchCustomNode = (nodeId: string, patch: Partial<NonNullable<SceneObjectDocument['customModel']>['nodes'][number]>) => {
+  const patchCustomNode = (nodeId: string, patch: Partial<NonNullable<SceneObjectDocument['customModel']>['nodes'][number]>, recordHistory = true) => {
     if (!selected?.customModel) {return;}
     const node = selected.customModel.nodes.find((item) => item.id === nodeId);
     if (!node || (node.locked && patch.locked !== false)) {setMessage('A subparte está bloqueada para edição.'); return;}
     const customModel = { ...selected.customModel, nodes: selected.customModel.nodes.map((item) => item.id === nodeId ? { ...item, ...patch } : item) };
-    patchSceneObject(selected.id, { customModel });
+    patchSceneObject(selected.id, { customModel }, recordHistory);
     engineRef.current?.highlightCustomNode?.(selected.id, nodeId);
+    engineRef.current?.setCustomNodeTransformTarget?.(selected.id, nodeId);
+  };
+  const addCustomParameter = (nodeId: string, property: ModelParameterProperty) => {
+    if (!selected?.customModel) {return;}
+    const node = selected.customModel.nodes.find((item) => item.id === nodeId);
+    if (!node || node.kind !== 'mesh') {return;}
+    const targetValue = property === 'material.color' ? node.material?.color : node.geometry?.[property.slice('geometry.'.length) as keyof NonNullable<typeof node.geometry>];
+    if (typeof targetValue !== 'number' && typeof targetValue !== 'string') {return;}
+    if ((selected.customModel.parameters ?? []).some((parameter) => parameter.targetNodeId === nodeId && parameter.property === property)) {setMessage('Esta propriedade já está vinculada a um parâmetro.'); return;}
+    const propertyName = property.split('.').pop() ?? 'Valor';
+    const name = window.prompt('Nome do parâmetro', propertyName.replace(/^[a-z]/, (letter) => letter.toLocaleUpperCase()));
+    if (!name?.trim()) {return;}
+    const numericMax = property === 'geometry.tube' ? 250 : ['geometry.radius', 'geometry.radiusTop', 'geometry.radiusBottom'].includes(property) ? 500 : 1_000;
+    const minimumPrompt = typeof targetValue === 'number' ? window.prompt('Valor mínimo', '0.001') : null;
+    const maximumPrompt = typeof targetValue === 'number' ? window.prompt('Valor máximo', String(numericMax)) : null;
+    if ((typeof targetValue === 'number') && (minimumPrompt === null || maximumPrompt === null)) {return;}
+    const minimum = minimumPrompt === null ? undefined : Number(minimumPrompt);
+    const maximum = maximumPrompt === null ? undefined : Number(maximumPrompt);
+    if (typeof targetValue === 'number' && (!Number.isFinite(minimum) || !Number.isFinite(maximum) || Number(minimum) < 0.001 || Number(maximum) > numericMax || Number(minimum) > targetValue || Number(maximum) < targetValue || Number(minimum) >= Number(maximum))) {setMessage('Limites inválidos: precisam conter o valor atual e respeitar o schema da geometria.'); return;}
+    const definition: ModelParameterDefinition = typeof targetValue === 'string'
+      ? { id: `param-${Date.now().toString(36)}`, name: name.trim().slice(0, 80), type: 'color', defaultValue: targetValue, description: '', targetNodeId: nodeId, property }
+      : { id: `param-${Date.now().toString(36)}`, name: name.trim().slice(0, 80), type: 'number', defaultValue: targetValue, minimum, maximum, unit: '', description: '', targetNodeId: nodeId, property };
+    const description = window.prompt('Descrição do parâmetro', '') ?? '';
+    const unit = definition.type === 'number' ? window.prompt('Unidade (opcional)', '') ?? '' : undefined;
+    const parameters = [...(selected.customModel.parameters ?? []), { ...definition, description: description.slice(0, 500), ...(unit !== undefined ? { unit: unit.slice(0, 24) } : {}) }];
+    if (parameters.length > 32) {setMessage('Um modelo pode declarar até 32 parâmetros.'); return;}
+    patchSceneObject(selected.id, { customModel: { ...selected.customModel, parameters } });
+  };
+  const setCustomParameterValue = (parameter: ModelParameterDefinition, value: string | number) => {
+    const model = selected?.customModel;
+    const node = model?.nodes.find((item) => item.id === parameter.targetNodeId);
+    if (!selected || !model || node?.kind !== 'mesh') {return;}
+    if (parameter.type === 'number' && (typeof value !== 'number' || value < (parameter.minimum ?? -10_000) || value > (parameter.maximum ?? 10_000))) {return;}
+    if (parameter.type === 'color' && (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value))) {return;}
+    const customModel = { ...model, nodes: model.nodes.map((item) => item.id !== node.id ? item : parameter.property === 'material.color'
+      ? { ...item, material: item.material ? { ...item.material, color: String(value) } : item.material }
+      : { ...item, geometry: item.geometry ? { ...item.geometry, [parameter.property.slice('geometry.'.length)]: value } : item.geometry }) };
+    patchSceneObject(selected.id, { customModel });
+  };
+  const addCustomPort = (nodeId: string) => {
+    if (!selected?.customModel || (selected.customModel.ports?.length ?? 0) >= 64) {setMessage('Cada modelo suporta até 64 portas.'); return;}
+    const name = window.prompt('Nome da porta');
+    if (!name?.trim()) {return;}
+    const kindPrompt = window.prompt('Tipo: fluid, shaft, material ou load', 'fluid');
+    if (!kindPrompt || !['fluid', 'shaft', 'material', 'load'].includes(kindPrompt)) {setMessage('Tipo de porta inválido.'); return;}
+    const vectorPrompt = (label: string, fallback: string): { x: number; y: number; z: number } | undefined => {
+      const raw = window.prompt(label, fallback);
+      if (raw === null) {return undefined;}
+      const values = raw.split(',').map((item) => Number(item.trim()));
+      return values.length === 3 && values.every(Number.isFinite) ? { x: values[0], y: values[1], z: values[2] } : undefined;
+    };
+    const position = vectorPrompt('Posição local X,Y,Z', '0,0,0');
+    const direction = vectorPrompt('Direção local X,Y,Z', '1,0,0');
+    if (!position || !direction || Math.hypot(direction.x, direction.y, direction.z) < 1e-6) {setMessage('Posição/direção inválida. Informe três números e uma direção não nula.'); return;}
+    const diameterText = kindPrompt === 'fluid' || kindPrompt === 'material' ? window.prompt('Diâmetro (opcional)', '0.3') : null;
+    if (diameterText === null && (kindPrompt === 'fluid' || kindPrompt === 'material')) {return;}
+    const diameter = diameterText === null || diameterText.trim() === '' ? undefined : Number(diameterText);
+    const port: ModelPortDefinition = { id: `custom-port-${Date.now().toString(36)}`, name: name.trim().slice(0, 80), kind: kindPrompt as ModelPortDefinition['kind'], nodeId, position, direction, ...(diameter !== undefined ? { diameter } : {}) };
+    const customModel = { ...selected.customModel, ports: [...(selected.customModel.ports ?? []), port] };
+    if (!validateCustomModel(customModel)) {setMessage('A porta excede os limites do schema ou possui diâmetro inválido.'); return;}
+    patchSceneObject(selected.id, { customModel });
+  };
+  const renderCustomNodeVector = (label: string, property: 'position' | 'rotation' | 'scale', vector: Vector3Value) => {
+    const min = property === 'scale' ? 0.01 : property === 'rotation' ? -Math.PI * 20 : -10_000;
+    const max = property === 'scale' ? 100 : property === 'rotation' ? Math.PI * 20 : 10_000;
+    return <fieldset style={{ ...ui.inspectorSection, margin: '6px 0', padding: 7 }}><legend>{label}{property === 'rotation' ? ' (rad)' : ''}</legend><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 4 }}>{(['x', 'y', 'z'] as const).map((axis) => <label key={axis} style={ui.field}>{axis.toUpperCase()}<input type="number" min={min} max={max} aria-label={`${label} ${axis.toUpperCase()}`} step="0.1" style={ui.input} value={vector[axis]} onChange={(event) => {const value = Number(event.currentTarget.value); if (Number.isFinite(value) && value >= min && value <= max) {patchCustomNode(selectedCustomNode!.id, { [property]: { ...vector, [axis]: value } }, false);}}} onBlur={() => historyRef.current?.push(sceneRef.current)} /></label>)}</div></fieldset>;
   };
   const selectCustomNode = (objectId: string, nodeId: string) => {
     setSelectedId(objectId); setSelection([objectId], objectId); setSelectedCustomNodeId(nodeId);
     engineRef.current?.highlightCustomNode?.(objectId, nodeId);
+    engineRef.current?.setCustomNodeTransformTarget?.(objectId, nodeId);
   };
   const resetSelectedTransform = (property: 'position' | 'rotation' | 'scale') => {
     if (!selected) {return;}
@@ -942,6 +1151,41 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     } catch (error) {setMessage(error instanceof Error ? error.message : 'Não foi possível exportar o projeto.');}
   };
 
+  const exportRecoveryProject = () => {
+    if (!recoveryProject) {return;}
+    const blob = new Blob([serializeSceneProject(recoveryProject)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const link = document.createElement('a');
+    link.href = url; link.download = `${recoveryProject.scenes[0]?.name ?? 'rascunho'}-rascunho-recuperado.json`; link.click(); URL.revokeObjectURL(url);
+    setMessage('Rascunho recuperado exportado; a cópia local original foi preservada.');
+  };
+
+  const exportInvalidDraft = () => {
+    if (!invalidDraftRaw) {return;}
+    const blob = new Blob([invalidDraftRaw], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const link = document.createElement('a');
+    link.href = url; link.download = 'rascunho-3d-invalido-preservado.json'; link.click(); URL.revokeObjectURL(url);
+    setMessage('Conteúdo inválido do rascunho exportado para inspeção.');
+  };
+
+  const useRecoveryProject = () => {
+    if (!recoveryProject || !window.confirm('Substituir o projeto ativo pelo rascunho local recuperado? Exporte uma cópia antes se quiser manter as duas versões.')) {return;}
+    const recovered = deserializeSceneProject(serializeSceneProject(recoveryProject));
+    localDraftConflictRef.current = false; setRecoveryProject(undefined); setDraftStatus('local');
+    projectRef.current = recovered; setProject(recovered); setActiveSceneId(recovered.activeSceneId);
+    const nextScene = recovered.scenes.find((item) => item.id === recovered.activeSceneId)!;
+    sceneRef.current = nextScene; setScene(nextScene); engineRef.current?.setScene(nextScene);
+    historyRef.current = new SceneHistory(nextScene); sceneHistoriesRef.current.set(nextScene.id, historyRef.current);
+    setMessage('Rascunho local recuperado. Revise-o e use Salvar no cabeçalho para gravar no servidor.');
+  };
+
+  const discardRecoveryProject = () => {
+    if (!recoveryProject || !window.confirm('Descartar somente a cópia recuperada em memória e manter o projeto servidor ativo? A cópia local no navegador não será apagada.')) {return;}
+    try {localStorage.setItem(`${storageKey}:recovery:${Date.now()}`, JSON.stringify({ draftVersion: 1, project: recoveryProject, updatedAt: Date.now() }));}
+    catch {setMessage('Não foi possível arquivar o rascunho recuperado. Exporte-o antes de continuar.'); return;}
+    localDraftConflictRef.current = false; setRecoveryProject(undefined); setDraftStatus('none');
+    setMessage('Projeto do servidor mantido. O rascunho recuperado foi arquivado separadamente e o original continua no navegador.');
+  };
+
   const importProject = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
     if (!file) {return;}
@@ -988,9 +1232,12 @@ export function Vision3DEditor({ theme, active = true }: Props) {
   const saveScene = () => {
     try {
       const snapshot = projectSnapshot();
-      localStorage.setItem(STORAGE_KEY, serializeSceneProject(snapshot));
+      const serializedProject = serializeSceneProject(snapshot);
+      const baseServerFingerprint = serverProjectRef.current ? serializeSceneProject(serverProjectRef.current) : undefined;
+      localStorage.setItem(storageKey, JSON.stringify({ draftVersion: 1, project: snapshot, baseServerVersion: serverVersion, baseServerFingerprint, updatedAt: Date.now() }));
       projectRef.current = snapshot; setProject(snapshot);
-      setMessage('Projeto salvo neste navegador: cenas e componentes. Para backup ou uso em outro navegador, exporte o projeto JSON.');
+      setDraftStatus(serverProjectRef.current && serializedProject === baseServerFingerprint ? 'none' : 'local');
+      setMessage('Rascunho local atualizado. Use Salvar no cabeçalho para persistir o projeto no Grafana; exporte JSON para backup.');
     } catch {
       setMessage('Não foi possível salvar a cena no armazenamento local.');
     }
@@ -1108,10 +1355,10 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     updateSelected({ bindings: selected.bindings.filter((item) => item !== binding) });
   };
 
-  const connectionPortOptions = scene.objects.flatMap((object) => (definitionFor(object.type).ports ?? []).map((port) => ({
+  const connectionPortOptions = scene.objects.flatMap((object) => getSceneObjectPorts(object).map((port) => ({
     value: JSON.stringify([object.id, port.id]), label: `${object.name} · ${port.label}`,
   })));
-  const fluidPortOptions = scene.objects.flatMap((object) => (definitionFor(object.type).ports ?? []).filter((port) => port.kind === 'fluid').map((port) => ({
+  const fluidPortOptions = scene.objects.flatMap((object) => getSceneObjectPorts(object).filter((port) => port.kind === 'fluid').map((port) => ({
     value: JSON.stringify([object.id, port.id]), label: `${object.name} · ${port.label}`,
   })));
   const updatePipeRoute = (id: string, patch: Partial<ScenePipeRoute>) => {
@@ -1165,8 +1412,8 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     if (from && to) {
       const fromObject = current.objects.find((object) => object.id === from!.objectId);
       const toObject = current.objects.find((object) => object.id === to!.objectId);
-      const fromPort = fromObject && definitionFor(fromObject.type).ports?.find((port) => port.id === from!.portId);
-      const toPort = toObject && definitionFor(toObject.type).ports?.find((port) => port.id === to!.portId);
+      const fromPort = fromObject && getSceneObjectPorts(fromObject).find((port) => port.id === from!.portId);
+      const toPort = toObject && getSceneObjectPorts(toObject).find((port) => port.id === to!.portId);
       if (!fromPort || !toPort) {setMessage('A rota referencia uma porta que não existe mais.'); return;}
       const compatibility = evaluatePortCompatibility(fromPort, toPort);
       if (compatibility.status === 'incompatible') {setMessage(`Portas incompatíveis para tubulação: ${compatibility.reason}.`); return;}
@@ -1185,8 +1432,8 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     if (fromParts.length !== 2 || toParts.length !== 2 || fromParts[0] === toParts[0]) {setMessage('Uma conexão deve ligar portas de dois equipamentos diferentes.'); return;}
     const fromObject = scene.objects.find((object) => object.id === fromParts[0]);
     const toObject = scene.objects.find((object) => object.id === toParts[0]);
-    const fromPort = fromObject && definitionFor(fromObject.type).ports?.find((port) => port.id === fromParts[1]);
-    const toPort = toObject && definitionFor(toObject.type).ports?.find((port) => port.id === toParts[1]);
+    const fromPort = fromObject && getSceneObjectPorts(fromObject).find((port) => port.id === fromParts[1]);
+    const toPort = toObject && getSceneObjectPorts(toObject).find((port) => port.id === toParts[1]);
     if (!fromObject || !toObject || !fromPort || !toPort) {setMessage('Uma das portas selecionadas não existe mais.'); return;}
     const compatibility = evaluatePortCompatibility(fromPort, toPort);
     if (compatibility.status === 'incompatible') {setMessage(`Conexão incompatível: ${compatibility.reason}.`); return;}
@@ -1206,8 +1453,8 @@ export function Vision3DEditor({ theme, active = true }: Props) {
     catch { setMessage('Selecione uma porta de origem e uma de destino.'); return; }
     const source = scene.objects.find((object) => object.id === from[0]);
     const destination = scene.objects.find((object) => object.id === to[0]);
-    const sourcePort = source && definitionFor(source.type).ports?.find((port) => port.id === from[1]);
-    const destinationPort = destination && definitionFor(destination.type).ports?.find((port) => port.id === to[1]);
+    const sourcePort = source && getSceneObjectPorts(source).find((port) => port.id === from[1]);
+    const destinationPort = destination && getSceneObjectPorts(destination).find((port) => port.id === to[1]);
     if (!source || !destination || !sourcePort || !destinationPort) { setMessage('Uma das portas selecionadas não existe mais.'); return; }
     const compatibility = evaluatePortCompatibility(sourcePort, destinationPort);
     if (compatibility.status === 'incompatible') { setMessage(`Alinhamento incompatível: ${compatibility.reason}.`); return; }
@@ -1391,7 +1638,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
   }, []);
 
   return (
-      <div ref={shellRef} style={ui.shell} data-testid="vision3d-editor">
+      <div ref={shellRef} style={{ ...ui.shell, pointerEvents: saving ? 'none' : 'auto' }} data-testid="vision3d-editor" aria-busy={saving}>
       <style>{`[data-testid=\"vision3d-toolbar\"] details > summary { cursor: pointer; list-style: none; padding: 7px 9px; border: 1px solid ${dark ? '#324957' : '#d6dfe4'}; border-radius: 6px; white-space: nowrap; } [data-testid=\"vision3d-toolbar\"] details[open] > summary { border-color: #d82b91; color: ${dark ? '#f3b5d9' : '#8d155d'}; } [data-testid=\"vision3d-toolbar\"] details > summary::-webkit-details-marker { display: none; }`}</style>
       <style>{`[data-testid=\"vision3d-editor\"] select { color-scheme: ${dark ? 'dark' : 'light'}; } [data-testid=\"vision3d-editor\"] select option { color: ${dark ? '#dce5ec' : '#1d2b36'}; background-color: ${dark ? '#17232c' : '#ffffff'}; }`}</style>
       <div ref={toolbarRef} style={ui.toolbar} data-testid="vision3d-toolbar">
@@ -1412,6 +1659,9 @@ export function Vision3DEditor({ theme, active = true }: Props) {
         <span aria-hidden="true" style={{ flex: '1 1 16px', minWidth: 16 }} />
         {editMode && <>
           <details data-vision3d-top-menu="true" onToggle={(event) => handleTopMenuToggle(event.currentTarget)} style={ui.menu}><summary>Arquivo</summary><div data-vision3d-menu-popover="true" style={ui.menuPopover}>
+            {draftStatus !== 'none' && <p role="status" style={ui.menuHint}>{draftStatus === 'local' ? 'Rascunho local: ainda não confirmado pelo servidor.' : draftStatus === 'conflict' ? 'Conflito: o servidor mudou. O rascunho local foi preservado para recuperação.' : 'Falha no rascunho local. Exporte antes de continuar.'}</p>}
+            {recoveryProject && <><button type="button" style={ui.menuAction} onClick={exportRecoveryProject}>Exportar rascunho recuperado</button><button type="button" style={ui.menuAction} onClick={useRecoveryProject}>Usar rascunho local</button>{draftStatus === 'conflict' && <button type="button" style={ui.menuAction} onClick={discardRecoveryProject}>Manter versão do servidor</button>}</>}
+            {invalidDraftRaw && <button type="button" style={ui.menuAction} onClick={exportInvalidDraft}>Exportar rascunho inválido preservado</button>}
             <label style={ui.field}>Cenário demonstrativo<select aria-label="Cenário demonstrativo" style={ui.input} value={selectedExampleId} onChange={(event) => setSelectedExampleId(event.currentTarget.value as SceneExampleId)}>{SCENE_EXAMPLES.map((example) => <option key={example.id} value={example.id}>{example.label}</option>)}</select></label>
             <button type="button" style={ui.menuAction} onClick={() => createProjectScene('empty')}>Nova cena vazia</button>
             <button type="button" style={ui.menuAction} onClick={() => createProjectScene('demo')}>Criar cena de demonstração</button>
@@ -1502,7 +1752,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
             </div>
             <input ref={componentImportRef} type="file" accept="application/json,.json" hidden aria-label="Importar componente personalizado" onChange={importComponentDefinition} />
             {filteredComponents.map((component) => <div key={component.id} style={{ position: 'relative', marginTop: 6, padding: 6, border: `1px solid ${dark ? '#2c3c47' : '#e1e7ea'}`, borderRadius: 5 }}>
-              <button type="button" draggable aria-label={`Inserir componente ${component.name}`} title={`${component.description} · v${component.version} · código armazenado sem execução`} style={{ ...ui.rowButton, display: 'block', width: '100%', textAlign: 'left', margin: 0, padding: '3px 2px' }} onClick={() => insertCustomComponent(component)} onDragStart={(event) => beginCustomComponentDrag(event, component)} onDragEnd={() => {if (placementCoordinates) {engineRef.current?.cancelPlacement(); setPlacementCoordinates(undefined);}}}><strong>{component.name}</strong><small style={{ display: 'block', opacity: .75 }}>v{component.version} · {component.description || component.category}</small></button>
+              <button type="button" draggable aria-label={`Inserir componente ${component.name}`} title={`${component.description} · v${component.version} · código armazenado sem execução`} style={{ ...ui.rowButton, display: 'flex', alignItems: 'center', gap: 7, width: '100%', textAlign: 'left', margin: 0, padding: '3px 2px' }} onClick={() => insertCustomComponent(component)} onDragStart={(event) => beginCustomComponentDrag(event, component)} onDragEnd={() => {if (placementCoordinates) {engineRef.current?.cancelPlacement(); setPlacementCoordinates(undefined);}}}><CustomComponentThumbnail definition={component.definition} /><span style={{ minWidth: 0 }}><strong>{component.name}</strong><small style={{ display: 'block', opacity: .75 }}>v{component.version} · {component.description || component.category}</small></span></button>
               <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}><button type="button" style={ui.button} onClick={() => duplicateComponentDefinition(component)}>Duplicar definição</button><button type="button" style={ui.button} onClick={() => editComponentMetadata(component)}>Editar metadados</button><button type="button" style={ui.button} disabled={!selected?.customModel} onClick={() => updateComponentFromSelection(component)}>Atualizar da seleção</button><button type="button" style={ui.button} onClick={() => exportComponentDefinition(component)}>Exportar</button><button type="button" style={ui.button} onClick={() => deleteComponentDefinition(component)}>Excluir definição</button></div>
             </div>)}
             {!project.components.length && <small>Nenhum componente salvo. Selecione um modelo procedural aplicado à cena para criar uma definição reutilizável.</small>}
@@ -1591,7 +1841,37 @@ export function Vision3DEditor({ theme, active = true }: Props) {
         <aside style={{ ...ui.rightPanel, gridColumn: !compact && editMode ? '5' : undefined, position: compact || !editMode ? 'absolute' : 'relative', top: compact || !editMode ? 0 : undefined, bottom: compact || !editMode ? 0 : undefined, right: 0, zIndex: 3, width: compact ? 'min(280px, 78vw)' : rightPanelWidth, display: (editMode || selected) && !rightCollapsed && (!compact || showInspectorPanel || !editMode) ? 'block' : 'none' }} aria-label="Propriedades e simulação">
           <h2 style={{ ...ui.title, display: 'flex', alignItems: 'center' }}><span style={{ flex: 1 }}>Inspeção</span>{!compact && <><button type="button" style={ui.button} title="Restaurar largura padrão" aria-label="Restaurar largura do inspetor" onClick={() => setRightPanelWidth(320)}>↔</button><button type="button" style={ui.button} aria-label="Recolher painel direito" onClick={() => setRightCollapsed(true)}>›</button></>}</h2>
           {!selected && <section data-testid="vision3d-scene-summary" aria-label="Resumo da cena" style={{ ...ui.inspectorSection, color: dark ? '#aebdca' : '#586a75' }}><strong>{scene.name}</strong><div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 6, marginTop: 8 }}><span>Equipamentos</span><strong>{scene.objects.length}</strong><span>Conexões</span><strong>{(scene.connections ?? []).length}</strong><span>Tubulações</span><strong>{(scene.pipes ?? []).length}</strong><span>Camadas</span><strong>{scene.layers.length}</strong></div><small>Selecione um equipamento para inspecionar suas propriedades.</small></section>}
-          {selected && selectedCustomNode && <section aria-label={`Propriedades da subparte ${selectedCustomNode.name}`} style={{ ...ui.inspectorSection, borderColor: '#d82b91' }}><strong>Subparte · {selectedCustomNode.kind === 'group' ? 'Grupo' : 'Malha'}</strong><label style={ui.field}>Nome<input aria-label="Nome da subparte" style={ui.input} value={customNodeNameDraft || selectedCustomNode.name} onFocus={() => setCustomNodeNameDraft(selectedCustomNode.name)} onChange={(event) => setCustomNodeNameDraft(event.currentTarget.value.slice(0, 120))} onBlur={() => {const name = customNodeNameDraft.trim(); if (name && name !== selectedCustomNode.name) {patchCustomNode(selectedCustomNode.id, { name });} setCustomNodeNameDraft('');}} /></label><label style={ui.rowButton}><input type="checkbox" aria-label="Visibilidade da subparte" checked={selectedCustomNode.visible} onChange={(event) => patchCustomNode(selectedCustomNode.id, { visible: event.currentTarget.checked })} /> Visível</label><label style={ui.rowButton}><input type="checkbox" aria-label="Bloquear subparte" checked={Boolean(selectedCustomNode.locked)} onChange={(event) => patchCustomNode(selectedCustomNode.id, { locked: event.currentTarget.checked })} /> Bloqueada</label>{selectedCustomNode.kind === 'mesh' && selectedCustomNode.material && <label style={ui.field}>Material · cor<input aria-label="Material da subparte" type="color" style={ui.input} value={selectedCustomNode.material.color} onChange={(event) => patchCustomNode(selectedCustomNode.id, { material: { ...selectedCustomNode.material!, color: event.currentTarget.value } })} /></label>}<small>O destaque no canvas usa o ID estável do nó. Transformações locais editáveis continuam pendentes.</small></section>}
+          {selected?.customModel?.parameters?.length ? <section aria-label="Parâmetros da instância" style={{ ...ui.inspectorSection, borderColor: '#d82b91' }}><strong>Parâmetros · instância independente</strong>{selected.customModel.parameters.map((parameter) => {
+            const target = selected.customModel!.nodes.find((node) => node.id === parameter.targetNodeId);
+            const value = parameter.property === 'material.color' ? target?.kind === 'mesh' ? target.material?.color : undefined : target?.kind === 'mesh' ? target.geometry?.[parameter.property.slice('geometry.'.length) as keyof NonNullable<typeof target.geometry>] : undefined;
+            if (typeof value !== 'number' && typeof value !== 'string') {return null;}
+            return <label key={parameter.id} style={ui.field} title={`${parameter.description}${parameter.unit ? ` · ${parameter.unit}` : ''}`}>{parameter.name}<input type={parameter.type === 'color' ? 'color' : 'number'} min={parameter.minimum} max={parameter.maximum} step="0.1" aria-label={`Parâmetro ${parameter.name}`} style={ui.input} value={value} onChange={(event) => setCustomParameterValue(parameter, parameter.type === 'color' ? event.currentTarget.value : Number(event.currentTarget.value))} /></label>;
+          })}<small>Alterações afetam somente esta instância; nenhuma regeneração JavaScript é executada.</small></section> : null}
+          {selected && selectedCustomNode && <section aria-label={`Propriedades da subparte ${selectedCustomNode.name}`} style={{ ...ui.inspectorSection, borderColor: '#d82b91' }}>
+            <strong>Subparte · {selectedCustomNode.kind === 'group' ? 'Grupo' : 'Malha'}</strong>
+            <label style={ui.field}>Nome<input aria-label="Nome da subparte" style={ui.input} value={customNodeNameDraft || selectedCustomNode.name} onFocus={() => setCustomNodeNameDraft(selectedCustomNode.name)} onChange={(event) => setCustomNodeNameDraft(event.currentTarget.value.slice(0, 120))} onBlur={() => {const name = customNodeNameDraft.trim(); if (name && name !== selectedCustomNode.name) {patchCustomNode(selectedCustomNode.id, { name });} setCustomNodeNameDraft('');}} /></label>
+            <label style={ui.rowButton}><input type="checkbox" aria-label="Visibilidade da subparte" checked={selectedCustomNode.visible} onChange={(event) => patchCustomNode(selectedCustomNode.id, { visible: event.currentTarget.checked })} /> Visível</label>
+            <label style={ui.rowButton}><input type="checkbox" aria-label="Bloquear subparte" checked={Boolean(selectedCustomNode.locked)} onChange={(event) => patchCustomNode(selectedCustomNode.id, { locked: !selectedCustomNode.locked })} /> Bloqueada</label>
+            {renderCustomNodeVector('Posição local', 'position', selectedCustomNode.position)}
+            {renderCustomNodeVector('Rotação local', 'rotation', selectedCustomNode.rotation)}
+            {renderCustomNodeVector('Escala local', 'scale', selectedCustomNode.scale)}
+            {selectedCustomNode.kind === 'group' && <fieldset style={{ ...ui.inspectorSection, margin: '6px 0', padding: 7 }}><legend>Animação declarativa</legend>{selectedCustomNode.animation ? <>
+              <label style={ui.field}>Propriedade<select aria-label="Propriedade da animação" style={ui.input} value={selectedCustomNode.animation.property} onChange={(event) => patchCustomNode(selectedCustomNode.id, { animation: { ...selectedCustomNode.animation!, property: event.currentTarget.value as ModelAnimation['property'] } })}>{(['position', 'rotation', 'scale'] as const).map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+              <label style={ui.field}>Eixo<select aria-label="Eixo da animação" style={ui.input} value={selectedCustomNode.animation.axis} onChange={(event) => patchCustomNode(selectedCustomNode.id, { animation: { ...selectedCustomNode.animation!, axis: event.currentTarget.value as ModelAnimation['axis'] } })}>{(['x', 'y', 'z'] as const).map((value) => <option key={value} value={value}>{value.toUpperCase()}</option>)}</select></label>
+              {(['from', 'to', 'durationMs'] as const).map((key) => <label key={key} style={ui.field}>{key === 'durationMs' ? 'Duração (ms)' : key === 'from' ? 'Valor inicial' : 'Valor final'}<input type="number" min={key === 'durationMs' ? 250 : -10_000} max={key === 'durationMs' ? 60_000 : 10_000} step={key === 'durationMs' ? 250 : 0.1} aria-label={key === 'durationMs' ? 'Duração da animação (ms)' : key === 'from' ? 'Valor inicial da animação' : 'Valor final da animação'} style={ui.input} value={selectedCustomNode.animation?.[key] ?? 0} onChange={(event) => {const value = Number(event.currentTarget.value); const minimum = key === 'durationMs' ? 250 : -10_000; const maximum = key === 'durationMs' ? 60_000 : 10_000; if (Number.isFinite(value) && value >= minimum && value <= maximum && selectedCustomNode.animation) {patchCustomNode(selectedCustomNode.id, { animation: { ...selectedCustomNode.animation, [key]: value } });}}} /></label>)}
+              <label style={ui.field}>Repetição<select aria-label="Repetição da animação" style={ui.input} value={selectedCustomNode.animation.repeat} onChange={(event) => patchCustomNode(selectedCustomNode.id, { animation: { ...selectedCustomNode.animation!, repeat: event.currentTarget.value as ModelAnimation['repeat'] } })}>{(['none', 'loop', 'yoyo'] as const).map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+              <button type="button" style={ui.button} aria-pressed={simulation.playing} onClick={() => setSimulation((current) => ({ ...current, playing: !current.playing }))}>{simulation.playing ? 'Pausar simulação' : 'Testar animação'}</button>
+              <button type="button" style={ui.button} onClick={() => patchCustomNode(selectedCustomNode.id, { animation: undefined })}>Remover animação</button>
+            </> : <button type="button" style={ui.button} onClick={() => patchCustomNode(selectedCustomNode.id, { animation: { property: 'rotation', axis: 'y', from: 0, to: Math.PI * 2, durationMs: 5_000, repeat: 'loop' } })}>Adicionar animação</button>}</fieldset>}
+            {selectedCustomNode.kind === 'mesh' && selectedCustomNode.geometry && <fieldset style={{ ...ui.inspectorSection, margin: '6px 0', padding: 7 }}><legend>Geometria · {selectedCustomNode.geometry.kind}</legend>{(['width', 'height', 'depth', 'radius', 'radiusTop', 'radiusBottom', 'tube'] as const).filter((key) => selectedCustomNode.geometry?.[key] !== undefined).map((key) => {const max = key === 'tube' ? 250 : ['radius', 'radiusTop', 'radiusBottom'].includes(key) ? 500 : 1_000; const parameterProperty = `geometry.${key}` as ModelParameterProperty; const hasParameter = selected.customModel?.parameters?.some((parameter) => parameter.targetNodeId === selectedCustomNode.id && parameter.property === parameterProperty); return <label key={key} style={ui.field}>{key}<input type="number" min="0.001" max={max} step="0.1" aria-label={`Geometria ${key}`} style={ui.input} value={selectedCustomNode.geometry?.[key]} onChange={(event) => {const value = Number(event.currentTarget.value); if (Number.isFinite(value) && value >= 0.001 && value <= max) {patchCustomNode(selectedCustomNode.id, { geometry: { ...selectedCustomNode.geometry!, [key]: value } }, false);}}} onBlur={() => historyRef.current?.push(sceneRef.current)} />{!hasParameter && <button type="button" style={ui.button} onClick={() => addCustomParameter(selectedCustomNode.id, parameterProperty)}>＋ Parâmetro</button>}</label>;})}</fieldset>}
+            {selectedCustomNode.kind === 'mesh' && selectedCustomNode.material && <fieldset style={{ ...ui.inspectorSection, margin: '6px 0', padding: 7 }}><legend>Material</legend>
+              <label style={ui.field}>Cor<input aria-label="Material da subparte" type="color" style={ui.input} value={selectedCustomNode.material.color} onChange={(event) => patchCustomNode(selectedCustomNode.id, { material: { ...selectedCustomNode.material!, color: event.currentTarget.value } }, false)} onBlur={() => historyRef.current?.push(sceneRef.current)} />{!selected.customModel?.parameters?.some((parameter) => parameter.targetNodeId === selectedCustomNode.id && parameter.property === 'material.color') && <button type="button" style={ui.button} onClick={() => addCustomParameter(selectedCustomNode.id, 'material.color')}>＋ Parâmetro de cor</button>}</label>
+              {(['opacity', 'metalness', 'roughness', 'emissiveIntensity'] as const).filter((key) => selectedCustomNode.material?.[key] !== undefined || key !== 'emissiveIntensity').map((key) => {const min = key === 'opacity' ? 0.05 : 0; const max = key === 'emissiveIntensity' ? 8 : 1; return <label key={key} style={ui.field}>{key}<input type="number" min={min} max={max} step="0.05" aria-label={`Material ${key}`} style={ui.input} value={selectedCustomNode.material?.[key] ?? 0} onChange={(event) => {const value = Number(event.currentTarget.value); if (Number.isFinite(value) && value >= min && value <= max) {patchCustomNode(selectedCustomNode.id, { material: { ...selectedCustomNode.material!, [key]: value } }, false);}}} onBlur={() => historyRef.current?.push(sceneRef.current)} /></label>;})}
+              <label style={ui.field}>Emissividade<input aria-label="Material emissivo" type="color" style={ui.input} value={selectedCustomNode.material.emissive ?? '#000000'} onChange={(event) => patchCustomNode(selectedCustomNode.id, { material: { ...selectedCustomNode.material!, emissive: event.currentTarget.value } }, false)} onBlur={() => historyRef.current?.push(sceneRef.current)} /></label>
+            </fieldset>}
+            <fieldset style={{ ...ui.inspectorSection, margin: '6px 0', padding: 7 }}><legend>Portas personalizadas</legend><button type="button" style={ui.button} disabled={(selected.customModel?.ports?.length ?? 0) >= 64} onClick={() => addCustomPort(selectedCustomNode.id)}>＋ Adicionar porta nesta subparte</button>{(selected.customModel?.ports ?? []).filter((port) => port.nodeId === selectedCustomNode.id).map((port) => <div key={port.id} style={{ display: 'flex', gap: 4, alignItems: 'center', marginTop: 5 }}><span style={{ flex: 1 }}>{port.name} · {port.kind}{port.diameter ? ` · Ø ${port.diameter}` : ''} · {port.position.x},{port.position.y},{port.position.z}</span><button type="button" aria-label={`Remover porta ${port.name}`} style={ui.button} onClick={() => patchSceneObject(selected.id, { customModel: { ...selected.customModel!, ports: selected.customModel!.ports?.filter((item) => item.id !== port.id) } })}>×</button></div>)}<small>As portas seguem o transform da subparte e podem ser usadas nas conexões e tubulações visuais.</small></fieldset>
+            <small>A transformação local do nó mantém as coordenadas da hierarquia. O pivô de subparte acompanha a origem local do descritor.</small>
+          </section>}
           {editMode && (connectionToolActive || selectionHasPorts) && <details open={connectionToolActive} style={ui.inspectorSection}><summary>Conexões · {(scene.connections ?? []).length}</summary><section aria-label="Editor de conexões" style={{ marginTop: 10 }}>
 
             <label style={ui.field}>Porta inicial<select aria-label="Porta inicial" style={ui.input} value={connectionFrom} onChange={(event) => setConnectionFrom(event.currentTarget.value)}><option value="">Selecione equipamento e porta</option>{connectionPortOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
@@ -1638,7 +1918,7 @@ export function Vision3DEditor({ theme, active = true }: Props) {
             <label style={ui.field}>Nome<input style={ui.input} value={selected.name} maxLength={120} onChange={(event) => updateSelected({ name: event.currentTarget.value })} /></label>
             <div style={{ ...ui.field, marginBottom: 12 }}><strong>{definitionFor(selected.type).label}</strong><span>{definitionFor(selected.type).description}</span></div>
             {definitionFor(selected.type).properties.length > 0 && <details style={ui.inspectorSection}><summary>Geometria e propriedades</summary><fieldset style={{ margin: '10px 0', padding: 8, border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}><legend>Geometria e propriedades</legend>{definitionFor(selected.type).properties.map((property) => <label key={property.id} style={ui.field}>{property.label}{property.unit ? ` (${property.unit})` : ''}<input aria-label={property.label} type="number" min={property.min} max={property.max} step="any" style={ui.input} value={Number(selected.parameters?.[property.id] ?? ((property.min + property.max) / 2))} onChange={(event) => { const value = Number(event.currentTarget.value); if (Number.isFinite(value) && value >= property.min && value <= property.max) {updateSelected({ parameters: { ...selected.parameters, [property.id]: value } });} }} /></label>)}</fieldset></details>}
-            {definitionFor(selected.type).ports && <details><summary>Portas de conexão (visualização)</summary>{definitionFor(selected.type).ports!.map((port) => <div key={port.id} style={{ ...ui.field, marginTop: 5 }}>{port.label} · {port.kind} · XYZ {port.position.map((part) => part.toFixed(2)).join(', ')}{port.diameter ? ` · Ø ${port.diameter} m ilustrativo` : ''}</div>)}</details>}
+            {getSceneObjectPorts(selected).length > 0 && <details><summary>Portas de conexão</summary>{getSceneObjectPorts(selected).map((port) => <div key={port.id} style={{ ...ui.field, marginTop: 5 }}>{port.label} · {port.kind} · XYZ {port.position.map((part) => part.toFixed(2)).join(', ')}{port.diameter ? ` · Ø ${port.diameter} m ilustrativo` : ''}</div>)}</details>}
             <label style={ui.field}>Biblioteca de materiais<select aria-label="Material" style={ui.input} value={selected.materialPreset ?? 'painted-steel'} onChange={(event) => updateSelected({ materialPreset: event.currentTarget.value as SceneObjectDocument['materialPreset'] })}>{EQUIPMENT_MATERIALS.map((material) => <option key={material.id} value={material.id}>{material.label}</option>)}</select></label>
             <label style={ui.field}>Cor de base<input aria-label="Cor de base" type="color" style={{ ...ui.input, height: 34, padding: 2 }} value={selected.color} onChange={(event) => updateSelected({ color: event.currentTarget.value })} /></label>
             <details style={ui.inspectorSection}><summary>Transformação</summary>{(['position', 'rotation', 'scale'] as const).map((property) => <fieldset key={property} style={{ margin: '10px 0', padding: '8px 7px', border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}><legend style={{ color: dark ? '#aebdca' : '#586a75' }}>{property === 'position' ? 'Posição XYZ (m)' : property === 'rotation' ? 'Rotação XYZ (rad)' : 'Escala XYZ'}</legend><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>{(['x', 'y', 'z'] as const).map((axis) => {const key = `${selected.id}:${property}:${axis}`; return <label key={axis} style={ui.field}>{axis.toUpperCase()}<input style={ui.input} type="number" min={property === 'scale' ? 0.05 : undefined} max={property === 'scale' ? 100 : undefined} step="any" value={transformDrafts[key] ?? Number(selected[property][axis].toFixed(3))} onChange={(event) => {const value = event.currentTarget.value; setTransformDrafts((drafts) => ({ ...drafts, [key]: value }));}} onBlur={(event) => commitTransformDraft(property, axis, event.currentTarget.value)} /></label>;})}</div><button type="button" style={{ ...ui.button, marginTop: 5 }} onClick={() => resetSelectedTransform(property)}>Resetar {property === 'position' ? 'posição' : property === 'rotation' ? 'rotação' : 'escala'}</button></fieldset>)}</details>

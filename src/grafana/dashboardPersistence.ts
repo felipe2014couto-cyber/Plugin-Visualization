@@ -1,6 +1,7 @@
 import { getBackendSrv } from '@grafana/runtime';
 import type { DisplayDocument } from '../display';
 import { PLUGIN_BASE_URL } from '../constants';
+import { deserializeSceneProject, serializeSceneProject } from '../vision3d/scene/SceneProject';
 
 const PIMS_VISION_DASHBOARD_TAG = 'pims-vision';
 const PIMS_VISION_PANEL_ID = 1;
@@ -8,6 +9,7 @@ const PIMS_VISION_PANEL_ID = 1;
 interface GrafanaDashboardResponse {
   dashboard?: {
     pimsVision?: DisplayDocument;
+    version?: number;
   };
   meta?: {
     folderUid?: string;
@@ -17,6 +19,7 @@ interface GrafanaDashboardResponse {
 interface SaveDashboardResponse {
   uid: string;
   url: string;
+  version?: number;
 }
 
 export interface GrafanaDashboardFolder {
@@ -38,6 +41,11 @@ interface GrafanaSearchResult {
 export interface LoadedPimsVisionDashboard {
   document: DisplayDocument;
   folderUid: string;
+  version?: number;
+}
+
+export class DashboardWriteConflictError extends Error {
+  constructor() {super('O dashboard foi alterado no servidor desde que foi aberto. Recarregue antes de salvar.'); this.name = 'DashboardWriteConflictError';}
 }
 
 export async function isGrafanaUserAuthenticated(): Promise<boolean> {
@@ -47,6 +55,19 @@ export async function isGrafanaUserAuthenticated(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export async function getPimsVisionStorageContext(): Promise<string> {
+  const [user, organization] = await Promise.all([
+    getBackendSrv().get<{ id?: number }>('/api/user'),
+    getBackendSrv().get<{ id?: number; orgId?: number }>('/api/org'),
+  ]);
+  const userId = Number(user.id);
+  const orgId = Number(organization.orgId ?? organization.id);
+  if (!Number.isSafeInteger(userId) || userId <= 0 || !Number.isSafeInteger(orgId) || orgId <= 0) {
+    throw new Error('Não foi possível identificar o contexto do usuário e da organização Grafana.');
+  }
+  return `org-${orgId}-user-${userId}`;
 }
 
 export async function loadPimsVisionFolders(): Promise<GrafanaDashboardFolder[]> {
@@ -60,8 +81,11 @@ export async function loadPimsVisionFolders(): Promise<GrafanaDashboardFolder[]>
 export async function loadPimsVisionDashboard(uid: string): Promise<LoadedPimsVisionDashboard | undefined> {
   const response = await getBackendSrv().get<GrafanaDashboardResponse>(`/api/dashboards/uid/${encodeURIComponent(uid)}`);
   const savedDocument = response.dashboard?.pimsVision;
+  const document = savedDocument?.vision3dProject
+    ? { ...savedDocument, vision3dProject: deserializeSceneProject(JSON.stringify(savedDocument.vision3dProject)) }
+    : savedDocument;
   return savedDocument
-    ? { document: savedDocument, folderUid: response.meta?.folderUid ?? '' }
+    ? { document: document!, folderUid: response.meta?.folderUid ?? '', version: response.dashboard?.version }
     : undefined;
 }
 
@@ -91,17 +115,31 @@ export async function savePimsVisionDashboard(
   document: DisplayDocument,
   dashboardUid?: string,
   folderUid = '',
+  dashboardVersion?: number,
 ): Promise<SaveDashboardResponse> {
   const title = document.name.trim() || 'Visualization';
   // Gerar o UID no cliente permite incluir o link correto no painel já na
   // primeira gravação. Antes, toda ação de salvar fazia dois POSTs completos:
   // um para o Grafana gerar o UID e outro apenas para corrigir esse link.
   const uid = dashboardUid ?? createDashboardUid();
-  return getBackendSrv().post<SaveDashboardResponse>('/api/dashboards/db', {
-    dashboard: createDashboardModel(document, title, uid),
-    folderUid,
-    overwrite: Boolean(dashboardUid),
-  });
+  if (document.vision3dProject) {serializeSceneProject(document.vision3dProject);}
+  let version = dashboardVersion;
+  if (dashboardUid && version === undefined) {
+    const current = await getBackendSrv().get<{ dashboard?: { version?: number } }>(`/api/dashboards/uid/${encodeURIComponent(dashboardUid)}`);
+    version = current.dashboard?.version;
+    if (!Number.isSafeInteger(version) || Number(version) < 0) {throw new Error('Não foi possível confirmar a versão atual do dashboard.');}
+  }
+  try {
+    return await getBackendSrv().post<SaveDashboardResponse>('/api/dashboards/db', {
+      dashboard: { ...createDashboardModel(document, title, uid), ...(version === undefined ? {} : { version }) },
+      folderUid,
+      overwrite: Boolean(dashboardUid),
+    });
+  } catch (error) {
+    const candidate = error as { status?: unknown; statusCode?: unknown; data?: { status?: unknown } };
+    if ([409, 412].includes(Number(candidate?.status ?? candidate?.statusCode ?? candidate?.data?.status))) {throw new DashboardWriteConflictError();}
+    throw error;
+  }
 }
 
 function createDashboardUid(): string {

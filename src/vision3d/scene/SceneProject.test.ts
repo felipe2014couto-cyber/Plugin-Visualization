@@ -1,5 +1,5 @@
 import { createEmptyScene, createSceneObject } from './SceneDocument';
-import { createSceneProject, deserializeSceneProject, serializeSceneProject, validateSceneProject, type CustomComponentDefinition } from './SceneProject';
+import { cloneSceneProjectForSaveAs, createSceneProject, deserializeSceneProject, serializeSceneProject, validateSceneProject, type CustomComponentDefinition } from './SceneProject';
 
 const model = { version: 1 as const, name: 'Pilar', nodes: [{ id: 'n1', kind: 'mesh' as const, name: 'Corpo', parentId: 'root', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, visible: true, geometry: { kind: 'box' as const, width: 1, height: 2, depth: 1 }, material: { color: '#718797', metalness: 0.5, roughness: 0.4, opacity: 1 } }] };
 const component: CustomComponentDefinition = { id: 'component-1', name: 'Pilar', description: 'Pilar estrutural', category: 'Estruturas', version: 1, source: 'model.scene("Pilar");', definition: model };
@@ -25,6 +25,15 @@ describe('project document', () => {
     expect(restored.scenes).toHaveLength(1);
     expect(restored.scenes[0]).toEqual(scene);
     expect(restored.activeSceneId).toBe(scene.id);
+  });
+
+  it('assigns a new project identity to Save As copies without mutating the original', () => {
+    const original = createSceneProject(createEmptyScene());
+    const copy = cloneSceneProjectForSaveAs(original);
+    expect(copy.projectId).not.toBe(original.projectId);
+    expect(copy.scenes).toEqual(original.scenes);
+    expect(copy).not.toBe(original);
+    expect(original.projectId).not.toBe(copy.projectId);
   });
 
   it('rejects duplicate IDs, broken active-scene references, and oversized source', () => {
