@@ -1,4 +1,4 @@
-import { closeOracleSession, createOracleSession, getApiBaseUrl, runOracleQuery } from './oracleApi';
+import { closeOracleSession, createOracleSession, ensureOracleSession, getApiBaseUrl, getOracleSessionStatus, runOracleQuery } from './oracleApi';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return {
@@ -47,6 +47,39 @@ describe('oracleApi security contract', () => {
       sql: 'SELECT 1 FROM DUAL', max_rows: 2000, params: {},
     });
     delete window.__PIMS_SIP_API_BASE_URL__;
+  });
+
+  it('verifies the HttpOnly session through the service without returning a token', async () => {
+    window.__PIMS_SIP_API_BASE_URL__ = '/api/sip';
+    (global.fetch as jest.Mock).mockResolvedValueOnce(jsonResponse({ connected: true }));
+    await expect(getOracleSessionStatus()).resolves.toEqual({ connected: true });
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe('/api/sip/session');
+    expect(init.method).toBe('GET');
+    expect(init.credentials).toBe('include');
+    expect(init.body).toBeUndefined();
+    delete window.__PIMS_SIP_API_BASE_URL__;
+  });
+
+  it('reuses an already verified session and does not submit credentials again', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(jsonResponse({ connected: true }));
+    await expect(ensureOracleSession({ username: 'USER', password: 'SECRET' })).resolves.toEqual({ connected: true });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect((global.fetch as jest.Mock).mock.calls[0][0]).toMatch(/\/session$/);
+    expect(JSON.stringify((global.fetch as jest.Mock).mock.calls)).not.toContain('SECRET');
+  });
+
+  it('preserves SQL column names and native values in the response contract', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(jsonResponse({
+      columns: ['PRODUCAO', 'STATUS', 'OBS'],
+      rows: [{ PRODUCAO: 125, STATUS: true, OBS: null }],
+      row_count: 1,
+      max_rows: 200,
+      truncated: false,
+    }));
+    const result = await runOracleQuery({ sql: 'SELECT PRODUCAO, STATUS, OBS FROM VW_EXEMPLO' });
+    expect(result.columns).toEqual(['PRODUCAO', 'STATUS', 'OBS']);
+    expect(result.rows[0]).toEqual({ PRODUCAO: 125, STATUS: true, OBS: null });
   });
 
   it('rejects malformed query responses', async () => {

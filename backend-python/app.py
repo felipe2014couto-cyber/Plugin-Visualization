@@ -288,6 +288,14 @@ def disconnect(request: Request, response: Response):
     return {"status": "ok", "request_id": request.state.request_id}
 
 
+@app.get("/session")
+def session_status(request: Request):
+    """Report whether this browser's HttpOnly session is live without exposing its identity."""
+    enforce_rate_limit(request, "session-status", QUERY_RATE_LIMIT)
+    require_session(request)
+    return {"connected": True}
+
+
 @app.post("/query")
 def run_query(req: QueryRequest, request: Request):
     started = time.monotonic()
@@ -329,7 +337,7 @@ def run_query(req: QueryRequest, request: Request):
                 break
             rows.append(row)
         audit("query", request.state.request_id, started, session.username, success=True, row_count=len(rows), query_hash=query_hash)
-        return {"rows": rows, "row_count": len(rows), "max_rows": max_rows, "truncated": truncated, "request_id": request.state.request_id}
+        return {"columns": columns, "rows": rows, "row_count": len(rows), "max_rows": max_rows, "truncated": truncated, "request_id": request.state.request_id}
     except SipError:
         raise
     except oracledb.Error as error:

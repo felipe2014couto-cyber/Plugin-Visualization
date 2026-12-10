@@ -32,6 +32,14 @@ describe('ProgrammingModule', () => {
     expect(screen.getByTitle('Programming preview')).toHaveAttribute('srcdoc', expect.stringContaining('<strong>Teste</strong>'));
   });
 
+  it('expõe a ação Novo no cabeçalho do módulo Programming', () => {
+    const onNewProgramming = jest.fn();
+    render(<ProgrammingPanel variant="editor" onNewProgramming={onNewProgramming} />);
+
+    fireEvent.click(screen.getByTestId('programming-new'));
+    expect(onNewProgramming).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['HTML', 'programming-html-editor', '<section>HTML expandido</section>'],
     ['CSS', 'programming-css-editor', 'section { color: green; }'],
@@ -93,6 +101,60 @@ describe('ProgrammingModule', () => {
     expect(srcDoc).toContain('"value":42.5');
   });
 
+  it('mantém SIP desativado por padrão e deixa os editores PIMS/HTML disponíveis ao ativá-lo', () => {
+    render(<ProgrammingPanel />);
+    const sipSwitch = screen.getByRole('switch', { name: 'Usar dados do SIP' });
+    expect(sipSwitch).not.toBeChecked();
+    expect(screen.queryByTestId('programming-sip-sql-editor')).not.toBeInTheDocument();
+    fireEvent.click(sipSwitch);
+    expect(screen.getByTestId('programming-sip-sql-editor')).toBeInTheDocument();
+    expect(screen.getByTestId('programming-html-editor')).toBeInTheDocument();
+    expect(screen.getByTestId('programming-javascript-editor')).toBeInTheDocument();
+  });
+
+  it('envia PIMS e SIP juntos sem recriar o iframe quando apenas os dados mudam', () => {
+    const document = { type: 'programming' as const, html: '<div />', css: '', javascript: '' };
+    const piPoints = [{ name: 'MOTOR_TEMP', value: 72 }];
+    const sip = { enabled: true, status: 'success' as const, columns: ['PRODUCAO'], rows: [{ PRODUCAO: 125 }], rowCount: 1, truncated: false };
+    const { rerender } = render(<ProgrammingPreview document={document} piPoints={piPoints} sip={sip} />);
+    const frame = screen.getByTitle('Programming preview') as HTMLIFrameElement;
+    const source = frame.getAttribute('srcdoc');
+    const postMessage = jest.spyOn(frame.contentWindow!, 'postMessage');
+    const nextSip = { ...sip, rows: [{ PRODUCAO: 130 }], rowCount: 1 };
+    rerender(<ProgrammingPreview document={document} piPoints={[{ name: 'MOTOR_TEMP', value: 74 }]} sip={nextSip} />);
+
+    expect(screen.getByTitle('Programming preview')).toBe(frame);
+    expect(frame.getAttribute('srcdoc')).toBe(source);
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'PIMS_VISION_UPDATE',
+      payload: expect.objectContaining({
+        piPointsByName: { MOTOR_TEMP: { name: 'MOTOR_TEMP', value: 74 } },
+        sip: expect.objectContaining({ rows: [{ PRODUCAO: 130 }] }),
+      }),
+    }), '*');
+  });
+
+  it('aplica CSP de saída e mantém sandbox sem acesso à origem do Grafana', () => {
+    const srcDoc = buildProgrammingSrcDoc({ type: 'programming', html: '', css: '', javascript: '' });
+    expect(srcDoc).toContain("connect-src 'none'");
+    expect(srcDoc).toContain("navigate-to 'none'");
+    expect(srcDoc).not.toContain('allow-same-origin');
+  });
+
+  it('envia linhas SIP ao iframe sem incluir SQL, credenciais, cookies ou tokens', () => {
+    const srcDoc = buildProgrammingSrcDoc(
+      { type: 'programming', html: '', css: '', javascript: '' },
+      [],
+      { enabled: true, status: 'success', columns: ['PRODUCAO'], rows: [{ PRODUCAO: 125 }], rowCount: 1, truncated: false },
+    );
+    expect(srcDoc).toContain('"PRODUCAO":125');
+    expect(srcDoc).not.toContain('password');
+    expect(srcDoc).not.toContain('Authorization');
+    expect(srcDoc).not.toContain('cookie');
+    expect(srcDoc).not.toContain('__Host-sip-session');
+    expect(srcDoc).not.toContain('SELECT PRODUCAO');
+  });
+
   it('mantém o iframe e seu conteúdo ao atualizar os valores PI', () => {
     const document = {
       type: 'programming' as const,
@@ -115,7 +177,12 @@ describe('ProgrammingModule', () => {
 
     rerender(<ProgrammingPreview document={document} />);
     expect(post).toHaveBeenLastCalledWith(expect.objectContaining({
-      payload: { piPoint: null, piPoints: [], piPointsByName: {} },
+      payload: {
+        piPoint: null,
+        piPoints: [],
+        piPointsByName: {},
+        sip: { enabled: false, status: 'disabled', columns: [], rows: [], rowCount: 0, truncated: false },
+      },
     }), '*');
     expect(frame.srcdoc).toBe(source);
   });
