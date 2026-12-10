@@ -606,25 +606,35 @@ export async function discoverPiDataSourceFromApi(): Promise<PiDataSourceIdentit
   return undefined;
 }
 
-export async function checkPiConnection(
-  dataSourceSrv: Pick<DataSourceSrv, 'getList' | 'get'> = getDataSourceSrv(),
-): Promise<PiConnectionState> {
-  let dataSource = resolvePiDataSource(dataSourceSrv);
-  if (!dataSource && dataSourceSrv === getDataSourceSrv()) {
-    dataSource = await discoverPiDataSourceFromApi();
+async function resolvePiDataSourceForRequest(
+  dataSourceSrv: Pick<DataSourceSrv, 'getList' | 'get'>,
+  allowApiDiscovery: boolean,
+): Promise<PiDataSourceIdentity | undefined> {
+  const configured = resolvePiDataSource(dataSourceSrv);
+  if (configured || !allowApiDiscovery) {
+    return configured;
   }
+  return discoverPiDataSourceFromApi();
+}
+
+export async function checkPiConnection(
+  dataSourceSrv?: Pick<DataSourceSrv, 'getList' | 'get'>,
+): Promise<PiConnectionState> {
+  const allowApiDiscovery = dataSourceSrv === undefined;
+  const activeDataSourceSrv = dataSourceSrv ?? getDataSourceSrv();
+  const dataSource = await resolvePiDataSourceForRequest(activeDataSourceSrv, allowApiDiscovery);
   if (!dataSource) {
     return { status: 'not-configured' };
   }
 
   try {
-    const instance = await getResolvedPiDataSource(dataSourceSrv, dataSource);
+    const instance = await getResolvedPiDataSource(activeDataSourceSrv, dataSource);
     try {
       await instance.testDatasource();
       return { status: 'connected', dataSource };
     } catch {
-      if (dataSourceSrv === getDataSourceSrv() && typeof (instance as PiDataSourceResourceApi).getResource === 'function') {
-        await getPiResource(dataSource.uid, '/dataservers', dataSourceSrv);
+      if (allowApiDiscovery && typeof (instance as PiDataSourceResourceApi).getResource === 'function') {
+        await getPiResource(dataSource.uid, '/dataservers', activeDataSourceSrv);
         return { status: 'connected', dataSource };
       }
       return { status: 'error', dataSource };
@@ -636,26 +646,27 @@ export async function checkPiConnection(
 
 export async function searchPiPoints(
   termOrRequest: string | PiPointSearchRequest,
-  dataSourceSrv: Pick<DataSourceSrv, 'getList' | 'get'> = getDataSourceSrv(),
+  dataSourceSrv?: Pick<DataSourceSrv, 'getList' | 'get'>,
 ): Promise<PiPointSearchResult[]> {
   return (await searchPiPointsWithStatus(termOrRequest, dataSourceSrv)).results;
 }
 
 export async function searchPiPointsWithStatus(
   termOrRequest: string | PiPointSearchRequest,
-  dataSourceSrv: Pick<DataSourceSrv, 'getList' | 'get'> = getDataSourceSrv(),
+  dataSourceSrv?: Pick<DataSourceSrv, 'getList' | 'get'>,
 ): Promise<PiPointSearchResponse> {
   const request = normalizePiPointSearchRequest(termOrRequest);
   if (!request.term && !hasMetadataFilters(request)) {
     return { results: [], hasMore: false };
   }
 
-  const dataSource = resolvePiDataSource(dataSourceSrv);
+  const activeDataSourceSrv = dataSourceSrv ?? getDataSourceSrv();
+  const dataSource = await resolvePiDataSourceForRequest(activeDataSourceSrv, dataSourceSrv === undefined);
   if (!dataSource) {
     throw new Error('PI Data Source não configurada');
   }
 
-  const instance = await getResolvedPiDataSource(dataSourceSrv, dataSource);
+  const instance = await getResolvedPiDataSource(activeDataSourceSrv, dataSource);
   const resourceApi = instance as PiDataSourceResourceApi;
   let serverWebId: string | undefined;
   if (typeof instance.metricFindQuery === 'function') {
