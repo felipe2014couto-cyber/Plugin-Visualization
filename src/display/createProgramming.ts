@@ -3,6 +3,8 @@ import type { DisplayElement } from './displayElement';
 import type { DisplaySurface } from './displaySurface';
 import type { PiPointBinding } from '../pi/piPointBinding';
 import { generateId } from './ids';
+import type { ProgrammingChartSettings } from '../programming/ProgrammingTypes';
+import type { ProgrammingSipConfig } from '../programming/ProgrammingTypes';
 
 export const PROGRAMMING_TYPE = 'programming' as const;
 
@@ -12,24 +14,26 @@ export interface ProgrammingQueryItem {
   unit?: string;
 }
 
-export interface ProgrammingProperties extends Record<string, unknown> {
+export interface ProgrammingProperties extends Record<string, unknown>, ProgrammingChartSettings {
   html: string;
   css: string;
   javascript: string;
   lastValue?: boolean;
   transparentBackground?: boolean;
   query: ProgrammingQueryItem[];
+  sip?: ProgrammingSipConfig;
 }
 
 export type ProgrammingElement = DisplayElement<typeof PROGRAMMING_TYPE, ProgrammingProperties>;
 
-export interface CreateProgrammingOptions {
+export interface CreateProgrammingOptions extends ProgrammingChartSettings {
   html: string;
   css: string;
   javascript: string;
   lastValue?: boolean;
   transparentBackground?: boolean;
   query?: ProgrammingQueryItem[];
+  sip?: ProgrammingSipConfig;
   id?: string;
   x?: number;
   y?: number;
@@ -59,9 +63,12 @@ export function createProgramming(options: CreateProgrammingOptions): Programmin
       html: options.html,
       css: options.css,
       javascript: options.javascript,
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
+      ...(options.chartFunction === undefined ? {} : { chartFunction: options.chartFunction }),
       lastValue: options.lastValue ?? true,
       ...(options.transparentBackground === undefined ? {} : { transparentBackground: options.transparentBackground }),
       query: (options.query ?? []).map((item) => ({ ...item, binding: { ...item.binding } })),
+      ...(options.sip ? { sip: { ...options.sip, params: { ...(options.sip.params ?? {}) } } } : {}),
     },
   };
 }

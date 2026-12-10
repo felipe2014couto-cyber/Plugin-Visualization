@@ -75,7 +75,7 @@ export const GaugeElementView = React.memo(function GaugeElementView({ element, 
   const startAngle = 90 + (360 - sweepAngle) / 2;
   const track = arcPath(cx, cy, radius, startAngle, sweepAngle);
   const valueText = getValueText(binding, label, runtimeState, numericValue, options.decimals);
-  const detailLines = getDetailLines(valueText, runtimeState, options.showValue, options.showUnit, false);
+  const detailLines = getDetailLines(valueText, runtimeState, options.showValue, options.showUnit, false, element.properties.engineeringUnit);
   const rawValue = runtimeState?.status === 'success' ? runtimeState.result.value : undefined;
   const activeColor = getMultistateColor(rawValue, element.properties.multistate, options.color, sourceValue);
   const blink = evaluateMultistate(rawValue, element.properties.multistate, sourceValue)?.rule.blink === true;
@@ -249,10 +249,11 @@ function isValidScale(minimum: number, maximum: number): boolean {
   return Number.isFinite(minimum) && Number.isFinite(maximum) && minimum < maximum;
 }
 
-function getDetailLines(valueText: string, state: ValueRuntimeState | undefined, showValue: boolean, showUnit: boolean, showTimestamp: boolean): string[] {
+function getDetailLines(valueText: string, state: ValueRuntimeState | undefined, showValue: boolean, showUnit: boolean, showTimestamp: boolean, fallbackUnit?: string): string[] {
   const lines = showValue ? [valueText] : [];
   const result = state?.result;
-  if (showUnit && result?.unit) lines.push(result.unit);
+  const unit = result?.unit || (result ? fallbackUnit : undefined);
+  if (showUnit && unit) lines.push(unit);
   if (showTimestamp && result?.timestamp) lines.push(formatTimestamp(result.timestamp));
   return lines;
 }

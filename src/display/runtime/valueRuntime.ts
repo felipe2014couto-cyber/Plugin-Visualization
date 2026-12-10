@@ -124,7 +124,26 @@ export class ValueRuntime {
     this.stopBatchTimer();
   }
 
+  refreshNow(): void {
+    this.consecutiveFailures = 0;
+    this.nextDelayMs = this.intervalMs;
+    this.stopTimer();
+    this.stopBatchTimer();
+    if (this.consumers.size === 0) {
+      return;
+    }
+    const bindings = uniqueBindings([...this.consumers.values()].map(({ binding }) => binding));
+    if (this.activeRequest) {
+      this.request(bindings);
+      return;
+    }
+    void this.executeRequest(bindings);
+  }
+
   private startTimer(): void {
+    if (this.intervalMs <= 0) {
+      return;
+    }
     if (!this.timer) {
       const delay = this.nextDelayMs;
       this.nextDelayMs = this.intervalMs;
@@ -303,7 +322,7 @@ export class ValueRuntime {
   private scheduleNextTick(): void {
     // Re-arm from the completed/blocked cycle so a slow query or a missed
     // callback can never leave the shared scheduler without future work.
-    if (this.consumers.size > 0) {
+    if (this.intervalMs > 0 && this.consumers.size > 0) {
       this.startTimer();
     }
   }
@@ -350,18 +369,21 @@ export class ValueRuntime {
 export function useValueRuntime(
   consumers: readonly ValueRuntimeConsumer[],
   loader: LoadCurrentValues,
+  refreshKey?: string,
+  intervalMs: number = VALUE_REFRESH_INTERVAL_MS,
 ): Map<string, ValueRuntimeState> {
   const [states, setStates] = useState<Map<string, ValueRuntimeState>>(new Map());
   const runtimeRef = useRef<ValueRuntime>();
   if (!runtimeRef.current) {
     // Current Values are the first paint of a converted display. Start them
     // immediately; the loader still batches requests and controls concurrency.
-    runtimeRef.current = new ValueRuntime(loader, setStates, VALUE_REFRESH_INTERVAL_MS, 0);
+    runtimeRef.current = new ValueRuntime(loader, setStates, intervalMs, 0);
   }
 
   const runtime = runtimeRef.current;
   runtime.updateLoader(loader);
-  const consumerSignature = consumers
+  const effectiveConsumers = refreshKey === '' ? [] : consumers;
+  const consumerSignature = effectiveConsumers
     .map(({ elementId, binding }) => `${elementId}:${getBindingKey(binding)}`)
     .join('|');
   // DisplaySurface creates its consumer array while rendering. Keep the exact
@@ -372,13 +394,25 @@ export function useValueRuntime(
     consumers: readonly ValueRuntimeConsumer[];
   }>();
   if (!stableConsumersRef.current || stableConsumersRef.current.signature !== consumerSignature) {
-    stableConsumersRef.current = { signature: consumerSignature, consumers };
+    stableConsumersRef.current = { signature: consumerSignature, consumers: effectiveConsumers };
   }
   const stableConsumers = stableConsumersRef.current.consumers;
 
   useEffect(() => {
     runtime.setConsumers(stableConsumers);
   }, [runtime, stableConsumers]);
+
+  const lastRefreshKeyRef = useRef<string | undefined>(refreshKey);
+  useEffect(() => {
+    if (refreshKey === undefined || refreshKey === '') {
+      lastRefreshKeyRef.current = refreshKey;
+      return;
+    }
+    if (lastRefreshKeyRef.current !== undefined && lastRefreshKeyRef.current !== '' && lastRefreshKeyRef.current !== refreshKey) {
+      runtime.refreshNow();
+    }
+    lastRefreshKeyRef.current = refreshKey;
+  }, [runtime, refreshKey]);
 
   useEffect(() => () => runtime.stop(), [runtime]);
 

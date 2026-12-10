@@ -27,6 +27,7 @@ export function valueAtDisplayEnd(
   const result: PiPointValue = {
     value: sample?.value,
     timestamp: new Date(sample?.time ?? range.to).toISOString(),
+    ...(state.series.unit ? { unit: state.series.unit } : {}),
   };
   return { status: 'success', result };
 }

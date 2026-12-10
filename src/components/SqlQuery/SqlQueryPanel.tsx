@@ -5,8 +5,9 @@ import { useStyles2 } from '@grafana/ui';
 import { SqlConnectionForm } from './SqlConnectionForm';
 import { SqlEditor, type SqlConfig } from './SqlEditor';
 import { 
-  createOracleSession, 
+  ensureOracleSession,
   closeOracleSession, 
+  getOracleSessionStatus,
   runOracleQuery, 
   type OracleConnectParams, 
   type OracleQueryResponse,
@@ -41,7 +42,16 @@ export function SqlQueryPanel({ onResultChange, onApplyToDashboard, onConfigChan
   };
 
   useEffect(() => {
+    const statusController = new AbortController();
+    getOracleSessionStatus(statusController.signal)
+      .then(() => { if (mountedRef.current) setIsConnected(true); })
+      .catch((error: unknown) => {
+        if (mountedRef.current && error instanceof OracleApiError && error.code !== 'SIP_SESSION_EXPIRED') {
+          setConnectionError(error.message);
+        }
+      });
     return () => {
+      statusController.abort();
       mountedRef.current = false;
       requestControllerRef.current?.abort();
     };
@@ -53,7 +63,7 @@ export function SqlQueryPanel({ onResultChange, onApplyToDashboard, onConfigChan
     try {
       requestControllerRef.current?.abort();
       requestControllerRef.current = new AbortController();
-      await createOracleSession(params, requestControllerRef.current.signal);
+      await ensureOracleSession(params, requestControllerRef.current.signal);
       if (mountedRef.current) setIsConnected(true);
     } catch (err: any) {
       if (mountedRef.current) {

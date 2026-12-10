@@ -3,15 +3,21 @@ import { CodeEditor, type CodeEditorMonacoOptions } from '@grafana/ui';
 import { ProgrammingDialog, ProgrammingExpandButton } from './ProgrammingDialog';
 import { css } from '@emotion/css';
 import type { ProgrammingDocument } from './ProgrammingTypes';
+import { DEFAULT_BUSINESS_CHART_FUNCTION } from './businessChartsData';
+import { ProgrammingSipSection } from './ProgrammingSipSection';
+import type { ProgrammingSipRuntime } from './useProgrammingSip';
+import { useProgrammingMonacoTheme } from './useProgrammingMonacoTheme';
 
 interface ProgrammingEditorProps {
   document: ProgrammingDocument;
   onChange: (document: ProgrammingDocument) => void;
   onApply: () => void;
   onAddToDisplay?: () => void;
+  sipRuntime: ProgrammingSipRuntime;
+  visualizationTheme?: 'dark' | 'light';
 }
 
-export function ProgrammingEditor({ document, onChange, onApply, onAddToDisplay }: ProgrammingEditorProps) {
+export function ProgrammingEditor({ document, onChange, onApply, onAddToDisplay, sipRuntime, visualizationTheme }: ProgrammingEditorProps) {
   const update = (field: keyof Pick<ProgrammingDocument, 'html' | 'css' | 'javascript'>, value: string) => {
     onChange({ ...document, [field]: value });
   };
@@ -27,9 +33,22 @@ export function ProgrammingEditor({ document, onChange, onApply, onAddToDisplay 
         />
         Fundo transparente
       </label>
-      <CodeField label="CSS" value={document.css} onChange={(value) => update('css', value)} testId="programming-css-editor" />
-      <CodeField label="HTML" value={document.html} onChange={(value) => update('html', value)} testId="programming-html-editor" />
-      <CodeField label="JavaScript" value={document.javascript} onChange={(value) => update('javascript', value)} testId="programming-javascript-editor" />
+      <ProgrammingSipSection
+        value={document.sip}
+        onChange={(sip) => onChange({ ...document, sip })}
+        runtime={sipRuntime}
+        visualizationTheme={visualizationTheme}
+      />
+      {document.mode === 'business-charts' ? (
+        <CodeField label="Função do gráfico" editorLanguage="javascript" value={document.chartFunction ?? DEFAULT_BUSINESS_CHART_FUNCTION}
+          onChange={(chartFunction) => onChange({ ...document, chartFunction })} testId="programming-chart-editor" visualizationTheme={visualizationTheme} />
+      ) : (
+        <>
+          <CodeField label="CSS" value={document.css} onChange={(value) => update('css', value)} testId="programming-css-editor" visualizationTheme={visualizationTheme} />
+          <CodeField label="HTML" value={document.html} onChange={(value) => update('html', value)} testId="programming-html-editor" visualizationTheme={visualizationTheme} />
+          <CodeField label="JavaScript" value={document.javascript} onChange={(value) => update('javascript', value)} testId="programming-javascript-editor" visualizationTheme={visualizationTheme} />
+        </>
+      )}
       <div className={styles.actions}>
         <button type="button" className={styles.applyButton} data-testid="programming-apply" onClick={onApply}>Aplicar</button>
         {onAddToDisplay && <button type="button" className={styles.addButton} data-testid="programming-add-to-display" onClick={onAddToDisplay}>Adicionar ao Data</button>}
@@ -47,12 +66,13 @@ const editorOptions: CodeEditorMonacoOptions = {
   fontFamily: 'Consolas, Monaco, monospace',
 };
 
-function CodeField({ label, value, onChange, testId }: { label: string; value: string; onChange: (value: string) => void; testId: string }) {
+function CodeField({ label, value, onChange, testId, visualizationTheme, editorLanguage }: { label: string; value: string; onChange: (value: string) => void; testId: string; visualizationTheme?: 'dark' | 'light'; editorLanguage?: string }) {
   const [expandedDraft, setExpandedDraft] = useState<string | null>(null);
   const update = useRef(onChange);
   update.current = onChange;
   const dismiss = () => setExpandedDraft(null);
-  const language = label.toLowerCase();
+  const language = editorLanguage ?? label.toLowerCase();
+  const onEditorDidMount = useProgrammingMonacoTheme(visualizationTheme);
 
   return (
     <section className={styles.field} aria-label={label}>
@@ -64,22 +84,25 @@ function CodeField({ label, value, onChange, testId }: { label: string; value: s
         <CodeEditor
           language={language}
           value={value}
-          height={76}
+          height={82}
           showLineNumbers
-          onEditorDidMount={() => undefined}
+          onEditorDidMount={onEditorDidMount}
           onChange={(next) => update.current(next)}
           monacoOptions={{ ...editorOptions, ariaLabel: label, fontSize: 12 }}
         />
       </div>
       {expandedDraft !== null && (
-        <ProgrammingDialog title={`Editor ${label}`} onDismiss={dismiss} code>
+        <ProgrammingDialog title={`Editor ${label}`} onDismiss={dismiss} visualizationTheme={visualizationTheme} code>
           <div className={styles.expandedEditor}>
             <CodeEditor
               language={language}
               value={expandedDraft}
               height="min(63dvh, 635px)"
               showLineNumbers
-              onEditorDidMount={(editor) => editor.focus()}
+              onEditorDidMount={(editor, monaco) => {
+                onEditorDidMount(editor, monaco);
+                editor.focus();
+              }}
               onChange={setExpandedDraft}
               monacoOptions={{ ...editorOptions, ariaLabel: `Código ${label}`, fontSize: 15 }}
             />
@@ -103,7 +126,7 @@ const modalAction = {
   minHeight: 42,
   fontWeight: 600,
   cursor: 'pointer',
-  '&:focus-visible': { outline: '2px solid #b4167e', outlineOffset: 2 },
+  '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: 2 },
 };
 
 const styles = {
@@ -111,7 +134,7 @@ const styles = {
     flexShrink: 0,
     display: 'flex',
     flexDirection: 'column',
-    gap: 8,
+    gap: 10,
     padding: '0 10px 10px',
   }),
   backgroundOption: css({
@@ -142,7 +165,7 @@ const styles = {
     alignItems: 'center',
     minHeight: 32,
     padding: '3px 6px 3px 8px',
-    background: 'var(--button-bg, #172332)',
+    background: 'var(--panel-header-bg)',
     borderBottom: '1px solid var(--border-color, #2b394a)',
   }),
   fieldLabel: css({
@@ -161,7 +184,7 @@ const styles = {
   }),
   expandedEditor: css({
     overflow: 'hidden',
-    border: '1px solid rgba(119, 137, 162, 0.35)',
+    border: '1px solid var(--border-color)',
     borderRadius: 8,
   }),
   modalActions: css({
@@ -171,34 +194,38 @@ const styles = {
     gap: 8,
     marginTop: 16,
     paddingTop: 12,
-    borderTop: '1px solid rgba(119, 137, 162, 0.35)',
+    borderTop: '1px solid var(--border-color)',
   }),
   modalCancel: css({
     ...modalAction,
-    border: '1px solid rgba(119, 137, 162, 0.45)',
-    color: 'inherit',
-    background: 'rgba(119, 137, 162, 0.12)',
+    border: '1px solid var(--border-color)',
+    color: 'var(--text-primary)',
+    background: 'var(--button-bg)',
+    '&:hover': { background: 'var(--button-hover)' },
   }),
   modalSave: css({
     ...modalAction,
-    border: '1px solid #b4167e',
-    background: '#b4167e',
-    color: '#fff',
-    '&:hover': { background: '#9b126d' },
+    border: '1px solid var(--accent)',
+    background: 'var(--accent)',
+    color: 'var(--accent-contrast)',
+    '&:hover': { background: 'var(--accent-hover)' },
   }),
   applyButton: css({
     padding: '6px 14px',
+    minHeight: 34,
     border: '1px solid var(--accent, #b4167e)',
     borderRadius: 4,
-    color: '#ffffff',
+    color: 'var(--accent-contrast)',
     background: 'var(--accent, #b4167e)',
     cursor: 'pointer',
     fontWeight: 600,
+    '&:hover': { background: 'var(--accent-hover)' },
   }),
   actions: css({ display: 'flex', flexWrap: 'nowrap', gap: 8, marginTop: 2 }),
   addButton: css({
     flex: '1 1 auto',
     minWidth: 0,
+    minHeight: 34,
     padding: '6px 12px',
     border: '1px solid var(--border-color, #2b394a)',
     borderRadius: 4,
@@ -207,5 +234,6 @@ const styles = {
     cursor: 'pointer',
     fontWeight: 600,
     whiteSpace: 'nowrap',
+    '&:hover': { background: 'var(--button-hover)' },
   }),
 };

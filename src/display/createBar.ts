@@ -11,6 +11,7 @@ export const BAR_TYPE = 'bar' as const;
 export interface BarProperties extends Record<string, unknown> {
   binding?: PiPointBinding;
   calculationId?: string;
+  engineeringUnit?: string;
   minimum: number;
   maximum: number;
   showValue: boolean;

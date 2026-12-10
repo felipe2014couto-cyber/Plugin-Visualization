@@ -13,6 +13,10 @@ export interface OracleSession {
   request_id?: string;
 }
 
+export interface OracleSessionStatus {
+  connected: true;
+}
+
 export interface OracleQueryParams {
   sql: string;
   max_rows?: number;
@@ -21,11 +25,17 @@ export interface OracleQueryParams {
 }
 
 export interface OracleQueryResponse {
+  columns?: string[];
   rows: Array<Record<string, unknown>>;
   row_count: number;
   max_rows: number;
   truncated?: boolean;
   request_id?: string;
+}
+
+export interface DisplaySipAccess {
+  dashboardUid: string;
+  accessToken?: string;
 }
 
 interface SipErrorEnvelope {
@@ -56,7 +66,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 };
 
 export class OracleApiError extends Error {
-  constructor(message: string, public readonly code: string, public readonly requestId?: string, public readonly status?: number) {
+  constructor(message: string, readonly code: string, readonly requestId?: string, readonly status?: number) {
     super(message);
     this.name = 'OracleApiError';
   }
@@ -97,7 +107,7 @@ async function parseError(response: Response): Promise<OracleApiError> {
     const d = detail as Record<string, unknown>;
     code = typeof d.code === 'string' ? d.code : (response.status === 401 ? 'SIP_AUTH_FAILED' : response.status === 429 ? 'SIP_RATE_LIMIT' : 'SIP_REQUEST_FAILED');
     requestId = typeof d.request_id === 'string' ? d.request_id : undefined;
-    if (typeof d.msg === 'string') rawMsg = d.msg;
+    if (typeof d.msg === 'string') {rawMsg = d.msg;}
   } else if (typeof detail === 'string') {
     code = response.status === 401 ? 'SIP_AUTH_FAILED' : response.status === 429 ? 'SIP_RATE_LIMIT' : 'SIP_REQUEST_FAILED';
     rawMsg = detail;
@@ -165,6 +175,36 @@ export async function createOracleSession(params: OracleConnectParams, signal?: 
   return data as OracleSession;
 }
 
+/** Checks the HttpOnly SIP cookie on the server; no credentials or session token reach JavaScript. */
+export async function getOracleSessionStatus(signal?: AbortSignal): Promise<OracleSessionStatus> {
+  const response = await sipFetch('/session', { method: 'GET', signal }, 8_000);
+  const data = await response.json() as Partial<OracleSessionStatus>;
+  if (data.connected !== true) {
+    throw new OracleApiError('A sessão SIP precisa ser iniciada novamente.', 'SIP_SESSION_EXPIRED');
+  }
+  return { connected: true };
+}
+
+/** Reuses the current browser session, creating one only when the server confirms it is expired. */
+export async function ensureOracleSession(params: OracleConnectParams, signal?: AbortSignal): Promise<OracleSessionStatus> {
+  try {
+    return await getOracleSessionStatus(signal);
+  } catch (error) {
+    if (!(error instanceof OracleApiError) || error.code !== 'SIP_SESSION_EXPIRED') {
+      throw error;
+    }
+  }
+  await createOracleSession(params, signal);
+  try {
+    return await getOracleSessionStatus(signal);
+  } catch (error) {
+    if (error instanceof OracleApiError && error.code === 'SIP_SESSION_EXPIRED' && window.location.protocol === 'http:') {
+      throw new OracleApiError('Abra o Grafana por HTTPS para iniciar a sessão pessoal do SIP.', error.code, error.requestId, error.status);
+    }
+    throw error;
+  }
+}
+
 export async function closeOracleSession(signal?: AbortSignal): Promise<void> {
   await sipFetch('/disconnect', { method: 'POST', signal, body: '{}' }, 8_000).catch(() => {
     // Best-effort cleanup; the server also expires abandoned sessions.
@@ -181,8 +221,53 @@ export async function runOracleQuery(params: OracleQueryParams): Promise<OracleQ
     signal: params.signal,
     body: JSON.stringify({ sql: params.sql, max_rows: maxRows, params: params.params || {} }),
   }, 35_000);
+  return parseQueryResult(response);
+}
+
+interface SipDisplayRange {
+  from: number;
+  to: number;
+}
+
+function serializeDisplayRange(range?: SipDisplayRange) {
+  return range && Number.isFinite(range.from) && Number.isFinite(range.to) && range.from < range.to
+    ? { start: Math.trunc(range.from), end: Math.trunc(range.to) }
+    : undefined;
+}
+
+export async function runDisplaySipQuery(access: DisplaySipAccess, elementId: string, range?: SipDisplayRange, signal?: AbortSignal) {
+  const type = access.accessToken ? 'public' : 'private';
+  const path = `/display-query/${type}/${encodeURIComponent(access.dashboardUid)}/${encodeURIComponent(elementId)}`;
+  const response = await sipFetch(path, {
+    method: 'POST',
+    signal,
+    body: JSON.stringify({ accessToken: access.accessToken, range: serializeDisplayRange(range) }),
+  }, 35_000);
+  return parseQueryResult(response);
+}
+
+export async function getDisplaySipRevision(dashboardUid: string, elementId: string, approve = false, range?: SipDisplayRange): Promise<string> {
+  const action = approve ? 'approve' : 'revision';
+  const path = `/display-query/${action}/${encodeURIComponent(dashboardUid)}/${encodeURIComponent(elementId)}`;
+  const response = await sipFetch(path, { method: 'POST', body: JSON.stringify({ range: serializeDisplayRange(range) }) }, 35_000);
+  const data = await response.json();
+  if (typeof data?.revision !== 'string' || !/^[a-f0-9]{64}$/.test(data.revision)) {
+    throw new OracleApiError('Resposta inválida recebida do serviço SIP.', 'SIP_INVALID_RESPONSE');
+  }
+  return data.revision;
+}
+
+export async function authorizePublicDisplaySip(dashboardUid: string): Promise<void> {
+  await sipFetch(`/display-query/share/${encodeURIComponent(dashboardUid)}`, {
+    method: 'POST',
+    body: '{}',
+  }, 12_000);
+}
+
+async function parseQueryResult(response: Response): Promise<OracleQueryResponse> {
   const data = await response.json() as Partial<OracleQueryResponse>;
-  if (!Array.isArray(data.rows) || !finiteNonNegative(data.row_count) || !finiteNonNegative(data.max_rows)) {
+  if (!Array.isArray(data.rows) || !finiteNonNegative(data.row_count) || !finiteNonNegative(data.max_rows)
+    || (data.columns !== undefined && (!Array.isArray(data.columns) || data.columns.some((column) => typeof column !== 'string')))) {
     throw new OracleApiError('Resposta inválida recebida do serviço SIP.', 'SIP_INVALID_RESPONSE');
   }
   if (data.rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) {

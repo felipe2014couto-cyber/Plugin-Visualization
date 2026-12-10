@@ -53,4 +53,31 @@ describe('oracleApi security contract', () => {
     (global.fetch as jest.Mock).mockResolvedValueOnce(jsonResponse({ rows: 'not-an-array', row_count: -1, max_rows: 200 }));
     await expect(runOracleQuery({ sql: 'SELECT 1 FROM DUAL' })).rejects.toMatchObject({ code: 'SIP_INVALID_RESPONSE' });
   });
+
+  it('queues queries in order and continues after a failed request', async () => {
+    let completeFirst!: (response: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => { completeFirst = resolve; });
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock.mockReturnValueOnce(firstResponse)
+      .mockResolvedValueOnce(jsonResponse({ rows: [], row_count: 0, max_rows: 200 }));
+
+    const first = runOracleQuery({ sql: 'SELECT 1 FROM DUAL' });
+    const firstFailure = expect(first).rejects.toMatchObject({ code: 'SIP_QUERY_LIMIT' });
+    const controller = new AbortController();
+    const cancelled = runOracleQuery({ sql: 'SELECT 2 FROM DUAL', signal: controller.signal });
+    const cancellation = expect(cancelled).rejects.toMatchObject({ code: 'SIP_REQUEST_TIMEOUT' });
+    const last = runOracleQuery({ sql: 'SELECT 3 FROM DUAL' });
+
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    controller.abort();
+    completeFirst(jsonResponse({ detail: { code: 'SIP_QUERY_LIMIT' } }, 429));
+    await firstFailure;
+    await cancellation;
+    await expect(last).resolves.toMatchObject({ rows: [] });
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).sql)).toEqual([
+      'SELECT 1 FROM DUAL',
+      'SELECT 3 FROM DUAL',
+    ]);
+  });
 });

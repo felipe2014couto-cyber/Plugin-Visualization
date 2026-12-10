@@ -27,6 +27,7 @@ export type GaugeVisualOptions = ScaleVisualOptions & {
 export interface GaugeProperties extends Record<string, unknown> {
   binding?: PiPointBinding;
   calculationId?: string;
+  engineeringUnit?: string;
   minimum: number;
   maximum: number;
   showValue: boolean;

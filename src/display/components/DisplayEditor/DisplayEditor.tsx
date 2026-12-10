@@ -73,6 +73,7 @@ import { LIBRARY_SYMBOL_DRAG_MIME, parseLibrarySymbolDragData } from '../../../l
 import { getElementDataSourceCapability, replaceElementPiBinding } from '../../dataSourceBehavior';
 import { DisplaySurface } from './DisplaySurface';
 import { PROGRAMMING_TYPE, type ProgrammingElement } from '../../createProgramming';
+import { createExternalPanel, externalPanelDestinations, findExternalPanelDestination } from '../../createExternalPanel';
 import { TrendPopup } from '../TrendPopup';
 import type { TrendSeriesViewState } from '../TrendElementView';
 import { ValuePropertiesPanel } from './ValuePropertiesPanel';
@@ -161,6 +162,7 @@ export type LoadTrendSeriesForRange = (
 
 export interface DisplayEditorProps {
   document: DisplayDocument;
+  sipDashboardUid?: string;
   onChange?: (document: DisplayDocument) => void;
   onSelectionChange?: (selectedIds: string[]) => void;
   onModeChange?: (mode: DisplayEditorMode) => void;
@@ -237,6 +239,7 @@ const DISPLAY_ZOOM_STEP = 0.1;
 
 export function DisplayEditor({
   document: displayDocument,
+  sipDashboardUid,
   onChange,
   onModeChange,
   selectedPiPoint,
@@ -264,7 +267,12 @@ export function DisplayEditor({
 }: DisplayEditorProps) {
   const styles = useStyles2(getStyles);
   const [state, baseDispatch] = useReducer(editorReducer, initialEditorState);
-  const [mode, setMode] = useState<DisplayEditorMode>('edit');
+  const [mode, setMode] = useState<DisplayEditorMode>(() => (
+    sipDashboardUid && displayDocument.elements.some((element) => (
+      element.type === 'programming' && (element as ProgrammingElement).properties.sip?.enabled
+    )) ? 'view' : 'edit'
+  ));
+  const displaySipAccess = useMemo(() => sipDashboardUid ? { dashboardUid: sipDashboardUid } : undefined, [sipDashboardUid]);
 
   const stateRef = useRef<EditorState>(state);
   const documentRef = useRef<DisplayDocument>(displayDocument);
@@ -714,6 +722,19 @@ export function DisplayEditor({
   const handleSymbolButtonClick = useCallback((type: PiPointDropSymbolType) => {
     onDropSymbolTypeChange?.(type);
   }, [onDropSymbolTypeChange]);
+
+  const handleInsertExternalPanel = useCallback((event: React.ChangeEvent<HTMLSelectElement>) => {
+    const destination = findExternalPanelDestination(event.currentTarget.value);
+    if (!destination || !onChangeRef.current) {
+      return;
+    }
+    const current = documentRef.current;
+    const element = createExternalPanel(destination.id, current.surface, current.elements.map(({ id }) => id));
+    commitDocument(appendDisplayElement(current, element));
+    dispatch({ type: 'SELECT', elementId: element.id });
+    setOptionsElementId(null);
+    setOptionsTrendId(null);
+  }, [commitDocument, dispatch]);
 
 
 
@@ -2202,6 +2223,16 @@ export function DisplayEditor({
                 <button type="button" title="Inserir texto" aria-label="Inserir texto" className={styles.iconButton} data-testid="display-insert-text" onClick={handleInsertText}><TextIcon /></button>
                 <button type="button" title="Inserir imagem" aria-label="Inserir imagem" className={styles.iconButton} data-testid="display-insert-image" onClick={() => imageInputRef.current?.click()}><ImageIcon /></button>
                 <input ref={imageInputRef} type="file" accept="image/*" data-testid="display-image-input" className={styles.fileInput} onChange={handleImageFile} />
+                <select
+                  aria-label="Inserir painel externo"
+                  value=""
+                  onChange={handleInsertExternalPanel}
+                  className={styles.externalPanelSelect}
+                  disabled={!onChange}
+                >
+                  <option value="" disabled>Painel externo</option>
+                  {externalPanelDestinations.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                </select>
                 <button type="button" title="Arrastar ou clicar para inserir Value" aria-label="Arrastar como Value" className={dropSymbolType === 'value' ? styles.symbolModeButtonActive : styles.symbolModeButton} data-testid="display-insert-value" aria-pressed={dropSymbolType === 'value'} onClick={() => handleSymbolButtonClick('value')}><ValueIcon /></button>
                 <button type="button" title="Arrastar ou clicar para inserir Gauge" aria-label="Arrastar como Gauge" className={dropSymbolType === 'gauge' ? styles.symbolModeButtonActive : styles.symbolModeButton} data-testid="display-insert-gauge" aria-pressed={dropSymbolType === 'gauge'} onClick={() => handleSymbolButtonClick('gauge')}><GaugeIcon /></button>
                 <button type="button" title="Arrastar ou clicar para inserir Barra" aria-label="Arrastar como Barra" className={dropSymbolType === 'bar' ? styles.symbolModeButtonActive : styles.symbolModeButton} data-testid="display-insert-bar" aria-pressed={dropSymbolType === 'bar'} onClick={() => handleSymbolButtonClick('bar')}><BarGaugeIcon /></button>
@@ -2288,6 +2319,7 @@ export function DisplayEditor({
         >
           <DisplaySurface
             document={displayDocument}
+            displaySipAccess={displaySipAccess}
             editable={mode === 'edit'}
             selectedElementId={mode === 'edit' ? state.selectedElementId : null}
             selectedElementIds={mode === 'edit' ? state.selectedElementIds : []}
@@ -3010,6 +3042,15 @@ const getStyles = (theme: GrafanaTheme2) => ({
     align-items: center;
     gap: 3px;
     flex: 0 0 auto;
+  `,
+  externalPanelSelect: css`
+    max-width: 130px;
+    height: 42px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 0 6px;
+    background: var(--button-bg);
+    color: var(--text-primary);
   `,
   shapeControl: css`
     position: relative;

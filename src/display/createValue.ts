@@ -40,6 +40,7 @@ export const DEFAULT_VALUE_VISUAL_OPTIONS: ValueVisualOptions = {
 export interface ValueProperties extends Record<string, unknown> {
   binding?: PiPointBinding;
   calculationId?: string;
+  engineeringUnit?: string;
   visual: ValueVisualOptions;
   multistate?: MultistateConfig;
   backgroundMultistate?: MultistateConfig;
@@ -53,6 +54,7 @@ const DEFAULT_VALUE_HEIGHT = 100;
 export interface CreateValueOptions {
   binding?: PiPointBinding;
   calculationId?: string;
+  engineeringUnit?: string;
   visual?: Partial<ValueVisualOptions>;
   multistate?: MultistateConfig;
   backgroundMultistate?: MultistateConfig;
@@ -96,6 +98,7 @@ export function createValue(options: CreateValueOptions): ValueElement {
     properties: {
       ...(options.binding ? { binding: { ...options.binding } } : {}),
       ...(options.calculationId ? { calculationId: options.calculationId } : {}),
+      ...(typeof options.engineeringUnit === 'string' && options.engineeringUnit.trim() ? { engineeringUnit: options.engineeringUnit.trim() } : {}),
       visual: normalizeValueVisualOptions(options.visual),
       ...(options.multistate ? { multistate: options.multistate } : {}),
       ...(options.backgroundMultistate ? { backgroundMultistate: options.backgroundMultistate } : {}),

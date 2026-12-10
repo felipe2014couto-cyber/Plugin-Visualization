@@ -17,7 +17,10 @@ import type { DisplayElement } from './displayElement';
 import type { PiPointBinding } from '../pi/piPointBinding';
 import { DEFAULT_TEXT_PROPERTIES, TEXT_TYPE } from './createText';
 import { IMAGE_TYPE } from './createImage';
+import { EXTERNAL_PANEL_TYPE, findExternalPanelDestination } from './createExternalPanel';
 import { PROGRAMMING_TYPE } from './createProgramming';
+import type { ProgrammingChartSettings } from '../programming/ProgrammingTypes';
+import type { ProgrammingSipConfig } from '../programming/ProgrammingTypes';
 import { getLibrarySymbolColor, LIBRARY_SYMBOL_TYPE } from './createLibrarySymbol';
 import { findIndustrialSymbol, getIndustrialSymbolAssetUrl } from '../library';
 import type { CalculationDefinition } from '../calculations/calculationEngine';
@@ -208,9 +211,18 @@ function portableProgrammingModule(input: unknown) {
     html: input.html,
     css: input.css,
     javascript: input.javascript,
+    ...portableProgrammingChart(input),
     lastValue: input.lastValue !== false,
     ...(typeof input.transparentBackground === 'boolean' ? { transparentBackground: input.transparentBackground } : {}),
     query: portableProgrammingQuery(input.query),
+    ...(input.sip === undefined ? {} : { sip: portableProgrammingSip(input.sip) }),
+  };
+}
+
+function portableProgrammingChart(input: Record<string, unknown>): ProgrammingChartSettings {
+  return {
+    ...(input.mode === 'business-charts' || input.mode === 'html-graphics' ? { mode: input.mode } : {}),
+    ...(typeof input.chartFunction === 'string' ? { chartFunction: input.chartFunction } : {}),
   };
 }
 
@@ -270,6 +282,17 @@ function portableElement(input: unknown): DisplayElement {
     height: input.height as number,
   };
   switch (input.type) {
+    case EXTERNAL_PANEL_TYPE: {
+      const destination = findExternalPanelDestination(input.properties.destinationId);
+      if (!destination) {
+        throw new DisplayImportError('Destino do painel externo não autorizado.');
+      }
+      return {
+        ...base,
+        type: EXTERNAL_PANEL_TYPE,
+        properties: { destinationId: destination.id, ...portableLocked(input.properties) },
+      };
+    }
     case IMAGE_TYPE:
       if (typeof input.properties.src !== 'string' || !input.properties.src.startsWith('data:image/')) {
         throw new DisplayImportError('Imagem de Display inválida.');
@@ -286,10 +309,12 @@ function portableElement(input: unknown): DisplayElement {
           html: input.properties.html,
           css: input.properties.css,
           javascript: input.properties.javascript,
+          ...portableProgrammingChart(input.properties),
           lastValue: input.properties.lastValue !== false,
           ...(typeof input.properties.transparentBackground === 'boolean'
             ? { transparentBackground: input.properties.transparentBackground } : {}),
           query: portableProgrammingQuery(input.properties.query),
+          ...(input.properties.sip === undefined ? {} : { sip: portableProgrammingSip(input.properties.sip) }),
           ...portableLocked(input.properties),
         },
       };
@@ -362,6 +387,7 @@ function portableElement(input: unknown): DisplayElement {
         ...(isNonEmptyString(input.properties.calculationId)
           ? { calculationId: input.properties.calculationId }
           : { binding: portableBinding(input.properties.binding) }),
+        ...(isNonEmptyString(input.properties.engineeringUnit) ? { engineeringUnit: input.properties.engineeringUnit } : {}),
         visual: portableVisual(input.properties.visual),
         ...portableMultistate(input.properties.multistate),
         ...portableBackgroundMultistate(input.properties.backgroundMultistate),
@@ -418,6 +444,7 @@ function portableElement(input: unknown): DisplayElement {
       return { ...base, type: GAUGE_TYPE, properties: {
         ...portableOptionalBinding(input.properties.binding),
         ...(isNonEmptyString(input.properties.calculationId) ? { calculationId: input.properties.calculationId } : {}),
+        ...(isNonEmptyString(input.properties.engineeringUnit) ? { engineeringUnit: input.properties.engineeringUnit } : {}),
         ...portableGauge(input.properties),
         ...portableMultistate(input.properties.multistate),
         ...portableLocked(input.properties),
@@ -427,6 +454,7 @@ function portableElement(input: unknown): DisplayElement {
       return { ...base, type: BAR_TYPE, properties: {
         ...portableOptionalBinding(input.properties.binding),
         ...(isNonEmptyString(input.properties.calculationId) ? { calculationId: input.properties.calculationId } : {}),
+        ...(isNonEmptyString(input.properties.engineeringUnit) ? { engineeringUnit: input.properties.engineeringUnit } : {}),
         ...portableScale(input.properties),
         orientation: input.properties.orientation === 'horizontal' ? 'horizontal' : 'vertical',
         ...portableMultistate(input.properties.multistate),
@@ -461,6 +489,38 @@ function portableElement(input: unknown): DisplayElement {
     default:
       throw new DisplayImportError('Tipo de elemento não suportado.');
   }
+}
+
+function portableProgrammingSip(input: unknown): ProgrammingSipConfig {
+  if (!isRecord(input) || typeof input.enabled !== 'boolean' || typeof input.sql !== 'string') {
+    throw new DisplayImportError('Configuração SIP do Programming inválida.');
+  }
+  const maxRows = input.maxRows === undefined ? 200 : input.maxRows;
+  if (typeof maxRows !== 'number' || !Number.isInteger(maxRows) || maxRows < 1 || maxRows > 2000) {
+    throw new DisplayImportError('Limite de linhas do Programming inválido.');
+  }
+  const refreshModeInput = input.refreshMode === undefined ? 'manual' : input.refreshMode;
+  if (refreshModeInput !== 'manual' && refreshModeInput !== 'display' && refreshModeInput !== 'interval') {
+    throw new DisplayImportError('Modo de atualização SIP inválido.');
+  }
+  const refreshMode = refreshModeInput as ProgrammingSipConfig['refreshMode'];
+  const refreshIntervalMs = input.refreshIntervalMs === undefined ? 60_000 : input.refreshIntervalMs;
+  if (typeof refreshIntervalMs !== 'number' || !Number.isInteger(refreshIntervalMs) || refreshIntervalMs < 30_000 || refreshIntervalMs > 3_600_000) {
+    throw new DisplayImportError('Intervalo de atualização SIP inválido.');
+  }
+  if (input.params !== undefined && (!isRecord(input.params) || Object.values(input.params).some((value) => (
+    value !== null && typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean'
+  )))) {
+    throw new DisplayImportError('Parâmetros SQL do Programming inválidos.');
+  }
+  return {
+    enabled: input.enabled,
+    sql: input.sql,
+    maxRows,
+    refreshMode,
+    refreshIntervalMs,
+    params: input.params === undefined ? {} : { ...input.params },
+  };
 }
 
 function portableTable(properties: Record<string, unknown>): { items: TableDataItem[]; columns: TableColumnConfig[]; decimals: number | null; style: 'dark' | 'light' | 'striped'; mode: TableMode; samplingIntervalMs: number; maxRowsPerPage: number } {

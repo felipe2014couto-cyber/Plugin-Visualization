@@ -1,5 +1,6 @@
 export {
   checkPiConnection,
+  discoverPiDataSourceFromApi,
   PI_DATASOURCE_TYPE,
   resolvePiDataSource,
   searchPiPoints,

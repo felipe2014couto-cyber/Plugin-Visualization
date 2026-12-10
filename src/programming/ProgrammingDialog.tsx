@@ -1,6 +1,7 @@
 import React, { type ReactNode } from 'react';
 import { css, cx } from '@emotion/css';
 import { Modal } from '@grafana/ui';
+import { visualizationThemeDark, visualizationThemeLight } from '../display/visualizationTheme';
 
 export function ProgrammingExpandButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
@@ -12,15 +13,18 @@ export function ProgrammingExpandButton({ label, onClick }: { label: string; onC
   );
 }
 
-export function ProgrammingDialog({ title, onDismiss, children, className, code = false }: {
+export function ProgrammingDialog({ title, onDismiss, children, className, code = false, visualizationTheme }: {
   title: string;
   onDismiss: () => void;
   children: ReactNode;
   className?: string;
   code?: boolean;
+  visualizationTheme?: 'dark' | 'light';
 }) {
+  const themeClass = visualizationTheme === 'light' ? visualizationThemeLight : visualizationTheme === 'dark' ? visualizationThemeDark : undefined;
   return (
-    <Modal title={title} isOpen onDismiss={onDismiss} onClickBackdrop={onDismiss} className={cx(dialog, code && codeDialog, className)} contentClassName={dialogContent}>
+    <Modal title={title} isOpen onDismiss={onDismiss} onClickBackdrop={onDismiss}
+      className={cx(dialog, code && codeDialog, themeClass, className)} contentClassName={dialogContent}>
       {children}
     </Modal>
   );
@@ -50,11 +54,17 @@ const dialog = css({
   maxHeight: '92dvh !important',
   borderRadius: '14px !important',
   overflow: 'hidden',
+  background: 'var(--panel-bg) !important',
+  color: 'var(--text-primary) !important',
+  border: '1px solid var(--border-color)',
+  boxShadow: 'var(--shadow)',
   '& > div:first-child': {
     margin: '0 16px',
     padding: '12px 0',
     minHeight: 52,
-    borderBottom: '1px solid rgba(119, 137, 162, 0.35)',
+    borderBottom: '1px solid var(--border-color)',
+    color: 'var(--text-primary)',
+    '& button': { color: 'var(--text-secondary)' },
   },
   '& h2': {
     display: 'flex',
@@ -79,7 +89,7 @@ const codeDialog = css({
     flexShrink: 0,
     marginRight: 12,
     borderRadius: 6,
-    backgroundColor: 'rgba(180, 22, 126, 0.13)',
+    backgroundColor: 'var(--selection-bg)',
     backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23b4167e%27 stroke-width=%272%27%3E%3Cpath d=%27M8 6l-6 6 6 6m8-12 6 6-6 6m-2-15-4 18%27/%3E%3C/svg%3E")',
     backgroundPosition: 'center',
     backgroundRepeat: 'no-repeat',
@@ -91,6 +101,8 @@ const dialogContent = css({
   minHeight: 0,
   overflow: 'auto',
   width: '100%',
+  background: 'var(--panel-bg)',
+  color: 'var(--text-primary)',
   boxSizing: 'border-box',
   padding: '12px 16px 16px !important',
 });

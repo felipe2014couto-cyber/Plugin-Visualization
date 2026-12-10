@@ -40,11 +40,12 @@ import { PiPointSearch } from '../../pi/PiPointSearch';
 import { createPiPointBinding, isStatePiPointBinding } from '../../pi/piPointBinding';
 import type { LoadTrendSeries } from '../../display/runtime/trendRuntime';
 import { TimeRangeBar } from '../TimeRangeBar';
-import { DEFAULT_PROGRAMMING_DOCUMENT, type ProgrammingDocument, type ProgrammingQueryReference } from '../../programming/ProgrammingTypes';
+import { createDefaultProgrammingDocument, DEFAULT_PROGRAMMING_DOCUMENT, type ProgrammingDocument, type ProgrammingQueryReference } from '../../programming/ProgrammingTypes';
+import { cacheProgrammingSipResult, clearCachedProgrammingSipResult, programmingSipQueryKey, useProgrammingSip } from '../../programming/useProgrammingSip';
 import { createSqlTable, SQL_TABLE_TYPE, type SqlTableElement } from '../../display/createSqlTable';
 import type { OracleQueryResponse } from '../SqlQuery/oracleApi';
 import { createDefaultTimeSelection, getRefreshIntervalMs, moveTimeSelectionToNow, REFRESH_INTERVAL_OPTIONS, resolveTimeSelection } from '../../time/timeRange';
-import { PLUGIN_ASSET_BASE_URL } from '../../constants';
+import { visualizationThemeDark, visualizationThemeLight } from '../../display/visualizationTheme';
 import {
   hasDashboardTitleConflict,
   isGrafanaUserAuthenticated,
@@ -53,7 +54,7 @@ import {
   savePimsVisionDashboard,
   type GrafanaDashboardFolder,
 } from '../../grafana/dashboardPersistence';
-import { createDisplayShareLink } from '../../grafana/nativeShareLink';
+import { approveSavedDisplaySip, createDisplayShareLink, disableDisplayShareLink, getDisplayShareStatus, syncDisplayShareIfEnabled } from '../../grafana/nativeShareLink';
 import { serializePersistableDocument } from './unsavedChanges';
 import { LibraryPanel } from '../Library/LibraryPanel';
 import { CalculationsPanel } from '../Calculations/CalculationsPanel';
@@ -182,6 +183,9 @@ type AuthenticationState = 'checking' | 'authenticated' | 'unauthenticated';
 type DashboardLoadState = 'idle' | 'loading' | 'loaded' | 'not-found' | 'error';
 type ActiveModule = 'visualization' | 'sheets' | 'sql-query' | 'programming';
 type AssetsTab = 'assets' | 'library' | 'calculations';
+type ProgrammingSession =
+  | { mode: 'create'; revision: number }
+  | { mode: 'edit'; elementId: string; revision: number };
 
 // Removed SqlDashboardTableState
 
@@ -274,6 +278,8 @@ function getDocumentWithProgrammingDraft(document: DisplayDocument, editingEleme
           html: draft.html,
           css: draft.css,
           javascript: draft.javascript,
+          mode: draft.mode,
+          chartFunction: draft.chartFunction,
           transparentBackground: draft.transparentBackground,
           query: (draft.query ?? []).map((item) => ({ ...item, binding: { ...item.binding } })),
         },
@@ -312,11 +318,19 @@ export function App() {
   const [refreshCount, setRefreshCount] = useState<number>(0);
   const [programmingDraft, setProgrammingDraft] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
   const [programmingApplied, setProgrammingApplied] = useState<ProgrammingDocument>(DEFAULT_PROGRAMMING_DOCUMENT);
+  const [programmingSession, setProgrammingSession] = useState<ProgrammingSession>({ mode: 'create', revision: 0 });
+  const editingProgrammingElementId = programmingSession.mode === 'edit' ? programmingSession.elementId : null;
+  const programmingSipRuntime = useProgrammingSip(programmingDraft.sip, {
+    automatic: refreshInterval !== '' && timeSelection.endExpression === '*',
+    refreshKey: refreshCount,
+    range: { from: timeSelection.range.from, to: timeSelection.range.to },
+    sessionKey: programmingSession.revision,
+  });
+  const clearProgrammingSip = programmingSipRuntime.clear;
   const [programmingPiPoints, setProgrammingPiPoints] = useState<PiPointSearchResult[]>([]);
   const [isProgrammingPiSearchOpen, setIsProgrammingPiSearchOpen] = useState(true);
   const [programmingQueryExpanded, setProgrammingQueryExpanded] = useState(false);
   const [isProgrammingPiFiltersOpen, setIsProgrammingPiFiltersOpen] = useState(false);
-  const [editingProgrammingElementId, setEditingProgrammingElementId] = useState<string | null>(null);
   const kioskMode = isGrafanaKioskMode();
   const displayPiPointCount = useMemo(() => collectDisplayDataBindings(document).length, [document]);
 
@@ -335,25 +349,37 @@ export function App() {
       html: element.properties.html,
       css: element.properties.css,
       javascript: element.properties.javascript,
+      mode: element.properties.mode,
+      chartFunction: element.properties.chartFunction,
       lastValue: element.properties.lastValue,
       transparentBackground: element.properties.transparentBackground,
+      sip: element.properties.sip ? { ...element.properties.sip, params: { ...(element.properties.sip.params ?? {}) } } : undefined,
       query: element.properties.query.map((item) => ({
         name: item.name,
         binding: { ...item.binding },
         ...(item.unit ? { unit: item.unit } : {}),
       })),
     };
-    setEditingProgrammingElementId(elementId);
+    clearProgrammingSip();
+    setProgrammingSession((current) => ({ mode: 'edit', elementId, revision: current.revision + 1 }));
     setProgrammingDraft(next);
     setProgrammingApplied(next);
     setProgrammingPiPoints(next.query?.map(queryReferenceToPiPoint) ?? []);
+    setProgrammingSelection(undefined);
+    setProgrammingTagList('');
+    setProgrammingTagImportMessage('');
     setActiveModule('programming');
     setIsAssetsPanelOpen(true);
-  }, [document.elements]);
+  }, [clearProgrammingSip, document.elements]);
 
   const handleProgrammingApply = useCallback(() => {
     setProgrammingApplied(programmingDraft);
     if (!editingProgrammingElementId) return;
+    if (programmingDraft.sip?.enabled) {
+      cacheProgrammingSipResult(editingProgrammingElementId, programmingDraft.sip, programmingSipRuntime.queryKey, programmingSipRuntime.data, timeSelection.range);
+    } else {
+      clearCachedProgrammingSipResult(editingProgrammingElementId);
+    }
     setDocument((current) => ({
       ...current,
       elements: current.elements.map((element) => element.id === editingProgrammingElementId && element.type === PROGRAMMING_TYPE
@@ -364,14 +390,17 @@ export function App() {
             html: programmingDraft.html,
             css: programmingDraft.css,
             javascript: programmingDraft.javascript,
+            mode: programmingDraft.mode,
+            chartFunction: programmingDraft.chartFunction,
             lastValue: programmingDraft.lastValue,
             transparentBackground: programmingDraft.transparentBackground,
+            sip: programmingDraft.sip ? { ...programmingDraft.sip, params: { ...(programmingDraft.sip.params ?? {}) } } : undefined,
             query: (programmingDraft.query ?? []).map((item) => ({ ...item, binding: { ...item.binding } })),
           },
         }
         : element),
     }));
-  }, [editingProgrammingElementId, programmingDraft]);
+  }, [editingProgrammingElementId, programmingDraft, programmingSipRuntime.data, programmingSipRuntime.queryKey, timeSelection.range]);
 
   const updateProgrammingQuery = useCallback((points: PiPointSearchResult[]) => {
     const query = points.flatMap((point) => {
@@ -385,7 +414,7 @@ export function App() {
   const [programmingTagList, setProgrammingTagList] = useState('');
   const [programmingTagImportRunning, setProgrammingTagImportRunning] = useState(false);
   const [programmingTagImportMessage, setProgrammingTagImportMessage] = useState('');
-  const programmingQueryContext = JSON.stringify([getDashboardUidFromLocation(), editingProgrammingElementId]);
+  const programmingQueryContext = JSON.stringify([getDashboardUidFromLocation(), programmingSession.revision, editingProgrammingElementId]);
   const [programmingSelection, setProgrammingSelection] = useState<{ context: string; keys: string[] }>();
   const selectedProgrammingTags = new Set(programmingSelection?.context === programmingQueryContext ? programmingSelection.keys : []);
   const selectedProgrammingCount = programmingPiPoints.filter((point) => selectedProgrammingTags.has(getProgrammingPiPointKey(point))).length;
@@ -450,9 +479,35 @@ export function App() {
         (failures.length ? ` Pendências: ${failures.join('; ')}.` : '')
       );
     } finally {
-      setProgrammingTagImportRunning(false);
+      if (latestProgrammingQuery.current.programmingQueryContext === programmingQueryContext) {
+        setProgrammingTagImportRunning(false);
+      }
     }
   };
+
+  const startNewProgramming = useCallback(() => {
+    if (JSON.stringify(programmingDraft) !== JSON.stringify(programmingApplied)
+      && !window.confirm('Há alterações de Programming ainda não aplicadas. Descartá-las e iniciar um novo Programming?')) {
+      return false;
+    }
+    clearProgrammingSip();
+    const next = createDefaultProgrammingDocument();
+    setProgrammingSession((current) => ({ mode: 'create', revision: current.revision + 1 }));
+    setProgrammingDraft(next);
+    setProgrammingApplied(next);
+    setDocument((current) => ({ ...current, programming: next }));
+    setProgrammingPiPoints([]);
+    setProgrammingSelection(undefined);
+    setProgrammingTagList('');
+    setProgrammingTagImportRunning(false);
+    setProgrammingTagImportMessage('');
+    setIsProgrammingPiSearchOpen(true);
+    setProgrammingQueryExpanded(false);
+    setIsProgrammingPiFiltersOpen(false);
+    setActiveModule('programming');
+    setIsAssetsPanelOpen(true);
+    return true;
+  }, [clearProgrammingSip, programmingApplied, programmingDraft]);
 
   const handleManualRefresh = useCallback(() => {
     setTimeSelection((current) => (current.endExpression === '*' ? moveTimeSelectionToNow(current) : current));
@@ -507,6 +562,25 @@ export function App() {
   const [dashboardLoadState, setDashboardLoadState] = useState<DashboardLoadState>(() => (
     cachedDashboardDocument ? 'loaded' : getDashboardUidFromLocation() ? 'loading' : 'idle'
   ));
+  const savedProgrammingAccess = useMemo(() => dashboardUid ? { dashboardUid } : undefined, [dashboardUid]);
+  const savedProgrammingElement = activeModule === 'programming' && dashboardUid && editingProgrammingElementId
+    ? getCachedDashboardDocument(dashboardUid)?.elements.find((element): element is ProgrammingElement =>
+      element.id === editingProgrammingElementId && element.type === PROGRAMMING_TYPE)
+    : undefined;
+  const savedProgrammingConfig = savedProgrammingElement?.properties.sip;
+  const previewUsesSavedQuery = Boolean(savedProgrammingConfig?.enabled && programmingDraft.sip?.enabled &&
+    programmingSipQueryKey(programmingDraft.sip) === programmingSipQueryKey(savedProgrammingConfig));
+  const savedProgrammingSip = useProgrammingSip(previewUsesSavedQuery ? programmingDraft.sip : undefined, {
+    displayAccess: savedProgrammingAccess,
+    elementId: savedProgrammingElement?.id,
+    automatic: true,
+    followDisplayRefresh: true,
+    refreshKey: refreshCount,
+    range: timeSelection.range,
+  });
+  const programmingPreviewSipData = previewUsesSavedQuery && programmingSipRuntime.data.status !== 'success'
+    ? savedProgrammingSip.data
+    : programmingSipRuntime.data;
   const [folders, setFolders] = useState<GrafanaDashboardFolder[]>([]);
   const [selectedFolderUid, setSelectedFolderUid] = useState('');
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
@@ -516,16 +590,89 @@ export function App() {
   const [expandedFolderUids, setExpandedFolderUids] = useState<string[]>([]);
   const [saveValidationError, setSaveValidationError] = useState('');
   const [sharingDisplay, setSharingDisplay] = useState(false);
+  const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
+  const [shareLink, setShareLink] = useState('');
+  const [shareIsEnabled, setShareIsEnabled] = useState(false);
+  const [shareError, setShareError] = useState('');
+  const [sipSaveNotice, setSipSaveNotice] = useState('');
+  const [shareCopied, setShareCopied] = useState(false);
+
+  const copyShareLinkToClipboard = useCallback(async (text: string) => {
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const textarea = window.document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        window.document.body.appendChild(textarea);
+        textarea.select();
+        copied = window.document.execCommand('copy');
+        window.document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2500);
+    }
+  }, []);
 
   const handleShareDisplay = useCallback(async () => {
     if (!dashboardUid || sharingDisplay) return;
-    if (!window.confirm('Qualquer pessoa com o link poderá visualizar os elementos e dados salvos desta tela. Criar ou atualizar o link público?')) return;
+    setIsShareDialogOpen(true);
+    setShareError('');
+    setShareCopied(false);
     setSharingDisplay(true);
     try {
-      const link = await createDisplayShareLink(dashboardUid);
-      window.prompt('Copie o link público do Grafana:', link);
+      const status = await getDisplayShareStatus(dashboardUid);
+      setShareIsEnabled(status.isEnabled);
+      setShareLink(status.link ?? '');
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Não foi possível gerar o link. Confira sua permissão de compartilhamento no Grafana.');
+      setShareError(error instanceof Error ? error.message : 'Não foi possível verificar o status do compartilhamento.');
+    } finally {
+      setSharingDisplay(false);
+    }
+  }, [dashboardUid, sharingDisplay]);
+
+  const handleGenerateShareLink = useCallback(async () => {
+    if (!dashboardUid || sharingDisplay) return;
+    setSharingDisplay(true);
+    setShareError('');
+    setShareCopied(false);
+    try {
+      const link = await createDisplayShareLink(dashboardUid);
+      setShareLink(link);
+      setShareIsEnabled(true);
+      await copyShareLinkToClipboard(link);
+    } catch (error) {
+      setShareError(error instanceof Error ? error.message : 'Não foi possível gerar o link. Confira sua permissão de compartilhamento no Grafana.');
+    } finally {
+      setSharingDisplay(false);
+    }
+  }, [dashboardUid, sharingDisplay]);
+
+  const handleDisableShareLink = useCallback(async () => {
+    if (!dashboardUid || sharingDisplay) return;
+    setSharingDisplay(true);
+    setShareError('');
+    setShareCopied(false);
+    try {
+      await disableDisplayShareLink(dashboardUid);
+      setShareIsEnabled(false);
+      setShareLink('');
+    } catch (error) {
+      setShareError(error instanceof Error ? error.message : 'Não foi possível desativar o compartilhamento externo.');
     } finally {
       setSharingDisplay(false);
     }
@@ -569,6 +716,14 @@ export function App() {
     setActiveModule(module);
     setIsAssetsPanelOpen(true);
   }, [activeModule]);
+  const handleProgrammingModuleToggle = useCallback(() => {
+    if (activeModule === 'programming') {
+      setActiveModule('visualization');
+      setIsAssetsPanelOpen(true);
+      return;
+    }
+    startNewProgramming();
+  }, [activeModule, startNewProgramming]);
   // sqlTableIdRef is no longer needed
   const progressiveTrendLoaderRef = useRef<ProgressiveTrendLoader>();
   const trendSeriesCacheRef = useRef(new Map<string, { range: PiTrendTimeRange; series: PiTrendSeries }>());
@@ -669,6 +824,8 @@ export function App() {
         }
         setDocument(savedDocument.document);
         setTimeSelection(restoreDashboardTimeSelection(savedDocument.document.timeSelection));
+        clearProgrammingSip();
+        setProgrammingSession((current) => ({ mode: 'create', revision: current.revision + 1 }));
         cacheDashboardDocument(uid, savedDocument.document);
         baselineDocumentFingerprintRef.current = serializePersistableDocument(savedDocument.document);
         const savedProgramming = savedDocument.document.programming;
@@ -677,10 +834,12 @@ export function App() {
           setProgrammingApplied(savedProgramming);
           setProgrammingPiPoints((savedProgramming.query ?? []).map(queryReferenceToPiPoint));
         } else {
-          setProgrammingDraft(DEFAULT_PROGRAMMING_DOCUMENT);
-          setProgrammingApplied(DEFAULT_PROGRAMMING_DOCUMENT);
+          const next = createDefaultProgrammingDocument();
+          setProgrammingDraft(next);
+          setProgrammingApplied(next);
           setProgrammingPiPoints([]);
         }
+        setProgrammingSelection(undefined);
         setDashboardUid(uid);
         setSelectedFolderUid(savedDocument.folderUid);
         setDashboardLoadState('loaded');
@@ -694,7 +853,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [authenticationState]);
+  }, [authenticationState, clearProgrammingSip]);
 
   useEffect(() => {
     try {
@@ -818,27 +977,31 @@ export function App() {
     refreshCount,
   );
   const handleAddProgrammingToDisplay = useCallback(() => {
-    setDocument((current) => {
-      const query = programmingPiPoints.flatMap((point) => {
-        const reference = piPointToQueryReference(point);
-        return reference ? [reference] : [];
-      });
-      const element = createProgramming({
-        html: programmingDraft.html,
-        css: programmingDraft.css,
-        javascript: programmingDraft.javascript,
-        lastValue: programmingDraft.lastValue,
-        transparentBackground: programmingDraft.transparentBackground,
-        query,
-        surface: current.surface,
-        existingIds: current.elements.map((item) => item.id),
-      });
-      return appendProgramming(current, element);
+    const query = programmingPiPoints.flatMap((point) => {
+      const reference = piPointToQueryReference(point);
+      return reference ? [reference] : [];
     });
+    const element = createProgramming({
+      html: programmingDraft.html,
+      css: programmingDraft.css,
+      javascript: programmingDraft.javascript,
+      mode: programmingDraft.mode,
+      chartFunction: programmingDraft.chartFunction,
+      lastValue: programmingDraft.lastValue,
+      transparentBackground: programmingDraft.transparentBackground,
+      sip: programmingDraft.sip ? { ...programmingDraft.sip, params: { ...(programmingDraft.sip.params ?? {}) } } : undefined,
+      query,
+      surface: document.surface,
+      existingIds: document.elements.map((item) => item.id),
+    });
+    cacheProgrammingSipResult(element.id, programmingDraft.sip, programmingSipRuntime.queryKey, programmingSipRuntime.data, timeSelection.range);
+    setDocument((current) => appendProgramming(current, element));
     setActiveModule('visualization');
     setIsAssetsPanelOpen(true);
-    setEditingProgrammingElementId(null);
-  }, [programmingDraft, programmingPiPoints]);
+    setProgrammingApplied(programmingDraft);
+    setProgrammingSession((current) => ({ mode: 'create', revision: current.revision + 1 }));
+    setProgrammingSelection(undefined);
+  }, [document.elements, document.surface, programmingDraft, programmingPiPoints, programmingSipRuntime.data, programmingSipRuntime.queryKey, timeSelection.range]);
   const selectedSqlTable = useMemo(() => {
     if (activeModule !== 'sql-query') return null;
     if (selectedElementIds.length === 1) {
@@ -950,6 +1113,7 @@ export function App() {
     }
 
     setSaveState('saving');
+    setSipSaveNotice('');
     try {
       const documentToSave = {
         ...getDocumentWithProgrammingDraft(document, editingProgrammingElementId, programmingDraft),
@@ -961,6 +1125,29 @@ export function App() {
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
       setDashboardLoadState('loaded');
+      let sipApproved = true;
+      try {
+        await approveSavedDisplaySip(saved.uid, documentToSave);
+      } catch (error) {
+        sipApproved = false;
+        setSipSaveNotice(error instanceof Error ? error.message : 'Conecte-se ao SIP e salve a consulta novamente.');
+      }
+      if (sipApproved) {
+        try {
+          const syncedLink = await syncDisplayShareIfEnabled(saved.uid);
+          if (syncedLink) {
+            setShareLink(syncedLink);
+            setShareIsEnabled(true);
+            setShareError('');
+          }
+        } catch (syncError) {
+          setShareError(
+            syncError instanceof Error
+              ? `Tela salva, mas não foi possível sincronizar o link externo: ${syncError.message}`
+              : 'Tela salva, mas não foi possível sincronizar o link externo.',
+          );
+        }
+      }
       setSaveState('saved');
     } catch {
       setSaveState('error');
@@ -976,6 +1163,7 @@ export function App() {
     }
 
     setSaveState('saving');
+    setSipSaveNotice('');
     try {
       if (await hasDashboardTitleConflict(title, saveFolderUid)) {
         setSaveValidationError('Já existe um dashboard com esse nome nesta pasta.');
@@ -998,6 +1186,11 @@ export function App() {
       setIsSaveDialogOpen(false);
       setSaveValidationError('');
       updateDashboardUrl(saved.uid);
+      try {
+        await approveSavedDisplaySip(saved.uid, documentToSave);
+      } catch (error) {
+        setSipSaveNotice(error instanceof Error ? error.message : 'Conecte-se ao SIP e salve a consulta novamente.');
+      }
       setSaveState('saved');
     } catch {
       setSaveState('error');
@@ -1044,7 +1237,7 @@ export function App() {
   const renderProgrammingQuery = (expanded: boolean) => {
     const searchId = expanded ? 'programming-pi-system-search-expanded' : 'programming-pi-system-search';
     return (
-      <div className={expanded ? styles.programmingExpandedQuery : styles.programmingPiSearch}>
+      <div className={`${expanded ? styles.programmingExpandedQuery : styles.programmingPiSearch} ${styles.programmingQueryTheme}`}>
         <div className={styles.assetsSectionHeader}>
           <button
             type="button"
@@ -1269,14 +1462,15 @@ export function App() {
               disabled={saveState === 'saving'}
               onClick={openSaveAsDialog}
             >Salvar como</button>
-            <button type="button" className={styles.saveAsButton} disabled={!dashboardUid || sharingDisplay || saveState === 'saving'} onClick={handleShareDisplay}>
-              {sharingDisplay ? 'Gerando link…' : 'Compartilhar'}
+            <button type="button" className={styles.saveAsButton} disabled={!dashboardUid || sharingDisplay || saveState === 'saving'} onClick={handleShareDisplay} data-testid="pims-vision-share-button">
+              {sharingDisplay ? 'Carregando…' : 'Compartilhar'}
             </button>
             {saveState !== 'idle' && (
               <span className={saveState === 'error' ? styles.saveError : styles.saveStatus} role="status">
                 {saveState === 'saved' ? 'Salvo no Grafana' : saveState === 'error' ? 'Não foi possível salvar' : ''}
               </span>
             )}
+            {sipSaveNotice && <span className={styles.saveError} role="alert">{sipSaveNotice}</span>}
           </div>
         </div>
       </header>}
@@ -1342,9 +1536,96 @@ export function App() {
           </form>
         </div>
       )}
+      {isShareDialogOpen && (
+        <div className={styles.dialogBackdrop} role="presentation">
+          <div className={styles.saveDialog} role="dialog" aria-modal="true" aria-labelledby="share-dashboard-title" data-testid="pims-vision-share-dialog">
+            <h2 id="share-dashboard-title">Compartilhar externamente</h2>
+            <p style={{ margin: 0, fontSize: 13, opacity: 0.85 }}>
+              {shareIsEnabled
+                ? 'Compartilhamento externo ativo. Qualquer pessoa com o link pode visualizar esta tela.'
+                : 'Compartilhamento externo desativado. Gere um link público abaixo quando desejar compartilhar.'}
+            </p>
+            {shareLink && (
+              <>
+                <label className={styles.dialogLabel} htmlFor="share-dashboard-link">Link público</label>
+                <input
+                  id="share-dashboard-link"
+                  className={styles.dialogInput}
+                  value={shareLink}
+                  readOnly
+                  onFocus={(e) => e.currentTarget.select()}
+                  data-testid="pims-vision-share-link-input"
+                />
+                {shareCopied && (
+                  <div
+                    role="status"
+                    data-testid="pims-vision-share-copied"
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: 6,
+                      background: 'rgba(34, 197, 94, 0.16)',
+                      border: '1px solid rgba(34, 197, 94, 0.5)',
+                      color: '#4ade80',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      transition: 'opacity 0.2s ease',
+                    }}
+                  >
+                    Link copiado para a área de transferência!
+                  </div>
+                )}
+              </>
+            )}
+            {shareError && <span className={styles.dialogError} role="alert" data-testid="pims-vision-share-error">{shareError}</span>}
+            <div className={styles.dialogActions} style={{ flexWrap: 'wrap', gap: 8 }}>
+              <button
+                type="button"
+                className={styles.dialogCancelButton}
+                onClick={() => setIsShareDialogOpen(false)}
+              >Fechar</button>
+              {shareIsEnabled && (
+                <button
+                  type="button"
+                  className={styles.dialogCancelButton}
+                  disabled={sharingDisplay}
+                  onClick={handleDisableShareLink}
+                  data-testid="pims-vision-share-disable"
+                >Desativar compartilhamento</button>
+              )}
+              {shareLink && (
+                <button
+                  type="button"
+                  className={styles.dialogCancelButton}
+                  style={shareCopied ? { borderColor: '#22c55e', color: '#4ade80', transition: 'all 0.2s ease' } : { transition: 'all 0.2s ease' }}
+                  onClick={() => void copyShareLinkToClipboard(shareLink)}
+                  data-testid="pims-vision-share-copy"
+                >{shareCopied ? 'Copiado!' : 'Copiar link'}</button>
+              )}
+              {shareLink && (
+                <a
+                  href={shareLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={styles.dialogCancelButton}
+                  style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
+                >Abrir</a>
+              )}
+              <button
+                type="button"
+                className={styles.dialogSaveButton}
+                disabled={sharingDisplay}
+                onClick={handleGenerateShareLink}
+                data-testid="pims-vision-share-generate"
+              >{sharingDisplay ? 'Processando...' : (shareIsEnabled ? 'Atualizar link' : 'Gerar link público')}</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className={presentationMode ? styles.workspacePresentation : styles.workspace}>
         <aside
-          className={isAssetsPanelOpen ? styles.assetsPanel : styles.assetsPanelCollapsed}
+          className={isAssetsPanelOpen
+            ? `${styles.assetsPanel}${activeModule === 'programming' ? ` ${styles.programmingAssetsPanel}` : ''}`
+            : styles.assetsPanelCollapsed}
           style={{ display: (presentationMode || (kioskMode && editorMode === 'view')) ? 'none' : undefined }}
           data-testid="pims-vision-assets-panel"
           aria-label="Data, Library e Calculation"
@@ -1388,7 +1669,7 @@ export function App() {
               aria-label="Programming"
               aria-pressed={activeModule === 'programming'}
               data-testid="pims-vision-programming-tab"
-              onClick={() => handleModuleToggle('programming')}
+              onClick={handleProgrammingModuleToggle}
             ><ProgrammingIcon /></button>
             <button
               type="button"
@@ -1504,13 +1785,17 @@ export function App() {
                   onDocumentChange={commitProgrammingDraft}
                   onApply={handleProgrammingApply}
                   onAddToDisplay={handleAddProgrammingToDisplay}
+                  onNewProgramming={startNewProgramming}
+                  sessionKey={programmingSession.revision}
+                  visualizationTheme={visualizationTheme}
+                  sipRuntime={programmingSipRuntime}
                   beforeEditor={activeModule === 'programming' ? (
                     <>
                       <div hidden={programmingQueryExpanded}>{renderProgrammingQuery(false)}</div>
                       {programmingQueryExpanded && (
                         <ProgrammingDialog
                           title="Query"
-                          className={visualizationTheme === 'light' ? styles.themeLight : styles.themeDark}
+                          visualizationTheme={visualizationTheme}
                           onDismiss={() => {
                             setIsProgrammingPiFiltersOpen(false);
                             setProgrammingQueryExpanded(false);
@@ -1531,6 +1816,7 @@ export function App() {
             <div className={styles.sqlDashboardWorkspace}>
               <DisplayEditor
               document={document}
+              sipDashboardUid={dashboardUid}
               onChange={setDocument}
               onSelectionChange={setSelectedElementIds}
               onModeChange={setEditorMode}
@@ -1601,6 +1887,8 @@ export function App() {
               variant="preview"
               appliedDocument={editingProgrammingElementId ? programmingDraft : programmingApplied}
               piPoints={programmingPiContexts.points}
+              sipData={(editingProgrammingElementId ? programmingDraft : programmingApplied).sip?.enabled ? programmingPreviewSipData : undefined}
+              sipRuntime={programmingSipRuntime}
               historyStatus={programmingPiContexts.status}
             /></Suspense>}
           </div>
@@ -1700,102 +1988,8 @@ function FolderPicker({
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
-  themeDark: css`
-    color-scheme: dark;
-    --app-bg: #080f19;
-    --surface-primary: #111923;
-    --surface-secondary: #151e2a;
-    --surface-elevated: #18212d;
-    --panel-bg: #111923;
-    --panel-header-bg: #17212d;
-    --canvas-bg: #09121f;
-    --canvas-dot: rgba(116, 143, 174, 0.2);
-    --canvas-glow: rgba(31, 66, 101, 0.16);
-    --border-color: #2b394a;
-    --border-subtle: #202d3c;
-    --text-primary: #f1f2f5;
-    --trend-cursor: #ffffff;
-    --text-secondary: #aeb3bf;
-    --text-muted: #8f9bad;
-    --text-disabled: #667386;
-    --accent: #d33b91;
-    --accent-hover: #ed62ad;
-    --accent-contrast: #ffffff;
-    --input-bg: #0c1521;
-    --button-bg: #172231;
-    --button-hover: #223146;
-    --selection-bg: rgba(211, 59, 145, 0.18);
-    --focus-ring: rgba(237, 98, 173, 0.34);
-    --success: #4ade80;
-    --danger: #f87171;
-    --warning: #fbbf24;
-    --card-bg: #151e2a;
-    --overlay-bg: rgba(3, 8, 15, 0.72);
-    --assets-header-divider: rgba(255, 255, 255, 0.22);
-    --assets-header-hover: rgba(255, 255, 255, 0.1);
-    --assets-header-active: rgba(0, 0, 0, 0.2);
-    --assets-header-focus: #ffffff;
-    --technical-image-filter: invert(1);
-    --selection-outline: #6e9fff;
-    --selection-handle-fill: #ffffff;
-    --shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-    --brand-logo: url('${PLUGIN_ASSET_BASE_URL}/img/image.png');
-    --chart-band: rgba(255, 255, 255, 0.035);
-    --element-bg: rgba(22, 31, 43, 0.92);
-    --element-border: rgba(112, 132, 157, 0.42);
-    --top-header-bg: linear-gradient(110deg, #0b131e 0%, #111a25 100%);
-    --assets-header-bg: linear-gradient(105deg, rgba(156, 31, 119, 0.92), rgba(95, 26, 79, 0.8));
-    --assets-header-text: #ffffff;
-    --assets-header-muted: rgba(255, 255, 255, 0.72);
-  `,
-  themeLight: css`
-    color-scheme: light;
-    --app-bg: #f2f5f9;
-    --surface-primary: #ffffff;
-    --surface-secondary: #f8fafc;
-    --surface-elevated: #ffffff;
-    --panel-bg: #ffffff;
-    --panel-header-bg: #f8fafc;
-    --canvas-bg: #f8fafc;
-    --canvas-dot: rgba(100, 116, 139, 0.16);
-    --canvas-glow: rgba(168, 37, 120, 0.055);
-    --border-color: #d7dee8;
-    --border-subtle: #e5e9f0;
-    --text-primary: #1e293b;
-    --trend-cursor: #000000;
-    --text-secondary: #64748b;
-    --text-muted: #64748b;
-    --text-disabled: #94a3b8;
-    --accent: #a82578;
-    --accent-hover: #c42e8d;
-    --accent-contrast: #ffffff;
-    --input-bg: #ffffff;
-    --button-bg: #f8fafc;
-    --button-hover: #eef3f8;
-    --selection-bg: rgba(168, 37, 120, 0.1);
-    --focus-ring: rgba(168, 37, 120, 0.24);
-    --success: #22c55e;
-    --danger: #dc2626;
-    --warning: #b45309;
-    --card-bg: #f8fafc;
-    --overlay-bg: rgba(15, 23, 42, 0.28);
-    --assets-header-divider: #d7dee8;
-    --assets-header-hover: #eef3f8;
-    --assets-header-active: rgba(168, 37, 120, 0.12);
-    --assets-header-focus: #a82578;
-    --technical-image-filter: none;
-    --selection-outline: #2563eb;
-    --selection-handle-fill: #ffffff;
-    --shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
-    --brand-logo: url('${PLUGIN_ASSET_BASE_URL}/img/logo-visualization-header-light.png');
-    --chart-band: rgba(100, 116, 139, 0.055);
-    --element-bg: rgba(255, 255, 255, 0.96);
-    --element-border: rgba(100, 116, 139, 0.38);
-    --top-header-bg: #ffffff;
-    --assets-header-bg: var(--panel-header-bg);
-    --assets-header-text: var(--text-primary);
-    --assets-header-muted: #64748b;
-  `,
+  themeDark: visualizationThemeDark,
+  themeLight: visualizationThemeLight,
   authGate: css`
     display: flex;
     align-items: center;
@@ -2266,6 +2460,17 @@ const getStyles = (theme: GrafanaTheme2) => ({
     border: 0;
     background: var(--app-bg);
   `,
+  programmingAssetsPanel: css`
+    flex-basis: clamp(474px, 26vw, 510px);
+    min-width: 0;
+
+    @media (max-width: 1080px) {
+      flex-basis: clamp(320px, 52vw, 474px);
+    }
+    @media (max-width: 640px) {
+      flex-basis: min(420px, 84vw);
+    }
+  `,
   assetsRail: css`
     display: flex;
     flex-direction: column;
@@ -2378,9 +2583,29 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: flex;
     flex: 0 0 auto;
     flex-direction: column;
-    gap: ${theme.spacing(0.5)};
-    padding: ${theme.spacing(0.75, 1, 0.25)};
-    border-bottom: 1px solid var(--border-color);
+    gap: 5px;
+    padding: 8px 10px 0;
+  `,
+  programmingQueryTheme: css`
+    & [data-testid="pi-point-search"] { padding: 3px 8px 6px; }
+    & [data-testid="pi-point-search-input"] { border-radius: 6px 0 0 6px; }
+    & [data-testid="pi-point-search-submit"] { border-radius: 0 6px 6px 0; }
+    & [data-testid="pi-point-search-dialog-backdrop"] { background: var(--overlay-bg); }
+    & [data-testid="pi-point-search-dialog"] {
+      border-radius: 10px;
+      box-shadow: var(--shadow);
+    }
+    & [data-testid="pi-point-search-dialog"] > div:first-child {
+      color: var(--text-primary);
+      background: var(--panel-header-bg);
+    }
+    & [data-testid="pi-point-search-dialog"] > div:first-child button {
+      color: var(--text-secondary);
+    }
+    & [data-testid="pi-point-search-dialog"] > div:first-child button:hover {
+      color: var(--text-primary);
+      background: var(--button-hover);
+    }
   `,
   programmingExpandedQuery: css`
     display: flex;
@@ -2402,9 +2627,9 @@ const getStyles = (theme: GrafanaTheme2) => ({
     display: flex;
     flex-direction: column;
     gap: ${theme.spacing(0.5)};
-    padding: ${theme.spacing(0.75)};
+    padding: 0;
     border: 1px solid var(--border-color);
-    border-radius: 4px;
+    border-radius: 8px;
     background: var(--surface-secondary);
   `,
   programmingQueryHeader: css`
@@ -2413,6 +2638,9 @@ const getStyles = (theme: GrafanaTheme2) => ({
     justify-content: space-between;
     flex-wrap: wrap;
     gap: ${theme.spacing(0.5, 1)};
+    padding: 5px 8px 5px 10px;
+    background: var(--panel-header-bg);
+    border-radius: 7px 7px 0 0;
   `,
   programmingLastValue: css`
     display: inline-flex;
@@ -2459,6 +2687,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
   programmingTagImport: css`
     min-width: 0;
     border-top: 1px solid var(--border-color);
+    padding: 0 8px;
 
     summary {
       margin-top: ${theme.spacing(0.5)};
@@ -2523,6 +2752,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: var(--text-secondary);
     font-size: 11px;
     line-height: 1.35;
+    padding: 0 9px 8px;
   `,
   programmingQueryActions: css`
     display: flex;
@@ -2531,6 +2761,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     justify-content: space-between;
     gap: 4px;
     font-size: 11px;
+    padding: 2px 8px;
 
     label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
     input { margin: 0; accent-color: var(--accent); }
@@ -2551,7 +2782,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: 3px;
     max-height: 116px;
     margin: 0;
-    padding: 0;
+    padding: 0 8px 7px;
     overflow-y: auto;
     list-style: none;
 

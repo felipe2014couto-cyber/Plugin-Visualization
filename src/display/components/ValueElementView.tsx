@@ -56,7 +56,7 @@ export const ValueElementView = React.memo(function ValueElementView({ element, 
   const visual = getValueVisualOptions(element.properties);
   const currentState = runtimeState ?? state;
   const isCalculation = !element.properties.binding && !!element.properties.calculationId;
-  const lines = getValueLines(currentState, visual, label ?? binding?.pointName ?? '', isCalculation, element.width);
+  const lines = getValueLines(currentState, visual, label ?? binding?.pointName ?? '', isCalculation, element.width, element.properties.engineeringUnit);
   const runtimeVal = getRuntimeValue(runtimeState ?? state);
   const isPiVision = element.properties._piVisionSquareBackground === true || element.properties._piVisionPreserveFontSize === true;
 
@@ -162,7 +162,8 @@ function getValueLines(
   visual: ValueVisualOptions,
   pointName: string,
   isCalculation = false,
-  elementWidth = 100
+  elementWidth = 100,
+  fallbackUnit?: string,
 ): string[] {
   let valueText: string;
   const result = state.status === 'loading' ? undefined : state.result;
@@ -177,6 +178,7 @@ function getValueLines(
       valueText = formatValue(state.result.value, visual);
       break;
   }
+  const unit = result?.unit || (result ? fallbackUnit : undefined);
   const lines: string[] = [];
   const label = visual.labelMode === 'custom' && visual.customLabel.trim() ? visual.customLabel : pointName;
   if (visual.showTagName) {
@@ -186,10 +188,10 @@ function getValueLines(
     if (valueText === 'Calc Failed' && elementWidth < 100) {
       lines.push('Calc', 'Failed');
     } else {
-      lines.push(visual.showUnit && result?.unit ? `${valueText} ${result.unit}` : valueText);
+      lines.push(visual.showUnit && unit ? `${valueText} ${unit}` : valueText);
     }
-  } else if (visual.showUnit && result?.unit) {
-    lines.push(result.unit);
+  } else if (visual.showUnit && unit) {
+    lines.push(unit);
   }
   if (visual.showTimestamp) {
     if (result?.timestamp) {

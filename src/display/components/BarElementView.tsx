@@ -37,7 +37,7 @@ export const BarElementView = React.memo(function BarElementView({ element, runt
   const ratio = value === undefined ? undefined : getScaleRatio(value, minimum, maximum);
   const horizontal = options.orientation === 'horizontal';
   const valueText = getValueText(binding, label, runtimeState, value, options.decimals);
-  const detailLines = getDetailLines(valueText, runtimeState, barOptions.showValue, barOptions.showUnit, false);
+  const detailLines = getDetailLines(valueText, runtimeState, barOptions.showValue, barOptions.showUnit, false, element.properties.engineeringUnit);
   const tagLabel = barOptions.tagNameMode === 'custom' && barOptions.customTagName.trim()
     ? barOptions.customTagName
     : label ?? (binding && isPiPointBinding(binding) ? binding.pointName : '');
@@ -201,11 +201,12 @@ function getValueText(
   return state?.status === 'error' ? 'BAD' : '--';
 }
 
-function getDetailLines(valueText: string, state: ValueRuntimeState | undefined, showValue: boolean, showUnit: boolean, showTimestamp: boolean): string[] {
+function getDetailLines(valueText: string, state: ValueRuntimeState | undefined, showValue: boolean, showUnit: boolean, showTimestamp: boolean, fallbackUnit?: string): string[] {
   const lines = showValue ? [valueText] : [];
   const result = state?.result;
-  if (showUnit && result?.unit) {
-    lines.push(result.unit);
+  const unit = result?.unit || (result ? fallbackUnit : undefined);
+  if (showUnit && unit) {
+    lines.push(unit);
   }
   if (showTimestamp && result?.timestamp) {
     lines.push(formatTimestamp(result.timestamp));

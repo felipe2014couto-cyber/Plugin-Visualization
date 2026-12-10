@@ -34,10 +34,13 @@ import type { DisplayTimeRange } from '../../../time/timeRange';
 import { useValueRuntime, type LoadCurrentValues, type ValueRuntimeConsumer, type ValueRuntimeState } from '../../runtime/valueRuntime';
 import { evaluateMultistate, getMultistateColor } from '../../multistate';
 import { TEXT_TYPE, type TextElement } from '../../createText';
-import { getSmartContrastTextColor, isRedBackground, isLightBackground } from '../../contrast';
+import { getSmartContrastTextColor, isRedBackground, isLightBackground, isTransparentBackground } from '../../contrast';
 import { IMAGE_TYPE, type ImageElement } from '../../createImage';
 import { PROGRAMMING_TYPE, type ProgrammingElement } from '../../createProgramming';
+import { EXTERNAL_PANEL_TYPE } from '../../createExternalPanel';
+import { ExternalPanelElementView } from '../ExternalPanelElementView';
 import { ProgrammingDisplayElementView, getProgrammingConsumerId } from '../../../programming/ProgrammingDisplayElementView';
+import type { ProgrammingPiPointContext } from '../../../programming/ProgrammingTypes';
 import { normalizeImportedButtonLayout } from '../../piVisionConverter';
 import { DEFAULT_LIBRARY_SYMBOL_COLOR, getLibrarySymbolColor, LIBRARY_SYMBOL_TYPE, type LibrarySymbolElement } from '../../createLibrarySymbol';
 import { extractAllGroupBindingsAndElements, findTopLevelElementId, getElementAbsoluteGeometry, GROUP_TYPE, type GroupElement } from '../../createGroup';
@@ -158,6 +161,7 @@ interface CursorDrag extends CursorSelection {
 
 export interface DisplaySurfaceProps {
   document: DisplayDocument;
+  displaySipAccess?: import('../../../components/SqlQuery/oracleApi').DisplaySipAccess;
   editable: boolean;
   selectedElementId: string | null;
   selectedElementIds: string[];
@@ -172,9 +176,13 @@ export interface DisplaySurfaceProps {
   loadValue?: (binding: PiPointBinding) => Promise<PiPointValue>;
   loadPiPointDatabaseLimits?: (binding: PiPointBinding) => Promise<PiPointDatabaseLimits>;
   loadValues?: LoadCurrentValues;
+  valueRefreshKey?: string;
+  valueRefreshIntervalMs?: number;
   loadTrend?: LoadTrendSeries;
   trendRefreshKey?: string;
   trendTimeRange?: DisplayTimeRange;
+  publicProgrammingPoints?: Readonly<Record<string, ProgrammingPiPointContext[]>>;
+  programmingSipRefreshKey?: string;
   timeRangeIsLive?: boolean;
   loadHistoricalValues?: (bindings: readonly PiPointBinding[], range: DisplayTimeRange, options: { maxDataPoints: number }) => Promise<Record<string, PiTrendSeriesResult>>;
   loadTableHistorical?: (bindings: readonly PiPointBinding[], range: DisplayTimeRange, options: { maxDataPoints: number }) => Promise<Record<string, PiTrendSeriesResult>>;
@@ -187,6 +195,7 @@ export interface DisplaySurfaceProps {
   onTableLayoutChange?: (elementId: string, columns: TableColumnConfig[], tableWidth: number) => void;
   onTrendLegendWidthChange?: (elementId: string, legendWidth: number) => void;
   zoom?: number;
+  fitToContainer?: boolean;
   viewCenter?: Point;
   onViewportWheelZoom?: (anchor: Point, clientX: number, clientY: number, direction: 'in' | 'out') => void;
   minZoom?: number;
@@ -245,9 +254,14 @@ export function DisplaySurface({
   loadValue,
   loadPiPointDatabaseLimits,
   loadValues,
+  valueRefreshKey,
+  valueRefreshIntervalMs,
   loadTrend,
   trendRefreshKey,
   trendTimeRange,
+  publicProgrammingPoints,
+  programmingSipRefreshKey,
+  displaySipAccess,
   timeRangeIsLive = true,
   loadHistoricalValues,
   loadTableHistorical,
@@ -260,6 +274,7 @@ export function DisplaySurface({
   onTableLayoutChange,
   onTrendLegendWidthChange,
   zoom = 1,
+  fitToContainer = false,
   viewCenter,
   onViewportWheelZoom,
   minZoom = 0.1,
@@ -494,7 +509,12 @@ export function DisplaySurface({
     () => timeRangeIsLive ? allValueConsumers : allValueConsumers.filter(({ elementId }) => !temporalValueConsumerIds.has(elementId)),
     [allValueConsumers, temporalValueConsumerIds, timeRangeIsLive],
   );
-  const runtimeStates = useValueRuntime(activeValueConsumers, loadValues ?? fallbackLoader);
+  const runtimeStates = useValueRuntime(
+    activeValueConsumers,
+    loadValues ?? fallbackLoader,
+    valueRefreshKey,
+    valueRefreshIntervalMs,
+  );
   const temporalValueSignature = temporalValueConsumers.map(({ elementId, binding }) => `${elementId}:${getPiBindingKey(binding)}`).join('|');
   const temporalValueQueryKey = `${trendTimeRange?.from ?? ''}:${trendTimeRange?.to ?? ''}:${temporalValueSignature}`;
   const [temporalValueResults, setTemporalValueResults] = useState<Record<string, PiTrendSeriesResult>>({});
@@ -539,7 +559,7 @@ export function DisplaySurface({
       setTemporalValueResultKey(temporalValueQueryKey);
     });
     return () => { temporalValueRequest.current += 1; };
-  }, [rangeFrom, rangeTo, temporalValueConsumers, temporalValueQueryKey, timeRangeIsLive]);
+  }, [rangeFrom, rangeTo, temporalValueConsumers, temporalValueQueryKey, timeRangeIsLive, trendRefreshKey]);
 
   const trendConsumers: TrendRuntimeConsumer[] = allElements.flatMap((element) => {
     if (element.type === XY_PLOT_TYPE) {
@@ -1240,7 +1260,7 @@ export function DisplaySurface({
       width={canvasBounds.width}
       height={canvasBounds.height}
       viewBox={`${canvasBounds.left} ${canvasBounds.top} ${canvasBounds.width} ${canvasBounds.height}`}
-      style={isCanvasEmpty ? {
+      style={fitToContainer || isCanvasEmpty ? {
         width: '100%',
         height: '100%',
         flex: '1 1 auto',
@@ -1541,7 +1561,7 @@ export function DisplaySurface({
             const textSourceValue = getSourceValueForMultistate(element.id, 'multistate');
             const bgSourceValue = getSourceValueForMultistate(element.id, 'bg-multistate');
             const cardBg = getCardBgColorForElement(element);
-            const effectiveBg = textElement.properties.backgroundColor && textElement.properties.backgroundColor !== 'transparent' && textElement.properties.backgroundColor !== 'none'
+            const effectiveBg = !isTransparentBackground(textElement.properties.backgroundColor)
               ? textElement.properties.backgroundColor
               : cardBg;
 
@@ -1618,12 +1638,18 @@ export function DisplaySurface({
             const rotation = image.properties.rotation ?? 0;
             return <image key={element.id} href={image.properties.src} x={element.x} y={element.y} width={element.width} height={element.height} transform={`rotate(${rotation} ${element.x + element.width / 2} ${element.y + element.height / 2})`} preserveAspectRatio="none" data-testid={`display-element-${element.id}`} data-element-id={element.id} data-element-type={element.type} style={{ cursor: isElementLocked(element) ? 'default' : 'move' }} />;
           }
+          if (element.type === EXTERNAL_PANEL_TYPE) {
+            return <ExternalPanelElementView key={element.id} element={element} editable={editable} />;
+          }
           if (element.type === PROGRAMMING_TYPE) {
             return <ProgrammingDisplayElementView
               key={element.id}
               element={element as ProgrammingElement}
               range={trendTimeRange}
               refreshKey={trendRefreshKey}
+              publicPoints={publicProgrammingPoints?.[element.id]}
+              sipRefreshKey={programmingSipRefreshKey}
+              displaySipAccess={displaySipAccess}
               runtimeStates={runtimeStates}
               editable={editable}
             />;

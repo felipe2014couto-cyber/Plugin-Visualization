@@ -151,6 +151,7 @@ export function MiniSheetsSipDialog({
       }
     } catch (err: any) {
       if (mountedRef.current) {
+        setPassword('');
         const msg = typeof err?.message === 'string' && err.message !== '[object Object]'
           ? err.message
           : (typeof err === 'string' ? err : 'Falha ao conectar ao banco SIP');

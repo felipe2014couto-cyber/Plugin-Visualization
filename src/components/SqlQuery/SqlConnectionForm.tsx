@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { css } from '@emotion/css';
+import { css, cx } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { useStyles2, Icon, Button, Input, Field, SecretInput } from '@grafana/ui';
 import type { OracleConnectParams } from './oracleApi';
@@ -8,9 +8,10 @@ interface SqlConnectionFormProps {
   onConnect: (params: OracleConnectParams) => Promise<void>;
   isConnecting: boolean;
   error?: string;
+  compact?: boolean;
 }
 
-export function SqlConnectionForm({ onConnect, isConnecting, error }: SqlConnectionFormProps) {
+export function SqlConnectionForm({ onConnect, isConnecting, error, compact = false }: SqlConnectionFormProps) {
   const styles = useStyles2(getStyles);
   
   const [username, setUsername] = useState('');
@@ -29,7 +30,7 @@ export function SqlConnectionForm({ onConnect, isConnecting, error }: SqlConnect
   };
 
   return (
-    <div className={styles.container}>
+    <div className={cx(styles.container, compact && styles.compact)}>
       <div className={styles.header}>
         <Icon name="database" size="xxl" className={styles.icon} />
         <h2 className={styles.title}>Conexão SIP</h2>
@@ -77,12 +78,36 @@ export function SqlConnectionForm({ onConnect, isConnecting, error }: SqlConnect
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
+  compact: css`
+    height: auto;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--panel-bg);
+
+    & > :first-child {
+      align-items: flex-start;
+      margin-bottom: 8px;
+      & > svg { display: none; }
+      h2 { margin: 0; font-size: 14px; color: var(--text-primary); }
+      p { font-size: 11px; }
+    }
+
+    form { padding: 8px; gap: 4px; }
+    form label { font-size: 12px; }
+    form input ~ button { color: var(--text-secondary); background: var(--button-bg); }
+    form input ~ button:hover { color: var(--text-primary); background: var(--button-hover); }
+    form button[type="submit"]:disabled { opacity: 0.55; cursor: not-allowed; }
+  `,
   container: css`
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    padding: ${theme.spacing(4)};
+    min-width: 0;
+    width: 100%;
+    padding: ${theme.spacing(2)};
     height: 100%;
-    overflow-y: auto;
+    overflow: hidden auto;
     color: var(--text-primary);
     background-color: var(--surface-secondary);
   `,
@@ -105,10 +130,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
     color: var(--text-secondary);
   `,
   form: css`
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: ${theme.spacing(1)};
-    max-width: 500px;
+    min-width: 0;
+    max-width: 100%;
     margin: 0 auto;
     width: 100%;
     color: var(--text-primary);
@@ -118,6 +145,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
     padding: ${theme.spacing(3)};
     border-radius: ${theme.shape.borderRadius(2)};
     border: 1px solid var(--border-color);
+
+    & > * {
+      box-sizing: border-box;
+      min-width: 0;
+      max-width: 100%;
+      width: 100%;
+    }
 
     input {
       box-sizing: border-box;
@@ -166,6 +200,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     }
   `,
   errorAlert: css`
+    box-sizing: border-box;
     background-color: var(--surface-elevated);
     color: var(--danger);
     padding: ${theme.spacing(2)};
@@ -176,7 +211,8 @@ const getStyles = (theme: GrafanaTheme2) => ({
     align-items: flex-start;
     gap: ${theme.spacing(1)};
     font-size: ${theme.typography.size.sm};
-    max-width: 500px;
+    min-width: 0;
+    max-width: 100%;
     margin: 0 auto ${theme.spacing(3)} auto;
     width: 100%;
   `,

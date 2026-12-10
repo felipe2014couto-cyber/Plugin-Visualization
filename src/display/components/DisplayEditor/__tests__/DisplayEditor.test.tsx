@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { createTheme } from '@grafana/data';
-import { appendDisplayElement, appendText, createDisplayDocument, createRectangle, createText } from '../../../index';
+import { appendDisplayElement, appendText, createDisplayDocument, createRectangle, createText, parseImportedDisplay, serializeDisplay } from '../../../index';
 import { DisplayEditor } from '../DisplayEditor';
 
 jest.mock('@grafana/ui', () => {
@@ -33,6 +33,51 @@ beforeAll(() => {
 });
 
 describe('DisplayEditor', () => {
+  it('insere e reabre o painel externo autorizado pelo identificador do destino', () => {
+    const initial = createDisplayDocument({ name: 'Painéis' });
+    let saved = '';
+    function Editor() {
+      const [document, setDocument] = useState(initial);
+      return <DisplayEditor document={document} onChange={(next) => {
+        saved = serializeDisplay(next);
+        setDocument(next);
+      }} />;
+    }
+    const { unmount } = render(<Editor />);
+
+    const select = screen.getByRole('combobox', { name: 'Inserir painel externo' });
+    fireEvent.change(select, { target: { value: 'steel-level-live' } });
+    expect(select).toHaveValue('');
+    expect(screen.getByTitle('Nível do aço ao vivo')).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(saved).not.toContain('http://10.247.141.99');
+
+    unmount();
+    const reopened = parseImportedDisplay(saved);
+    render(<DisplayEditor document={reopened} />);
+    expect(reopened.elements[0].properties).toEqual({ destinationId: 'steel-level-live' });
+    expect(screen.getByTitle('Nível do aço ao vivo').getAttribute('srcdoc')).toContain(
+      'frame-src http://10.247.141.99:9401/painel/ao-vivo'
+    );
+  });
+
+  it('impede que um painel externo com destino adulterado carregue um iframe', () => {
+    const document = createDisplayDocument({ name: 'Painéis' });
+    document.elements.push({
+      id: 'external',
+      type: 'external-panel',
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 100,
+      properties: { destinationId: 'http://example.invalid' },
+    });
+    expect(() => serializeDisplay(document)).toThrow('Destino do painel externo não autorizado.');
+
+    const { container } = render(<DisplayEditor document={document} />);
+    expect(screen.getByText('Destino do painel externo não autorizado.')).toBeInTheDocument();
+    expect(container.querySelector('iframe')).toBeNull();
+  });
+
   it('renderiza o editor a partir de um DisplayDocument valido', () => {
     const doc = createDisplayDocument({ name: 'Test Display' });
 
