@@ -79,7 +79,7 @@ describe('bounded declarative custom models', () => {
     expect(getSharedResourceCounts()).toEqual(before);
   });
 
-  it('round-trips a custom object and construction draft in schema v6 without running saved code', () => {
+  it('round-trips a custom object and construction draft in schema v7 without running saved code', () => {
     const scene = createEmptyScene();
     const object = createSceneObject('motor', 1);
     object.id = 'custom-arm'; object.name = 'Braço de teste'; object.bindings = []; object.parameters = {}; object.customModel = baseModel();
@@ -90,6 +90,6 @@ describe('bounded declarative custom models', () => {
     expect(restored.objects[0].customModel).toEqual(baseModel());
     expect(restored.programming?.constructionMode).toBe('scene');
     expect(restored.programming?.javascript).toContain('não executar');
-    expect(restored.schemaVersion).toBe(6);
+    expect(restored.schemaVersion).toBe(7);
   });
 });

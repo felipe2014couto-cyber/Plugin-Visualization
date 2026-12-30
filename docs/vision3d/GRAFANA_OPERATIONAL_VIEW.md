@@ -1,5 +1,9 @@
 # Visão 3D em dashboards Grafana
 
+## Confirmação de abertura automática no Grafana real
+
+Em conversa de 30/12/2026, a usuária confirmou que a abertura automática voltou a funcionar para dashboards 2D e 3D na instância real do Grafana. Essa é uma confirmação manual da usuária e não um teste E2E executado nesta sessão. Os testes automatizados do repositório e validações em harness devem ser relatados separadamente e não substituem essa evidência operacional. A Fase 5C não altera o roteador nem o mecanismo de persistência por causa dessa confirmação.
+
 Os dashboards salvos pelo Aperam Visualization, 2D e 3D, usam o roteador SPA global do Grafana. Ao abrir `/d/<uid>`, ele lê o dashboard pela API autenticada do próprio Grafana e encaminha somente registros com a tag `pims-vision` e `pimsVision` para `/a/pims-vision-app?dashboardUid=<uid>`. Quando `pimsVision.vision3dProject` existe, acrescenta `module=vision3d`. Se o dashboard contém um painel `pims-display-preview-panel` publicado explicitamente com `operational3d.dashboardUid` igual ao UID, o roteador deixa o Grafana renderizá-lo nativamente. A origem da cena no app é sempre o JSON retornado pelo servidor; a tela de carregamento impede exibir uma cena de demonstração antes da leitura. `meta.canEdit` controla a edição e o cache local nunca concede escrita.
 
 O roteador é um arquivo de integração do Grafana, separado do bundle do plugin. Uma instalação ou atualização dos plugins não o instala automaticamente. Faça a instalação administrativa uma vez no host Grafana, com backup do `index.html` e do script anterior:

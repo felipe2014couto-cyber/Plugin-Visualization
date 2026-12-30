@@ -1,7 +1,7 @@
 import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import type { EquipmentMaterialId } from '../equipment/MaterialLibrary';
 
-export const VISION3D_SCHEMA_VERSION = 6 as const;
+export const VISION3D_SCHEMA_VERSION = 7 as const;
 
 export interface SceneProgrammingDraft {
   version: 1;
@@ -16,6 +16,20 @@ export interface SceneProgrammingDraft {
 
 export type EquipmentType = 'motor' | 'coil' | 'roller' | 'conveyor' | 'furnace' | 'sheet' | 'centrifugalPump' | 'verticalPump' | 'butterflyValve' | 'gateValve' | 'ballValve' | 'straightPipe' | 'elbow90' | 'tee' | 'flange' | 'verticalTank' | 'horizontalTank' | 'rectangularReservoir' | 'silo' | 'industrialFan' | 'coolingTower' | 'heatExchanger' | 'hydraulicCylinder' | 'beltConveyor' | 'bridgeCrane' | 'hoist' | 'fourHighMill' | 'uncoiler' | 'recoiler' | 'signalTower';
 export type DataQuality = 'good' | 'bad' | 'uncertain' | 'unknown';
+export type OperationalPropertyType = 'number' | 'text' | 'boolean' | 'color' | 'enum' | 'vector' | 'state';
+export type OperationalPropertyValue = number | string | boolean | Vector3Value;
+export interface OperationalPropertyDocument {
+  id: string;
+  name: string;
+  description: string;
+  type: OperationalPropertyType;
+  initialValue: OperationalPropertyValue;
+  unit?: string;
+  minimum?: number;
+  maximum?: number;
+  options?: string[];
+  origin: 'fixed' | 'simulation' | 'pi' | 'expression' | 'runtime';
+}
 export type SceneBindingProperty = 'rotationSpeed' | 'temperature' | 'lineSpeed' | 'alarm' | 'operatingState' | 'label' | 'position.x' | 'position.y' | 'position.z' | 'rotation.x' | 'rotation.y' | 'rotation.z' | 'scale.x' | 'scale.y' | 'scale.z' | 'visible' | 'color' | 'opacity' | 'material.emissiveIntensity' | 'liquidLevel' | 'materialLevel' | 'flowRate' | 'flowDirection' | 'flowSpeed' | 'flowVisible' | 'valveOpening' | 'pistonExtension' | 'fanSpeed' | 'pressure' | 'current' | 'vibration' | 'loadWeight' | 'bridgePosition' | 'trolleyPosition' | 'hookHeight' | 'signalState' | 'materialTemperature';
 
 export interface Vector3Value {
@@ -71,6 +85,8 @@ export interface SceneObjectDocument {
   bindings: SceneBinding[];
   /** Ilustrative, bounded equipment-specific values; never industrial control setpoints. */
   parameters?: Record<string, number | string | boolean>;
+  /** Definitions and fallback values belong to this equipment instance. Live samples are never persisted here. */
+  operationalProperties?: OperationalPropertyDocument[];
   /** Inert declarative geometry. It is validated before Three.js builds it. */
   customModel?: import('../programming/CustomModel').CustomModelDescription;
   groupId?: string;
@@ -233,6 +249,7 @@ export function createSceneObject(type: EquipmentType, index: number): SceneObje
     layerId: 'layer-equipment',
     bindings,
     parameters,
+    operationalProperties: [],
   };
 }
 

@@ -940,7 +940,7 @@ export class SceneEngine {
   private applyPortSnap(document: SceneObjectDocument, group: THREE.Group): void {
     if (!this.portSnapEnabled) {return;}
     const scene: SceneDocument = {
-      schemaVersion: 6, id: 'transient-snap', name: 'transient-snap',
+      schemaVersion: 7, id: 'transient-snap', name: 'transient-snap',
       camera: { projection: 'perspective', position: { x: 0, y: 0, z: 1 }, target: { x: 0, y: 0, z: 0 } },
       showGrid: false, showAxes: false, shadowsEnabled: false,
       objects: [...Array.from(this.objects.values()).map((entry) => entry.document).filter((item) => item.id !== document.id), document],

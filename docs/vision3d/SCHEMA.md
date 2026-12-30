@@ -1,5 +1,13 @@
 # Documento de cena Vision 3D
 
+## Versão 7 — propriedades operacionais por instância
+
+Cada equipamento pode declarar até 32 itens em `operationalProperties`. O registro guarda `id`, `name`, `description`, `type`, `initialValue`, `origin` e, conforme o tipo, `unit`, limites numéricos e opções de enumeração. Tipos aceitos: `number`, `text`, `boolean`, `color`, `enum`, `vector` e `state`. IDs, valores, limites, opções e tamanhos são validados antes de salvar ou carregar. As propriedades ficam em cada objeto da cena; editar uma instância não modifica outra instância que compartilha o mesmo tipo/modelo.
+
+`initialValue` é um valor inicial/fallback de configuração, não uma amostra viva. Qualidade e timestamp continuam pertencendo ao estado transitório de amostras (`DataSample`) e não são gravados como telemetria atual. Nesta entrega, o editor permite configurar origens `fixed` e `simulation`. Os valores de origem `pi`, `expression` e `runtime` existem no contrato versionado para evolução compatível, mas não podem ser selecionados no editor até que bindings direcionados, avaliador validado e runtime sejam implementados e testados. Não há escrita PI.
+
+Documentos v1–v6 migram para v7 com `operationalProperties: []` nos objetos antigos, sem alterar transforms, bindings existentes, projetos, IDs ou conteúdo de dashboard.
+
 O formato é JSON validado pelo `SceneSerializer`, com limite de 5 MB e 500 entidades combinadas (equipamentos e trajetos).
 
 ## Versão 3 (legada)

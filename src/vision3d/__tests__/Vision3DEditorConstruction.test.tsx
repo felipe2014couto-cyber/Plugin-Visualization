@@ -85,6 +85,23 @@ describe('Vision3DEditor construction interactions', () => {
     expect(mockEngine.add).toHaveBeenCalledTimes(1);
   });
 
+  it('edits an instance-scoped operational property and saves its typed definition', async () => {
+    render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    fireEvent.click(await screen.findByTitle(/Carcaça voluta/));
+    fireEvent.click(screen.getByText(/Propriedades operacionais/));
+    fireEvent.click(screen.getByRole('button', { name: '＋ Adicionar propriedade' }));
+    const type = screen.getByRole('combobox', { name: 'Tipo da propriedade property-1' });
+    fireEvent.change(type, { target: { value: 'number' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Nome da propriedade property-1' }), { target: { value: 'Temperatura' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Valor inicial Temperatura' }), { target: { value: '63' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Unidade', exact: true }), { target: { value: '°C' } });
+    await waitFor(() => {
+      const property = readSavedProject().scenes[0].objects[0].operationalProperties?.[0];
+      expect(property).toMatchObject({ name: 'Temperatura', type: 'number', initialValue: 63, unit: '°C', origin: 'fixed' });
+    });
+  });
+
   it('uses a compact two-column library and a contextual empty-scene inspector', async () => {
     render(<Vision3DEditor theme="dark" />);
     await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());

@@ -1,4 +1,4 @@
-import { DEFAULT_SCENE_ENVIRONMENT, DEFAULT_SCENE_WORK_PLANE, VISION3D_SCHEMA_VERSION, type EquipmentType, type SceneBinding, type SceneConnection, type SceneDocument, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type SceneBindingProperty, type ScenePipeRoute, type SceneProgrammingDraft } from './SceneDocument';
+import { DEFAULT_SCENE_ENVIRONMENT, DEFAULT_SCENE_WORK_PLANE, VISION3D_SCHEMA_VERSION, type EquipmentType, type OperationalPropertyDocument, type OperationalPropertyValue, type SceneBinding, type SceneConnection, type SceneDocument, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type SceneBindingProperty, type ScenePipeRoute, type SceneProgrammingDraft } from './SceneDocument';
 import { COMMON_BINDING_PROPERTIES, EQUIPMENT_DEFINITIONS, EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
 import { isEquipmentMaterialId } from '../equipment/MaterialLibrary';
@@ -11,6 +11,7 @@ const MAX_OBJECTS = 500;
 const MAX_TEXT = 120;
 const MAX_PROGRAMMING_HTML_CSS = 64_000;
 const MAX_PROGRAMMING_CODE = 32_000;
+const MAX_OPERATIONAL_PROPERTIES = 32;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -34,6 +35,42 @@ function isProgrammingDraft(value: unknown): value is SceneProgrammingDraft {
 function isVector(value: unknown): value is { x: number; y: number; z: number } {
   if (!isRecord(value)) {return false;}
   return ['x', 'y', 'z'].every((axis) => typeof value[axis] === 'number' && Number.isFinite(value[axis]));
+}
+
+function isOperationalValue(type: OperationalPropertyDocument['type'], value: unknown, options?: string[]): value is OperationalPropertyValue {
+  switch (type) {
+    case 'number': return typeof value === 'number' && Number.isFinite(value);
+    case 'text': return typeof value === 'string' && value.length <= 500;
+    case 'boolean': return typeof value === 'boolean';
+    case 'color': return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+    case 'enum': return typeof value === 'string' && Boolean(options?.includes(value));
+    case 'state': return typeof value === 'string' && value.length <= 120;
+    case 'vector': return isVector(value);
+  }
+}
+
+function isOperationalProperty(value: unknown): value is OperationalPropertyDocument {
+  if (!isRecord(value) || !isText(value.id) || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(value.id)
+    || !isText(value.name) || !value.name.trim() || typeof value.description !== 'string' || value.description.length > 500
+    || !['number', 'text', 'boolean', 'color', 'enum', 'vector', 'state'].includes(String(value.type))
+    || !['fixed', 'simulation', 'pi', 'expression', 'runtime'].includes(String(value.origin))) {return false;}
+  if (value.unit !== undefined && (typeof value.unit !== 'string' || value.unit.length > 24)) {return false;}
+  if (value.minimum !== undefined && (typeof value.minimum !== 'number' || !Number.isFinite(value.minimum))) {return false;}
+  if (value.maximum !== undefined && (typeof value.maximum !== 'number' || !Number.isFinite(value.maximum))) {return false;}
+  if (value.minimum !== undefined && value.maximum !== undefined && value.minimum > value.maximum) {return false;}
+  if (value.options !== undefined && (!Array.isArray(value.options) || value.options.length < 1 || value.options.length > 100
+    || !value.options.every((option) => typeof option === 'string' && option.length > 0 && option.length <= 120)
+    || new Set(value.options).size !== value.options.length)) {return false;}
+  const type = value.type as OperationalPropertyDocument['type'];
+  if ((type === 'enum') !== Array.isArray(value.options)) {return false;}
+  if (!isOperationalValue(type, value.initialValue, value.options as string[] | undefined)) {return false;}
+  return type !== 'number' || ((value.minimum === undefined || (value.initialValue as number) >= value.minimum)
+    && (value.maximum === undefined || (value.initialValue as number) <= value.maximum));
+}
+
+function isOperationalProperties(value: unknown): value is OperationalPropertyDocument[] {
+  return Array.isArray(value) && value.length <= MAX_OPERATIONAL_PROPERTIES && value.every(isOperationalProperty)
+    && new Set(value.map((item) => (item as OperationalPropertyDocument).id)).size === value.length;
 }
 
 function isBinding(value: unknown): value is SceneBinding {
@@ -75,6 +112,7 @@ function isSceneObject(value: unknown): value is SceneObjectDocument {
     && (value.layerId === undefined || isText(value.layerId))
     && (value.locked === undefined || typeof value.locked === 'boolean')
     && (value.parameters === undefined || isEquipmentParameters(value.type as EquipmentType, value.parameters))
+    && (value.operationalProperties === undefined || isOperationalProperties(value.operationalProperties))
     && (value.customModel === undefined || validateCustomModel(value.customModel))
     && Array.isArray(value.bindings) && value.bindings.length <= 50 && value.bindings.every((binding) => isBinding(binding) && isPropertyAllowed(value.type as EquipmentType, binding.property));
 }
@@ -260,14 +298,14 @@ export function deserializeScene(json: string): SceneDocument {
       environment: parsed.environment ?? { ...DEFAULT_SCENE_ENVIRONMENT, directionalPosition: { ...DEFAULT_SCENE_ENVIRONMENT.directionalPosition } },
       cameraViews: parsed.cameraViews ?? [],
       camera: isRecord(parsed.camera) ? { ...parsed.camera, zoom: parsed.camera.zoom ?? 1 } : parsed.camera,
-      objects: oldObjects,
+      objects: Array.isArray(oldObjects) ? oldObjects.map((object) => isRecord(object) && object.operationalProperties === undefined ? { ...object, operationalProperties: [] } : object) : oldObjects,
       groups: [],
       layers: [{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }],
     };
     if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
     return migrated;
   }
-  if (isRecord(parsed) && (parsed.schemaVersion === 4 || parsed.schemaVersion === 5 || parsed.schemaVersion === VISION3D_SCHEMA_VERSION)) {
+  if (isRecord(parsed) && [4, 5, 6, VISION3D_SCHEMA_VERSION].includes(Number(parsed.schemaVersion))) {
     const migrated = {
       ...parsed,
       schemaVersion: VISION3D_SCHEMA_VERSION,
@@ -278,7 +316,7 @@ export function deserializeScene(json: string): SceneDocument {
       environment: parsed.environment ?? { ...DEFAULT_SCENE_ENVIRONMENT, directionalPosition: { ...DEFAULT_SCENE_ENVIRONMENT.directionalPosition } },
       cameraViews: parsed.cameraViews ?? [],
       camera: isRecord(parsed.camera) ? { ...parsed.camera, zoom: parsed.camera.zoom ?? 1 } : parsed.camera,
-      objects: Array.isArray(parsed.objects) ? parsed.objects.map((object) => isRecord(object) && object.layerId === undefined ? { ...object, layerId: 'layer-equipment' } : object) : parsed.objects,
+      objects: Array.isArray(parsed.objects) ? parsed.objects.map((object) => isRecord(object) ? { ...object, ...(object.layerId === undefined ? { layerId: 'layer-equipment' } : {}), ...(object.operationalProperties === undefined ? { operationalProperties: [] } : {}) } : object) : parsed.objects,
     };
     if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
     return migrated;
