@@ -43,6 +43,15 @@ O campo `origin` também reconhece `pi`, `expression` e `runtime` para evoluçã
 3. **5C.5 — HTML/CSS:** sanitizador HTML, bloqueio de handlers/scripts/URLs externas, CSS escopado, bindings por interpolação escapada e orçamento de conteúdo. JavaScript continua somente no QuickJS Worker allowlisted.
 4. **5C.6 — interface/homologação:** overlays, estados e limites visuais, diagnóstico, exemplos industriais simulados, acessibilidade e testes em Grafana autenticado. Indicadores não são alarmes certificados.
 
+## Entrega 5C.3 — regras declarativas
+
+- Schema v9 adiciona regras persistidas por instância. Condições aceitam comparações numéricas, booleanas, textuais, enum/estado, cores, vetores (eixos/magnitude), qualidade e grupos AND/OR/NOT com limite de profundidade/quantidade. Regras não interpretam código nem texto como expressão.
+- O avaliador puro reutilizado pelo editor e pelo painel nativo usa os estados transitórios existentes. Dado PI ausente/inválido fica indeterminado; qualidade explícita pode ser comparada. Simulado/fixo são informados ao inspetor. Desatualizado, fallback, incerto e qualidade desconhecida só podem alimentar comparações com permissão explícita da regra.
+- A resolução por atributo escolhe prioridade numérica maior; empate usa ID da regra em ordem alfabética. Ações independentes coexistem e contadores mostram aplicação/sobrescrita. Saídas só alteram o runtime Three.js e os materiais isolados; não são persistidas nem geram histórico.
+- O inspetor permite criar, editar, duplicar, apagar, habilitar/desabilitar, priorizar e testar regras por comparação, escolher equipamentos, subpartes/malhas de modelos personalizados e o indicador operacional, e copiar configurações somente para instâncias com referências de propriedades/alvos compatíveis. Remoção de propriedade referenciada é bloqueada com orientação para corrigir a regra.
+- Transformações declarativas direta, linear limitada e mapa de estados ficam no schema e runtime. O formulário edita comparações e ações comuns; a árvore composta persistida e transformações completas não têm ainda um editor de cada folha. Alvos `subpart`/`material` apontam para nós de modelos personalizados (o alvo `material` atua no material da malha); o alvo `indicator` atualiza o texto de estado do equipamento.
+- As ações implementadas no runtime do equipamento são cor, emissiva/intensidade, opacidade, visibilidade, escala, posição, rotação e texto de estado. Não há temporização nem controle industrial. Indicadores visuais não são alarmes certificados.
+
 ## Segurança e API
 
 O código JavaScript salvo permanece inerte. Execução requer ação explícita da usuária na sessão, no runtime QuickJS/Worker atual com API allowlisted e limites já existentes. A Fase 5C.1 não amplia a API. Nenhuma referência a `window`, `document`, filesystem, credenciais, rede arbitrária, Three.js irrestrito ou escrita industrial deve ser adicionada.

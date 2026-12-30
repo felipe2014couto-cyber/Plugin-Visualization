@@ -26,7 +26,7 @@ describe('vision3d scene documents', () => {
     const current = createDefaultScene();
     const { dataMode: _dataMode, pollingIntervalMs: _polling, showLabels: _labels, historicalAt: _historicalAt, ...phaseOne } = current;
     const migrated = deserializeScene(JSON.stringify({ ...phaseOne, schemaVersion: 1 }));
-    expect(migrated.schemaVersion).toBe(8);
+    expect(migrated.schemaVersion).toBe(9);
     expect(migrated.dataMode).toBe('simulation');
     expect(migrated.objects).toEqual(current.objects);
   });
@@ -40,7 +40,7 @@ describe('vision3d scene documents', () => {
     current.connections = [{ id: 'connection-v2', from: { objectId: pump.id, portId: 'outlet' }, to: { objectId: pipe.id, portId: 'inlet' } }];
     const legacy = { ...current, schemaVersion: 2, groups: undefined, layers: undefined, objects: current.objects.map(({ layerId: _layer, ...object }) => object) };
     const migrated = deserializeScene(JSON.stringify(legacy));
-    expect(migrated.schemaVersion).toBe(8);
+    expect(migrated.schemaVersion).toBe(9);
     expect(migrated.connections).toEqual(current.connections);
     expect(migrated.layers).toEqual([{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }]);
     expect(migrated.objects.every((object) => object.layerId === 'layer-equipment')).toBe(true);
@@ -50,7 +50,7 @@ describe('vision3d scene documents', () => {
     const current = createEmptyScene();
     const { pipes: _pipes, workPlane: _plane, environment: _environment, cameraViews: _views, ...legacy } = current;
     const migrated = deserializeScene(JSON.stringify({ ...legacy, schemaVersion: 3 }));
-    expect(migrated.schemaVersion).toBe(8);
+    expect(migrated.schemaVersion).toBe(9);
     expect(migrated.objects).toEqual(current.objects);
     expect(migrated.pipes).toEqual([]);
     expect(migrated.workPlane).toEqual({ kind: 'horizontal', height: 0 });
@@ -77,7 +77,7 @@ describe('vision3d scene documents', () => {
     const current = createEmptyScene();
     const { programming: _programming, ...v4 } = current;
     const migrated = deserializeScene(JSON.stringify({ ...v4, schemaVersion: 4 }));
-    expect(migrated.schemaVersion).toBe(8);
+    expect(migrated.schemaVersion).toBe(9);
     expect(migrated.programming).toBeUndefined();
     const draft = { version: 1 as const, apiVersion: 1 as const, mode: 'javascript' as const, html: '', css: '', javascript: 'while (true) {}', declarative: '{"version":1,"commands":[]}' };
     const withDraft = { ...migrated, programming: draft };
@@ -91,7 +91,7 @@ describe('vision3d scene documents', () => {
     const right = createSceneObject('motor', 2); right.id = 'motor-right';
     const legacy = { ...scene, schemaVersion: 6, objects: [left, right] };
     const migrated = deserializeScene(JSON.stringify(legacy));
-    expect(migrated.schemaVersion).toBe(8);
+    expect(migrated.schemaVersion).toBe(9);
     expect(migrated.objects.every((object) => object.operationalProperties?.length === 0)).toBe(true);
 
     left.operationalProperties = [
@@ -126,6 +126,22 @@ describe('vision3d scene documents', () => {
     expect(validateSceneDocument({ ...migrated, objects: [{ ...motor, operationalProperties: [{ ...motor.operationalProperties![0], binding: { ...motor.operationalProperties![0].binding!, operation: 'scale', inputMinimum: 0 } }] }] })).toBe(false);
     expect(JSON.stringify(migrated)).not.toContain('queriedAt');
     expect(JSON.stringify(migrated)).not.toContain('accessToken');
+  });
+
+  it('persists declarative rules in schema v9 and rejects dangling operational property references', () => {
+    const scene = createEmptyScene();
+    const motor = createSceneObject('motor', 1);
+    motor.id = 'rule-motor';
+    motor.operationalProperties = [{ id: 'temperature', name: 'Temperatura', description: '', type: 'number', initialValue: 20, origin: 'simulation' }];
+    motor.behaviorRules = [{ id: 'hot', name: 'Temperatura alta', enabled: true, priority: 100, condition: { kind: 'and', conditions: [{ kind: 'comparison', propertyId: 'temperature', operator: 'gte', value: 80 }, { kind: 'not', condition: { kind: 'comparison', propertyId: 'temperature', operator: 'outside', value: 0, upper: 100 } }] }, actions: [{ target: 'equipment', attribute: 'color', value: '#ff9800' }] }];
+    const saved = { ...scene, objects: [motor] };
+    expect(deserializeScene(serializeScene(saved))).toEqual(saved);
+    expect(validateSceneDocument({ ...saved, schemaVersion: 8 })).toBe(false);
+    expect(validateSceneDocument({ ...saved, objects: [{ ...motor, operationalProperties: [] }] })).toBe(false);
+    expect(validateSceneDocument({ ...saved, objects: [{ ...motor, behaviorRules: [{ ...motor.behaviorRules![0], condition: { kind: 'comparison', propertyId: 'temperature', operator: 'eq', value: 'x'.repeat(501) } }] }] })).toBe(false);
+    const customMotor = { ...motor, customModel: { version: 1 as const, name: 'Motor personalizado', nodes: [{ id: 'housing', kind: 'mesh' as const, name: 'Carcaça', parentId: 'root', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, visible: true, geometry: { kind: 'box' as const, width: 1, height: 1, depth: 1 }, material: { color: '#718797', metalness: 0.4, roughness: 0.5, opacity: 1 } }] }, behaviorRules: [{ ...motor.behaviorRules![0], actions: [{ target: 'subpart' as const, targetId: 'housing', attribute: 'color' as const, value: '#ff0000' }] }] };
+    expect(validateSceneDocument({ ...scene, objects: [customMotor] })).toBe(true);
+    expect(validateSceneDocument({ ...scene, objects: [{ ...customMotor, behaviorRules: [{ ...customMotor.behaviorRules[0], actions: [{ ...customMotor.behaviorRules[0].actions[0], targetId: 'missing' }] }] }] })).toBe(false);
   });
 
   it('rejects unsafe or malformed imported documents and oversized files', () => {

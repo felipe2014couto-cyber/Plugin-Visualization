@@ -1,7 +1,7 @@
 import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import type { EquipmentMaterialId } from '../equipment/MaterialLibrary';
 
-export const VISION3D_SCHEMA_VERSION = 8 as const;
+export const VISION3D_SCHEMA_VERSION = 9 as const;
 
 export interface SceneProgrammingDraft {
   version: 1;
@@ -122,6 +122,8 @@ export interface SceneObjectDocument {
   parameters?: Record<string, number | string | boolean>;
   /** Definitions and fallback values belong to this equipment instance. Live samples are never persisted here. */
   operationalProperties?: OperationalPropertyDocument[];
+  /** Persisted declarative rules; runtime values and visual overrides remain transient. */
+  behaviorRules?: Array<import('../behaviors/BehaviorRules').SceneBehaviorRule>;
   /** Inert declarative geometry. It is validated before Three.js builds it. */
   customModel?: import('../programming/CustomModel').CustomModelDescription;
   groupId?: string;

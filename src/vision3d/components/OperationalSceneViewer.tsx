@@ -8,6 +8,7 @@ import type { EngineMetrics, SceneEngine } from '../engine/SceneEngine';
 import { deserializeSceneProject, validateSceneProject, type SceneProjectDocument } from '../scene/SceneProject';
 import type { DataSample, SceneCameraView } from '../scene/SceneDocument';
 import { getOperationalPropertyReadRequests, operationalPropertyRuntimeKey, operationalPropertyStatusLabel, updateOperationalPropertyRuntime, type OperationalPropertyRuntimeState } from '../data/OperationalPropertyRuntime';
+import { behaviorOutputToRuntimePatch, evaluateBehaviorRules } from '../behaviors/BehaviorRules';
 
 const styles = {
   root: css({ boxSizing: 'border-box', position: 'relative', display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minWidth: 0, minHeight: 0, overflow: 'hidden', color: 'var(--text-primary)', background: 'var(--app-bg)', '&:fullscreen': { width: '100vw', height: '100vh' } }),
@@ -55,6 +56,7 @@ export function OperationalSceneViewer({ project: untrustedProject, dashboardUid
   const [fullscreen, setFullscreen] = useState(false);
   const selected = scene?.objects.find((object) => object.id === selectedObjectId);
   const dataMode = scene?.dataMode ?? 'simulation';
+  const behaviorState = useMemo(() => evaluateBehaviorRules(scene?.objects ?? [], operationalRuntime), [scene?.objects, operationalRuntime]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -135,6 +137,13 @@ export function OperationalSceneViewer({ project: untrustedProject, dashboardUid
     engineRef.current?.setSimulation(dataMode === 'simulation' ? 1 : 0, dataMode === 'simulation' ? 840 : undefined,
       dataMode === 'online', activeSamples);
   }, [dataMode, samples, scene]);
+
+  useEffect(() => {
+    const patches = Object.fromEntries(Object.entries(behaviorState.byObject).map(([id, state]) => [id, behaviorOutputToRuntimePatch(state)]));
+    const targetPatches = Object.fromEntries(Object.entries(behaviorState.byTarget).map(([id, targets]) => [id, Object.fromEntries(Object.entries(targets).map(([nodeId, state]) => [nodeId, behaviorOutputToRuntimePatch(state)]))]));
+    engineRef.current?.setBehaviorOverrides(patches);
+    engineRef.current?.setBehaviorTargetOverrides(targetPatches);
+  }, [behaviorState]);
 
   if (!untrustedProject) {
     return <div className={styles.alert} role="alert">Projeto 3D indisponível neste dashboard.</div>;

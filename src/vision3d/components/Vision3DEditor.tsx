@@ -26,6 +26,7 @@ import { getScenePivot, transformSceneObjects, type SceneTransformOperation } fr
 import { createSceneProject, deserializeSceneProject, SCENE_PROJECT_LIMITS, serializeSceneProject, validateSceneProject, type CustomComponentDefinition, type SceneProjectDocument } from '../scene/SceneProject';
 import { getSceneObjectPorts } from '../scene/ScenePorts';
 import { getProjectDraftKey, resolveProjectDraft, serializeProjectDraftEnvelope, type BrowserProjectDraft, type ProjectDraftStatus } from '../scene/ProjectDraftPersistence';
+import { behaviorOutputToRuntimePatch, evaluateBehaviorRules, type BehaviorCondition, type BehaviorOperator, type SceneBehaviorRule } from '../behaviors/BehaviorRules';
 
 const Programming3DPanel = React.lazy(() => import('../programming/Programming3DPanel').then((module) => ({ default: module.Programming3DPanel })));
 
@@ -214,6 +215,8 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const onlineSamplesRef = useRef<Record<string, ReturnType<typeof createMockSceneSamples>[string]>>({});
   const [operationalRuntime, setOperationalRuntime] = useState<OperationalPropertyRuntimeState>({});
   const [selectedOperationalPropertyId, setSelectedOperationalPropertyId] = useState('');
+  const behaviorOverridePatchesRef = useRef<Record<string, RuntimePatch>>({});
+  const behaviorTargetPatchesRef = useRef<Record<string, Record<string, RuntimePatch>>>({});
   const [operationalVectorAxis, setOperationalVectorAxis] = useState<'x' | 'y' | 'z'>('x');
   const [operationalOperation, setOperationalOperation] = useState<OperationalPropertyPiBinding['operation']>('linear');
   const [operationalFactor, setOperationalFactor] = useState(1);
@@ -309,6 +312,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const [transformDrafts, setTransformDrafts] = useState<Record<string, string>>({});
   const clipboardRef = useRef<{ scene: SceneDocument; ids: string[] }>();
   const selected = scene.objects.find((object) => object.id === selectedId);
+  const behaviorState = useMemo(() => evaluateBehaviorRules(scene.objects, operationalRuntime), [scene.objects, operationalRuntime]);
   const selectedOperationalProperty = selected?.operationalProperties?.find((property) => property.id === selectedOperationalPropertyId);
   const selectedOperationalBinding = selectedOperationalProperty?.type === 'vector'
     ? selectedOperationalProperty.vectorBindings?.[operationalVectorAxis]
@@ -501,6 +505,8 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
 
   const stopRuntime = useCallback(() => {
     engineRef.current?.clearRuntimeOverrides();
+    engineRef.current?.setBehaviorOverrides(behaviorOverridePatchesRef.current);
+    engineRef.current?.setBehaviorTargetOverrides(behaviorTargetPatchesRef.current);
   }, []);
 
   useEffect(() => () => {if (cameraCommitTimerRef.current !== undefined) {window.clearTimeout(cameraCommitTimerRef.current);}}, []);
@@ -560,6 +566,15 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     projectRef.current = next;
     setProject(next);
   }, [scene, activeSceneId]);
+
+  useEffect(() => {
+    const patches = Object.fromEntries(Object.entries(behaviorState.byObject).map(([id, state]) => [id, behaviorOutputToRuntimePatch(state)]));
+    const targetPatches = Object.fromEntries(Object.entries(behaviorState.byTarget).map(([id, targets]) => [id, Object.fromEntries(Object.entries(targets).map(([nodeId, state]) => [nodeId, behaviorOutputToRuntimePatch(state)]))]));
+    behaviorOverridePatchesRef.current = patches;
+    behaviorTargetPatchesRef.current = targetPatches;
+    engineRef.current?.setBehaviorOverrides(patches);
+    engineRef.current?.setBehaviorTargetOverrides(targetPatches);
+  }, [behaviorState]);
   useEffect(() => {
     if (lastProjectLoadKeyRef.current === projectLoadKey) {return;}
     lastProjectLoadKeyRef.current = projectLoadKey;
@@ -1175,7 +1190,37 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   };
   const removeOperationalProperty = (id: string) => {
     if (!selected) {return;}
+    const references = (condition: BehaviorCondition): boolean => condition.kind === 'comparison' || condition.kind === 'quality' ? condition.propertyId === id : condition.kind === 'not' ? references(condition.condition) : condition.conditions.some(references);
+    if ((selected.behaviorRules ?? []).some((rule) => references(rule.condition) || rule.actions.some((action) => action.sourcePropertyId === id))) {setMessage('Esta propriedade é usada por uma regra. Edite ou remova a regra antes de excluir a propriedade.'); return;}
     updateSelected({ operationalProperties: (selected.operationalProperties ?? []).filter((property) => property.id !== id) });
+  };
+  const addBehaviorRule = () => {
+    if (!selected || (selected.behaviorRules?.length ?? 0) >= 64) {setMessage('O limite é de 64 regras por equipamento.'); return;}
+    const property = selected.operationalProperties?.[0];
+    if (!property) {setMessage('Adicione primeiro uma propriedade operacional.'); return;}
+    const vectorProperty = property.type === 'vector' ? property.initialValue as Vector3Value : undefined;
+    const condition: BehaviorCondition = { kind: 'comparison', propertyId: property.id, ...(vectorProperty ? { axis: 'x' as const } : {}), operator: property.type === 'number' || vectorProperty ? 'gte' : 'eq', value: property.type === 'boolean' ? true : typeof property.initialValue === 'number' ? property.initialValue : vectorProperty?.x ?? property.initialValue as string };
+    const value: string | number | boolean = property.type === 'color' ? '#ff9800' : '#ff9800';
+    const rule: SceneBehaviorRule = { id: `rule-${Date.now().toString(36)}-${idSequenceRef.current++}`, name: 'Nova regra', enabled: true, priority: 50, condition, actions: [{ target: 'equipment', attribute: 'color', value }] };
+    updateSelected({ behaviorRules: [...(selected.behaviorRules ?? []), rule] });
+  };
+  const updateBehaviorRule = (id: string, transform: (rule: SceneBehaviorRule) => SceneBehaviorRule) => {
+    if (!selected) {return;}
+    updateSelected({ behaviorRules: (selected.behaviorRules ?? []).map((rule) => rule.id === id ? transform(rule) : rule) });
+  };
+  const copyBehaviorRulesToSelection = () => {
+    if (!selected) {return;}
+    const sourceRules = selected.behaviorRules ?? [];
+    const targets = scene.objects.filter((object) => selectedIds.includes(object.id) && object.id !== selected.id);
+    const compatible = targets.filter((target) => sourceRules.every((rule) => {
+      const refs = new Set<string>();
+      const visit = (condition: BehaviorCondition) => {if (condition.kind === 'comparison' || condition.kind === 'quality') {refs.add(condition.propertyId);} else if (condition.kind === 'not') {visit(condition.condition);} else {condition.conditions.forEach(visit);}};
+      visit(rule.condition); rule.actions.forEach((action) => {if (action.sourcePropertyId) {refs.add(action.sourcePropertyId);}});
+      return [...refs].every((id) => target.operationalProperties?.some((property) => property.id === id)) && rule.actions.every((action) => !action.targetId || target.customModel?.nodes.some((node) => node.id === action.targetId && (action.target !== 'material' || node.kind === 'mesh')));
+    }));
+    if (compatible.length !== targets.length) {setMessage('Alguns equipamentos não têm as mesmas propriedades; as regras foram copiadas somente para instâncias compatíveis.');}
+    compatible.forEach((target) => patchSceneObject(target.id, { behaviorRules: sourceRules.map((rule) => ({ ...rule, id: `${rule.id.slice(0, 60)}-${target.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16)}` })) }));
+    if (compatible.length) {setMessage(`Regras copiadas para ${compatible.length} equipamento(s) compatível(is).`);}
   };
   const saveOperationalBindingOptions = () => {
     if (!selectedOperationalProperty || !selectedOperationalBinding) {return;}
@@ -2216,6 +2261,50 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
           </section> : selected ? <>
             <label style={ui.field}>Nome<input style={ui.input} value={selected.name} maxLength={120} onChange={(event) => updateSelected({ name: event.currentTarget.value })} /></label>
             <div style={{ ...ui.field, marginBottom: 12 }}><strong>{definitionFor(selected.type).label}</strong><span>{definitionFor(selected.type).description}</span></div>
+            <details style={{ ...ui.inspectorSection, borderColor: '#d82b91' }}>
+              <summary>Comportamentos · {selected.behaviorRules?.length ?? 0}/64</summary>
+              <p style={{ fontSize: 11, color: dark ? '#aebdca' : '#586a75' }}>Regras declarativas transitórias no runtime. Prioridade maior vence por atributo; em empate, o ID da regra em ordem alfabética vence. Valores ausentes ficam indeterminados; leituras PI desatualizadas e fallback exigem permissão explícita na regra.</p>
+              <div style={{ fontSize: 11, marginBottom: 7 }}>Diagnóstico: {behaviorState.active} ativa(s) · {behaviorState.indeterminate} indeterminada(s) · {behaviorState.errors} erro(s) · {behaviorState.applied} ação(ões) aplicada(s) · {behaviorState.overwritten} sobrescrita(s)</div>
+              {(selected.behaviorRules ?? []).map((rule) => {
+                const result = behaviorState.results.find((item) => item.objectId === selected.id && item.ruleId === rule.id);
+                const comparison = rule.condition.kind === 'comparison' ? rule.condition : undefined;
+                const qualityCondition = rule.condition.kind === 'quality' ? rule.condition : undefined;
+                const property = comparison && selected.operationalProperties?.find((item) => item.id === comparison.propertyId);
+                const action = rule.actions[0];
+                const updateComparison = (patch: Partial<Extract<BehaviorCondition, { kind: 'comparison' }>>) => updateBehaviorRule(rule.id, (current) => ({ ...current, condition: { ...(current.condition.kind === 'comparison' ? current.condition : { kind: 'comparison' as const, propertyId: selected.operationalProperties?.[0]?.id ?? '', operator: 'eq' as const, value: '' }), ...patch } }));
+                const addLogicalCondition = (logical: 'and' | 'or') => {
+                  const first = selected.operationalProperties?.[0];
+                  if (!first) {return;}
+                  const next: BehaviorCondition = first.type === 'number' ? { kind: 'comparison', propertyId: first.id, operator: 'gte', value: typeof first.initialValue === 'number' ? first.initialValue : 0 }
+                    : first.type === 'vector' ? { kind: 'comparison', propertyId: first.id, axis: 'x', operator: 'gte', value: (first.initialValue as Vector3Value).x }
+                      : { kind: 'comparison', propertyId: first.id, operator: 'eq', value: typeof first.initialValue === 'number' || typeof first.initialValue === 'string' || typeof first.initialValue === 'boolean' ? first.initialValue : '' };
+                  updateBehaviorRule(rule.id, (current) => ({ ...current, condition: current.condition.kind === logical ? { ...current.condition, conditions: [...current.condition.conditions, next] } : { kind: logical, conditions: [current.condition, next] } }));
+                };
+                return <fieldset key={rule.id} style={{ margin: '8px 0', padding: 8, border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}>
+                  <legend>{rule.name}</legend>
+                  <label style={ui.rowButton}><input aria-label={`Habilitar regra ${rule.name}`} type="checkbox" checked={rule.enabled} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, enabled: event.currentTarget.checked }))} /> Habilitada</label>
+                  <label style={ui.field}>Nome<input style={ui.input} maxLength={500} value={rule.name} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, name: event.currentTarget.value.slice(0, 500) || 'Regra' }))} /></label>
+                  <label style={ui.field}>Prioridade<input type="number" min={-10000} max={10000} style={ui.input} value={rule.priority} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, priority: Math.max(-10000, Math.min(10000, Number(event.currentTarget.value) || 0)) }))} /></label>
+                  <label style={ui.field}>Condição<select style={ui.input} value={qualityCondition ? 'quality' : 'comparison'} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, condition: event.currentTarget.value === 'quality' ? { kind: 'quality', propertyId: selected.operationalProperties?.[0]?.id ?? '', status: 'waiting' } : { kind: 'comparison', propertyId: selected.operationalProperties?.[0]?.id ?? '', operator: 'eq', value: selected.operationalProperties?.[0]?.initialValue as string | number | boolean ?? 0 } }))}><option value="comparison">Comparação de valor</option><option value="quality">Qualidade/estado do dado</option></select></label>
+                  {qualityCondition && <><label style={ui.field}>Propriedade<select style={ui.input} value={qualityCondition.propertyId} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, condition: { ...qualityCondition, propertyId: event.currentTarget.value } }))}>{(selected.operationalProperties ?? []).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.type}</option>)}</select></label><label style={ui.field}>Estado<select style={ui.input} value={qualityCondition.status} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, condition: { ...qualityCondition, status: event.currentTarget.value as typeof qualityCondition.status } }))}>{[['valid','Válido'],['bad-quality','Bad Quality'],['stale','Desatualizado'],['no-communication','Sem comunicação'],['fallback','Fallback'],['simulated','Simulado'],['waiting','Aguardando dados'],['conversion-error','Erro de conversão'],['uncertain','Incerto'],['unknown-quality','Qualidade desconhecida'],['not-found','Tag sem dados'],['access-denied','Acesso negado'],['timeout','Timeout'],['rate-limited','Rate limit']].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label></>}
+                  {comparison && <>
+                    <label style={ui.field}>Propriedade<select style={ui.input} value={comparison.propertyId} onChange={(event) => {const next = selected.operationalProperties?.find((item) => item.id === event.currentTarget.value); const axisValue = next?.type === 'vector' ? (next.initialValue as Vector3Value).x : undefined; updateComparison({ propertyId: event.currentTarget.value, ...(next?.type === 'vector' ? { axis: 'x' } : { axis: undefined }), operator: next?.type === 'number' || next?.type === 'vector' ? 'gte' : 'eq', value: next?.type === 'vector' ? axisValue! : next?.initialValue as string | number | boolean ?? 0 });}}>{(selected.operationalProperties ?? []).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.type}</option>)}</select></label>
+                    <label style={ui.field}>Operador<select style={ui.input} value={comparison.operator} onChange={(event) => updateComparison({ operator: event.currentTarget.value as BehaviorOperator })}>{(property?.type === 'number' ? [['eq','Igual'],['neq','Diferente'],['gt','Maior'],['gte','Maior ou igual'],['lt','Menor'],['lte','Menor ou igual'],['between','Entre'],['outside','Fora da faixa']] : property?.type === 'boolean' ? [['eq','Igual'],['neq','Diferente']] : [['eq','Igual'],['neq','Diferente'],['contains','Contém'],['startsWith','Começa com'],['endsWith','Termina com'],['in','Pertence ao conjunto']]).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                    <label style={ui.field}>Valor{property?.type === 'boolean' ? <select style={ui.input} value={String(comparison.value)} onChange={(event) => updateComparison({ value: event.currentTarget.value === 'true' })}><option value="true">Verdadeiro</option><option value="false">Falso</option></select> : <input type={property?.type === 'number' ? 'number' : 'text'} step="any" maxLength={500} style={ui.input} value={String(comparison.value)} onChange={(event) => updateComparison({ value: property?.type === 'number' ? Number(event.currentTarget.value) : event.currentTarget.value.slice(0, 500) })} />}</label>
+                    {['between','outside'].includes(comparison.operator) && <label style={ui.field}>Limite superior<input type="number" step="any" style={ui.input} value={comparison.upper ?? 100} onChange={(event) => updateComparison({ upper: Number(event.currentTarget.value) })} /></label>}
+                  </>}
+                  <label style={ui.field}>Alvo<select style={ui.input} value={action.target === 'subpart' || action.target === 'material' ? `${action.target}:${action.targetId ?? ''}` : action.target} onChange={(event) => {const [target, targetId] = event.currentTarget.value.split(':'); updateBehaviorRule(rule.id, (current) => ({ ...current, actions: [{ ...current.actions[0], target: target as typeof action.target, ...(targetId ? { targetId } : { targetId: undefined }), ...(target === 'indicator' ? { attribute: 'statusText' as const, value: 'Atenção' } : current.actions[0].attribute === 'statusText' ? { attribute: 'color' as const, value: '#ff9800' } : {}) }, ...current.actions.slice(1)] }));}}><option value="equipment">Equipamento inteiro</option><option value="indicator">Indicador operacional</option>{(selected.customModel?.nodes ?? []).map((node) => <React.Fragment key={node.id}><option value={`subpart:${node.id}`}>Subparte · {node.name}</option>{node.kind === 'mesh' && <option value={`material:${node.id}`}>Material · {node.name}</option>}</React.Fragment>)}</select></label>
+                  <label style={ui.field}>Ação<select style={ui.input} value={action.attribute} onChange={(event) => {const attribute = event.currentTarget.value as typeof action.attribute; const value = ['color','emissive'].includes(attribute) ? '#ff9800' : attribute === 'visible' ? true : attribute === 'statusText' ? 'Atenção' : ['scale','position','rotation'].includes(attribute) ? { x: attribute === 'scale' ? 1 : 0, y: attribute === 'scale' ? 1 : 0, z: attribute === 'scale' ? 1 : 0 } : 1; updateBehaviorRule(rule.id, (current) => ({ ...current, actions: [{ ...current.actions[0], attribute, value }, ...current.actions.slice(1)] }));}}>{action.target === 'indicator' ? <option value="statusText">Texto de estado do indicador</option> : <><option value="color">Alterar cor</option><option value="emissive">Cor emissiva</option><option value="emissiveIntensity">Intensidade emissiva</option><option value="opacity">Transparência</option><option value="visible">Mostrar/ocultar</option>{action.target === 'equipment' && <option value="statusText">Texto de estado</option>}<option value="scale">Escala visual</option><option value="position">Posição visual</option><option value="rotation">Rotação visual</option></>}</select></label>
+                  {action && <label style={ui.field}>Valor da ação{action.attribute === 'color' || action.attribute === 'emissive' ? <input type="color" style={ui.input} value={typeof action.value === 'string' && /^#[0-9a-f]{6}$/i.test(action.value) ? action.value : '#ff9800'} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, actions: current.actions.map((item, index) => index === 0 ? { ...item, value: event.currentTarget.value } : item) }))} /> : action.attribute === 'visible' ? <select style={ui.input} value={String(action.value)} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, actions: current.actions.map((item, index) => index === 0 ? { ...item, value: event.currentTarget.value === 'true' } : item) }))}><option value="true">Mostrar</option><option value="false">Ocultar</option></select> : action.attribute === 'position' || action.attribute === 'rotation' || action.attribute === 'scale' ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>{(['x','y','z'] as const).map((axis) => <label key={axis}>{axis.toUpperCase()}<input type="number" step="any" style={ui.input} value={((action.value as Vector3Value)[axis])} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, actions: current.actions.map((item, index) => index === 0 ? { ...item, value: { ...(item.value as Vector3Value), [axis]: Number(event.currentTarget.value) } } : item) }))} /></label>)}</div> : <input type={action.attribute === 'statusText' ? 'text' : 'number'} min={action.attribute === 'opacity' ? 0 : action.attribute === 'emissiveIntensity' ? 0 : undefined} max={action.attribute === 'opacity' ? 1 : action.attribute === 'emissiveIntensity' ? 10 : undefined} step="any" maxLength={500} style={ui.input} value={String(action.value)} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, actions: current.actions.map((item, index) => index === 0 ? { ...item, value: action.attribute === 'statusText' ? event.currentTarget.value.slice(0, 500) : Number(event.currentTarget.value) } : item) }))} />}</label>}
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', margin: '5px 0' }}><button type="button" style={ui.button} onClick={() => addLogicalCondition('and')}>Adicionar AND</button><button type="button" style={ui.button} onClick={() => addLogicalCondition('or')}>Adicionar OR</button><button type="button" style={ui.button} onClick={() => updateBehaviorRule(rule.id, (current) => ({ ...current, condition: current.condition.kind === 'not' ? current.condition.condition : { kind: 'not', condition: current.condition } }))}>{rule.condition.kind === 'not' ? 'Remover NOT' : 'Adicionar NOT'}</button>{(rule.condition.kind === 'and' || rule.condition.kind === 'or') && <button type="button" style={ui.button} onClick={() => updateBehaviorRule(rule.id, (current) => ({ ...current, condition: { ...current.condition, kind: current.condition.kind === 'and' ? 'or' as const : 'and' as const } as BehaviorCondition }))}>Trocar {rule.condition.kind.toUpperCase()} / {rule.condition.kind === 'and' ? 'OR' : 'AND'}</button>}</div>
+                  {(rule.condition.kind === 'and' || rule.condition.kind === 'or') && <div style={{ fontSize: 11 }}>Grupo {rule.condition.kind.toUpperCase()} · {rule.condition.conditions.length} condições</div>}
+                  <label style={ui.rowButton}><input type="checkbox" checked={Boolean(rule.allowStaleOrFallback)} onChange={(event) => updateBehaviorRule(rule.id, (current) => ({ ...current, allowStaleOrFallback: event.currentTarget.checked }))} /> Permitir dado desatualizado/fallback</label>
+                  <div style={{ fontSize: 11, margin: '5px 0' }}>Resultado: {result?.truth ?? 'sem avaliação'}{result?.reason ? ` · ${result.reason}` : ''} · ações aplicadas {result?.appliedActionCount ?? 0}, sobrescritas {result?.overwrittenActionCount ?? 0}{result?.used.map((used) => ` · ${used.propertyId}=${String(used.value ?? 'indisponível')} (${used.status}, ${used.timestamp ?? 'sem timestamp'})`)}</div>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}><button type="button" style={ui.button} onClick={() => setMessage(`Regra “${rule.name}”: ${result?.truth ?? 'sem avaliação'}${result?.reason ? ` — ${result.reason}` : ''}`)}>Testar agora</button><button type="button" style={ui.button} onClick={() => updateSelected({ behaviorRules: [...(selected.behaviorRules ?? []), { ...rule, id: `${rule.id}-copy-${idSequenceRef.current++}` }] })}>Duplicar</button><button type="button" style={ui.button} onClick={() => updateSelected({ behaviorRules: (selected.behaviorRules ?? []).filter((item) => item.id !== rule.id) })}>Excluir</button></div>
+                </fieldset>;
+              })}
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}><button type="button" style={ui.button} disabled={(selected.behaviorRules?.length ?? 0) >= 64} onClick={addBehaviorRule}>＋ Nova regra</button><button type="button" style={ui.button} disabled={selectedIds.length < 2 || !(selected.behaviorRules?.length)} onClick={copyBehaviorRulesToSelection}>Copiar para seleção compatível</button></div>
+            </details>
             <details style={{ ...ui.inspectorSection, borderColor: '#d82b91' }}>
               <summary>Propriedades operacionais · {selected.operationalProperties?.length ?? 0}/32</summary>
               <p style={{ fontSize: 11, color: dark ? '#aebdca' : '#586a75' }}>Definições e valores iniciais pertencem a esta instância. Leituras PI ao vivo, qualidade e timestamp são estado de runtime e não são gravados no projeto.</p>

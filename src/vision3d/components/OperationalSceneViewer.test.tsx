@@ -6,7 +6,7 @@ import { OperationalSceneViewer } from './OperationalSceneViewer';
 
 let mockCallbacks: { onSelect: (id?: string) => void } | undefined;
 const mockEngine = {
-  setEditMode: jest.fn(), setOperationalSelectionEnabled: jest.fn(), setSimulation: jest.fn(), setScene: jest.fn(),
+  setEditMode: jest.fn(), setOperationalSelectionEnabled: jest.fn(), setSimulation: jest.fn(), setScene: jest.fn(), setBehaviorOverrides: jest.fn(), setBehaviorTargetOverrides: jest.fn(),
   restoreCameraView: jest.fn(), frameScene: jest.fn(), dispose: jest.fn(),
 };
 

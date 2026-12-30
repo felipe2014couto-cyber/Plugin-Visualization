@@ -4,6 +4,7 @@ import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
 import { isEquipmentMaterialId } from '../equipment/MaterialLibrary';
 import { validateCustomModel } from '../programming/CustomModel';
 import { getSceneObjectPorts } from './ScenePorts';
+import { behaviorRuleReferencesAreValid, validateBehaviorRules } from '../behaviors/BehaviorRules';
 
 const EQUIPMENT_TYPES: EquipmentType[] = EQUIPMENT_DEFINITIONS.map((definition) => definition.type);
 const BINDING_PROPERTIES: SceneBindingProperty[] = [...new Set(EQUIPMENT_DEFINITIONS.flatMap((definition) => definition.bindings))];
@@ -163,6 +164,7 @@ function isSceneObject(value: unknown): value is SceneObjectDocument {
     && (value.locked === undefined || typeof value.locked === 'boolean')
     && (value.parameters === undefined || isEquipmentParameters(value.type as EquipmentType, value.parameters))
     && (value.operationalProperties === undefined || isOperationalProperties(value.operationalProperties))
+    && (value.behaviorRules === undefined || validateBehaviorRules(value.behaviorRules) && behaviorRuleReferencesAreValid(value.behaviorRules, (value.operationalProperties ?? []) as OperationalPropertyDocument[], (isRecord(value.customModel) && Array.isArray(value.customModel.nodes) ? value.customModel.nodes : []) as Array<{ id: string; kind: string }>))
     && (value.customModel === undefined || validateCustomModel(value.customModel))
     && Array.isArray(value.bindings) && value.bindings.length <= 50 && value.bindings.every((binding) => isBinding(binding) && isPropertyAllowed(value.type as EquipmentType, binding.property));
 }
@@ -355,7 +357,7 @@ export function deserializeScene(json: string): SceneDocument {
     if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
     return migrated;
   }
-  if (isRecord(parsed) && [4, 5, 6, 7, VISION3D_SCHEMA_VERSION].includes(Number(parsed.schemaVersion))) {
+  if (isRecord(parsed) && [4, 5, 6, 7, 8, VISION3D_SCHEMA_VERSION].includes(Number(parsed.schemaVersion))) {
     const migrated = {
       ...parsed,
       schemaVersion: VISION3D_SCHEMA_VERSION,

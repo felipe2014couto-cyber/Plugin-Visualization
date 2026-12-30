@@ -2,6 +2,10 @@
 
 ## 1.0.0 (Unreleased)
 
+- Adiciona regras declarativas por equipamento na Visão 3D (schema 9), com
+  condições tipadas, qualidade PI, lógica composta, prioridade e ações visuais
+  transitórias compartilhadas pelo editor e painel público.
+
 - Reduz o bundle inicial do plugin com carregamento sob demanda de SQL Charts,
   Library, Calculation, Sheets, SQL Query e Programming.
 - Distribui no tempo a primeira atualização periódica dos valores PI para evitar

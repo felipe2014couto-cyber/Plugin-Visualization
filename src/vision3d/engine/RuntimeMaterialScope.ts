@@ -19,6 +19,8 @@ interface MaterialSnapshot {
 export interface RuntimeMaterialPatch {
   color?: string;
   opacity?: number;
+  emissive?: string;
+  emissiveIntensity?: number;
 }
 
 function materialsOf(mesh: THREE.Mesh): THREE.Material[] {
@@ -86,6 +88,8 @@ export class RuntimeMaterialScope {
 
     this.snapshots.forEach(({ material }) => {
       if (patch.color && material.color) {material.color.set(patch.color);}
+      if (patch.emissive && material.emissive) {material.emissive.set(patch.emissive);}
+      if (patch.emissiveIntensity !== undefined && 'emissiveIntensity' in material) {material.emissiveIntensity = patch.emissiveIntensity;}
       if (patch.opacity !== undefined) {
         material.opacity = patch.opacity;
         material.transparent = patch.opacity < 1;

@@ -2,7 +2,7 @@ import type { SceneObjectDocument, Vector3Value } from '../scene/SceneDocument';
 import { PROGRAMMING_LIMITS } from './ProgrammingWorkerProtocol';
 export { PROGRAMMING_LIMITS } from './ProgrammingWorkerProtocol';
 
-export type RuntimePatch = Partial<Pick<SceneObjectDocument, 'name' | 'position' | 'rotation' | 'scale' | 'color' | 'visible'>> & { opacity?: number; label?: string };
+export type RuntimePatch = Partial<Pick<SceneObjectDocument, 'name' | 'position' | 'rotation' | 'scale' | 'color' | 'visible'>> & { opacity?: number; emissive?: string; emissiveIntensity?: number; label?: string };
 export type RuntimeCommand =
   | { op: 'inspect'; id: string }
   | { op: 'set'; id: string; property: 'name'; value: string }

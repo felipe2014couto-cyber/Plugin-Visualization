@@ -58,6 +58,15 @@ interface EngineObject {
   group: THREE.Group;
 }
 
+interface BehaviorTargetSnapshot {
+  target: THREE.Object3D;
+  position: THREE.Vector3;
+  rotation: THREE.Euler;
+  scale: THREE.Vector3;
+  visible: boolean;
+  materialScope?: RuntimeMaterialScope;
+}
+
 export class SceneEngine {
   readonly scene = new THREE.Scene();
   camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
@@ -75,6 +84,9 @@ export class SceneEngine {
   private structure: Pick<SceneDocument, 'groups' | 'layers'>;
   private readonly bindingValues = new Map<string, Map<SceneObjectDocument['bindings'][number]['property'], number | boolean | string>>();
   private readonly runtimeOverrides = new Map<string, RuntimePatch>();
+  private behaviorOverrides = new Map<string, string>();
+  private behaviorTargetSignatures = new Map<string, string>();
+  private behaviorTargetSnapshots = new Map<string, BehaviorTargetSnapshot>();
   private readonly runtimeScaleFactors = new Map<string, THREE.Vector3>();
   private readonly runtimeMaterialScopes = new Map<string, RuntimeMaterialScope>();
   private readonly runtimeLabelSnapshots = new Map<string, unknown>();
@@ -528,12 +540,82 @@ export class SceneEngine {
     this.applyRuntimeOverrideToGroup(id, entry, next);
   }
 
+  /** Applies declarative visual state only when the resolved state changes. */
+  setBehaviorOverrides(overrides: Record<string, RuntimePatch>): void {
+    const behaviorOverrides = this.behaviorOverrides ?? new Map<string, string>();
+    this.behaviorOverrides = behaviorOverrides;
+    const ids = new Set([...behaviorOverrides.keys(), ...Object.keys(overrides)]);
+    ids.forEach((id) => {
+      const next = overrides[id];
+      const signature = next ? JSON.stringify(next) : '';
+      if (behaviorOverrides.get(id) === signature) {return;}
+      behaviorOverrides.set(id, signature);
+      this.clearRuntimeOverride(id);
+      if (next && Object.keys(next).length) {this.applyRuntimeOverride(id, next);}
+      behaviorOverrides.set(id, signature);
+    });
+  }
+
+  setBehaviorTargetOverrides(overrides: Record<string, Record<string, RuntimePatch>>): void {
+    const signatures = this.behaviorTargetSignatures ?? new Map<string, string>();
+    const snapshots = this.behaviorTargetSnapshots ?? new Map<string, BehaviorTargetSnapshot>();
+    this.behaviorTargetSignatures = signatures;
+    this.behaviorTargetSnapshots = snapshots;
+    const desired = new Map<string, { objectId: string; nodeId: string; patch: RuntimePatch }>();
+    Object.entries(overrides).forEach(([objectId, targets]) => Object.entries(targets).forEach(([nodeId, patch]) => desired.set(`${objectId}\u0000${nodeId}`, { objectId, nodeId, patch })));
+    const keys = new Set([...signatures.keys(), ...desired.keys()]);
+    keys.forEach((key) => {
+      const next = desired.get(key);
+      const signature = next ? JSON.stringify(next.patch) : '';
+      if (signatures.get(key) === signature) {return;}
+      this.restoreBehaviorTarget(key);
+      signatures.set(key, signature);
+      if (!next) {signatures.delete(key); return;}
+      const entry = this.objects.get(next.objectId);
+      let target: THREE.Object3D | undefined;
+      entry?.group.traverse((item) => {if (item.userData.customNodeId === next.nodeId) {target = item;}});
+      if (!entry || !target) {signatures.delete(key); return;}
+      const selectedTarget = target;
+      const snapshot: BehaviorTargetSnapshot = { target: selectedTarget, position: selectedTarget.position.clone(), rotation: selectedTarget.rotation.clone(), scale: selectedTarget.scale.clone(), visible: selectedTarget.visible };
+      snapshots.set(key, snapshot);
+      const patch = next.patch;
+      if (patch.position) {selectedTarget.position.set(patch.position.x, patch.position.y, patch.position.z);}
+      if (patch.rotation) {selectedTarget.rotation.set(patch.rotation.x, patch.rotation.y, patch.rotation.z);}
+      if (patch.scale) {selectedTarget.scale.set(patch.scale.x, patch.scale.y, patch.scale.z);}
+      if (patch.visible !== undefined) {selectedTarget.visible = patch.visible;}
+      if (patch.color || patch.emissive || patch.emissiveIntensity !== undefined || patch.opacity !== undefined) {
+        const materialScope = new RuntimeMaterialScope(selectedTarget as THREE.Group);
+        materialScope.apply(patch, () => collectExternalMaterials(this.scene, selectedTarget as THREE.Group));
+        snapshot.materialScope = materialScope;
+      }
+    });
+  }
+
+  private restoreBehaviorTarget(key: string): void {
+    const snapshot = this.behaviorTargetSnapshots?.get(key);
+    if (!snapshot) {return;}
+    snapshot.materialScope?.restoreReferences();
+    snapshot.target.position.copy(snapshot.position);
+    snapshot.target.rotation.copy(snapshot.rotation);
+    snapshot.target.scale.copy(snapshot.scale);
+    snapshot.target.visible = snapshot.visible;
+    this.behaviorTargetSnapshots?.delete(key);
+  }
+
+  private clearBehaviorTargetsForObject(objectId: string): void {
+    for (const key of this.behaviorTargetSignatures?.keys() ?? []) {
+      if (key.startsWith(`${objectId}\u0000`)) {this.restoreBehaviorTarget(key); this.behaviorTargetSignatures?.delete(key);}
+    }
+  }
+
   clearRuntimeOverride(id: string): void {
+    this.clearBehaviorTargetsForObject(id);
     const entry = this.objects.get(id);
     this.restoreRuntimeMaterials(id);
     this.runtimeMaterialScopes.get(id)?.restoreReferences();
     this.runtimeMaterialScopes.delete(id);
     this.runtimeOverrides.delete(id);
+    this.behaviorOverrides?.delete(id);
     const scaleFactor = this.runtimeScaleFactors.get(id);
     this.runtimeScaleFactors.delete(id);
     if (!entry) {return;}
@@ -565,6 +647,9 @@ export class SceneEngine {
 
   clearRuntimeOverrides(): void {
     for (const id of this.runtimeOverrides.keys()) {this.clearRuntimeOverride(id);}
+    this.behaviorOverrides?.clear();
+    for (const key of this.behaviorTargetSignatures?.keys() ?? []) {this.restoreBehaviorTarget(key);}
+    this.behaviorTargetSignatures?.clear();
   }
 
   private applyRuntimeOverrides(): void {
@@ -587,7 +672,7 @@ export class SceneEngine {
     if (patch.visible !== undefined) {
       group.visible = patch.visible && isObjectEffectivelyVisible({ ...this.structure, objects: [document] } as SceneDocument, document);
     }
-    if (patch.color || patch.opacity !== undefined) {
+    if (patch.color || patch.emissive || patch.emissiveIntensity !== undefined || patch.opacity !== undefined) {
       let scope = this.runtimeMaterialScopes.get(id);
       if (!scope) {
         scope = new RuntimeMaterialScope(group);

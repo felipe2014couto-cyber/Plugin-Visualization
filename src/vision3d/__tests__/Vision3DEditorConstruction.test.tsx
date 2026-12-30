@@ -20,7 +20,7 @@ jest.mock('../engine/SceneEngine', () => {
     remove: jest.fn(), dispose: jest.fn(), clearRuntimeOverrides: jest.fn(), centerCamera: jest.fn(), resetCamera: jest.fn(), frameSelection: jest.fn(),
     setShadows: jest.fn(), setHelpers: jest.fn(), setEnvironment: jest.fn(), setGridSettings: jest.fn(), setPortSnapOptions: jest.fn(), getDiagnostics: jest.fn(() => ({ fps: 0, frameTimeMs: 0, objectCount: 0, drawCalls: 0, triangles: 0, geometries: 0, materials: 0 })),
     setStandardView: jest.fn(), getCameraView: jest.fn((id, name) => ({ id, name, projection: 'perspective', position: { x: 8, y: 7, z: 10 }, target: { x: 0, y: 0, z: 0 }, zoom: 1 })), restoreCameraView: jest.fn(), frameScene: jest.fn(), getPlacementOverlaps: jest.fn(() => []),
-    setPipes: jest.fn(), setPipePreview: jest.fn(), clearPipePreview: jest.fn(), getWorldPortPosition: jest.fn(), getWorkPlanePoint: jest.fn(() => ({ x: 1, y: 0, z: 2 })),
+    setPipes: jest.fn(), setBehaviorOverrides: jest.fn(), setBehaviorTargetOverrides: jest.fn(), setPipePreview: jest.fn(), clearPipePreview: jest.fn(), getWorldPortPosition: jest.fn(), getWorkPlanePoint: jest.fn(() => ({ x: 1, y: 0, z: 2 })),
     startPlacement: jest.fn(), updatePlacementAt: jest.fn(), confirmPlacement: jest.fn(), cancelPlacement: jest.fn(),
     getWorldBounds: jest.fn(() => []), getOverlayPosition: jest.fn(), getPortOverlayPosition: jest.fn(),
   };
@@ -100,6 +100,24 @@ describe('Vision3DEditor construction interactions', () => {
       const property = readSavedProject().scenes[0].objects[0].operationalProperties?.[0];
       expect(property).toMatchObject({ name: 'Temperatura', type: 'number', initialValue: 63, unit: '°C', origin: 'fixed' });
     });
+  });
+
+  it('creates a persisted operational rule from the inspector and applies only runtime overrides', async () => {
+    render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    fireEvent.click(await screen.findByTitle(/Carcaça voluta/));
+    fireEvent.click(screen.getByText(/Propriedades operacionais/));
+    fireEvent.click(screen.getByRole('button', { name: '＋ Adicionar propriedade' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Nome da propriedade property-1' }), { target: { value: 'Temperatura' } });
+    fireEvent.click(screen.getByText(/Comportamentos/));
+    fireEvent.click(screen.getByRole('button', { name: '＋ Nova regra' }));
+    fireEvent.change(screen.getByDisplayValue('Nova regra'), { target: { value: 'Temperatura alta' } });
+    await waitFor(() => {
+      const saved = readSavedProject().scenes[0].objects[0];
+      expect(saved.behaviorRules).toHaveLength(1);
+      expect(saved.behaviorRules?.[0]).toMatchObject({ name: 'Temperatura alta', enabled: true, condition: { kind: 'comparison', propertyId: 'property-1' }, actions: [{ target: 'equipment', attribute: 'color' }] });
+    });
+    await waitFor(() => expect(mockEngine.setBehaviorOverrides).toHaveBeenCalled());
   });
 
   it('uses a compact two-column library and a contextual empty-scene inspector', async () => {

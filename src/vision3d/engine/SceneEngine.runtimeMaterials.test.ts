@@ -13,7 +13,7 @@ interface HarnessGroup {
   document?: ReturnType<typeof createSceneObject>;
 }
 
-type TestPatch = { color?: string; opacity?: number };
+type TestPatch = { color?: string; opacity?: number; emissive?: string; emissiveIntensity?: number };
 
 function createEngineHarness(groups: HarnessGroup[] = []): SceneEngine {
   const engine = Object.create(SceneEngine.prototype) as SceneEngine;
@@ -24,6 +24,7 @@ function createEngineHarness(groups: HarnessGroup[] = []): SceneEngine {
     scene,
     objects,
     runtimeOverrides: new Map(),
+    behaviorOverrides: new Map(),
     runtimeScaleFactors: new Map(),
     runtimeMaterialScopes: new Map(),
     runtimeLabelSnapshots: new Map(),
@@ -142,6 +143,35 @@ describe('SceneEngine runtime material restoration', () => {
     restore(engine, 'equipment-a');
     expect(material.color.getHexString()).toBe('173b59'); expect(material.opacity).toBe(0.72);
     expect(material.transparent).toBe(true); expect(material.depthWrite).toBe(false);
+  });
+
+  it('applies declarative emissive state to one instance and restores its baseline', () => {
+    const firstMaterial = new THREE.MeshStandardMaterial({ color: '#173b59', emissive: '#102030', emissiveIntensity: 0.2 });
+    const secondMaterial = firstMaterial;
+    const first = new THREE.Group(); first.add(mesh(firstMaterial));
+    const second = new THREE.Group(); second.add(mesh(secondMaterial));
+    const engine = createEngineHarness([{ id: 'equipment-a', group: first }, { id: 'equipment-b', group: second }]);
+    (engine as unknown as { setBehaviorOverrides: (overrides: Record<string, TestPatch>) => void }).setBehaviorOverrides({ 'equipment-a': { emissive: '#ff0000', emissiveIntensity: 0.8 } });
+    const firstMesh = first.children[0] as THREE.Mesh;
+    expect((firstMesh.material as THREE.MeshStandardMaterial).emissive.getHexString()).toBe('ff0000');
+    const secondMesh = second.children[0] as THREE.Mesh;
+    expect((secondMesh.material as THREE.MeshStandardMaterial).emissive.getHexString()).toBe('102030');
+    (engine as unknown as { setBehaviorOverrides: (overrides: Record<string, TestPatch>) => void }).setBehaviorOverrides({});
+    expect(firstMaterial.emissive.getHexString()).toBe('102030');
+    expect(firstMaterial.emissiveIntensity).toBe(0.2);
+  });
+
+  it('applies and restores an isolated custom subpart target', () => {
+    const material = new THREE.MeshStandardMaterial({ color: '#173b59' });
+    const node = mesh(material); node.userData.customNodeId = 'housing';
+    const group = new THREE.Group(); group.add(node);
+    const engine = createEngineHarness([{ id: 'equipment-a', group }]);
+    (engine as unknown as { setBehaviorTargetOverrides: (overrides: Record<string, Record<string, TestPatch & { rotation?: { x: number; y: number; z: number } }>>) => void }).setBehaviorTargetOverrides({ 'equipment-a': { housing: { color: '#ff0000', rotation: { x: 0, y: 0, z: 1 } } } });
+    expect((node.material as THREE.MeshStandardMaterial).color.getHexString()).toBe('ff0000');
+    expect(node.rotation.z).toBe(1);
+    (engine as unknown as { setBehaviorTargetOverrides: (overrides: Record<string, Record<string, TestPatch>>) => void }).setBehaviorTargetOverrides({});
+    expect((node.material as THREE.MeshStandardMaterial).color.getHexString()).toBe('173b59');
+    expect(node.rotation.z).toBe(0);
   });
 
   it('captures the latest dynamic emissive state between successive runtime frames', () => {
