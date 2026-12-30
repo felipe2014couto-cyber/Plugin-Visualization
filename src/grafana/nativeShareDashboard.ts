@@ -4,11 +4,16 @@ import { getTrendSeries, type TrendElement } from '../display/createTrend';
 import { PI_DATASOURCE_TYPE } from '../pi/piDataSource';
 import type { ProgrammingElement } from '../display/createProgramming';
 import { isPiPointBinding, piBindingResultKey, type PiPointBinding } from '../pi/piPointBinding';
+import type { SceneProjectDocument } from '../vision3d/scene/SceneProject';
 
 export interface NativeShareOptions {
   display: DisplayDocument;
   refIds: Record<string, string>;
   limitRefIds?: string[];
+  operational3d?: {
+    dashboardUid: string;
+    project: SceneProjectDocument;
+  };
 }
 
 export function createNativeSharePanel(document: DisplayDocument) {

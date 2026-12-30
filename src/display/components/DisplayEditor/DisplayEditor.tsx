@@ -185,6 +185,7 @@ export interface DisplayEditorProps {
   loadRecordedData?: DisplayDataLoader;
   loadInterpolatedData?: DisplayDataLoader;
   presentationMode?: boolean;
+  readOnly?: boolean;
 }
 
 interface PendingDocumentTransaction {
@@ -261,10 +262,11 @@ export function DisplayEditor({
   loadInterpolatedData,
   onSelectionChange,
   presentationMode = false,
+  readOnly = false,
 }: DisplayEditorProps) {
   const styles = useStyles2(getStyles);
   const [state, baseDispatch] = useReducer(editorReducer, initialEditorState);
-  const [mode, setMode] = useState<DisplayEditorMode>('edit');
+  const [mode, setMode] = useState<DisplayEditorMode>(readOnly ? 'view' : 'edit');
 
   const stateRef = useRef<EditorState>(state);
   const documentRef = useRef<DisplayDocument>(displayDocument);
@@ -1165,6 +1167,7 @@ export function DisplayEditor({
 
   const handleModeChange = useCallback(
     (nextMode: DisplayEditorMode) => {
+      if (readOnly && nextMode === 'edit') {return;}
       setMode(nextMode);
       onModeChange?.(nextMode);
       if (nextMode === 'view') {
@@ -1174,7 +1177,7 @@ export function DisplayEditor({
       }
       if (nextMode === 'edit') setTrendPointInfo(null);
     },
-    [dispatch, onModeChange],
+    [dispatch, onModeChange, readOnly],
   );
 
   const handleTrendLegendInfo = useCallback((series: TrendSeries, value: string | number | undefined) => {
@@ -2159,6 +2162,7 @@ export function DisplayEditor({
               aria-pressed={mode === 'edit'}
               aria-label="Editar"
               title="Editar"
+              disabled={readOnly}
               onClick={() => handleModeChange('edit')}
             >
               <PencilIcon />

@@ -182,6 +182,10 @@ const Vision3DEditor = React.lazy(async () => {
   const module = await import('../../vision3d/components/Vision3DEditor');
   return { default: module.Vision3DEditor };
 });
+const OperationalSceneViewer = React.lazy(async () => {
+  const module = await import('../../vision3d/components/OperationalSceneViewer');
+  return { default: module.OperationalSceneViewer };
+});
 
 export type VisualizationTheme = 'dark' | 'light';
 
@@ -222,6 +226,10 @@ function isGrafanaKioskMode(): boolean {
 function getDashboardUidFromLocation(): string | undefined {
   const uid = new URLSearchParams(globalThis.location?.search ?? '').get('dashboardUid');
   return uid?.trim() || undefined;
+}
+
+function getInitialActiveModule(): ActiveModule {
+  return new URLSearchParams(globalThis.location?.search ?? '').get('module') === 'vision3d' ? 'vision3d' : 'visualization';
 }
 
 const DISPLAY_CACHE_KEY_PREFIX = 'aperam-visualization-dashboard:';
@@ -312,7 +320,7 @@ function restoreDashboardTimeSelection(savedTime?: DisplayDocument['timeSelectio
 export function App() {
   const styles = useStyles2(getStyles);
   const [authenticationState, setAuthenticationState] = useState<AuthenticationState>('checking');
-  const [activeModule, setActiveModule] = useState<ActiveModule>('visualization');
+  const [activeModule, setActiveModule] = useState<ActiveModule>(getInitialActiveModule);
   const [piChatOpen, setPiChatOpen] = useState(false);
   // Carrega os modulos secundarios somente no primeiro acesso e os mantem
   // montados depois disso para preservar sessoes e rascunhos ao alternar abas.
@@ -327,6 +335,7 @@ export function App() {
   const [serverProjectBaseline, setServerProjectBaseline] = useState<SceneProjectDocument | undefined>(() => cachedDashboardDocument?.vision3dProject);
   const [storageContext, setStorageContext] = useState('context-unavailable');
   const [dashboardVersion, setDashboardVersion] = useState<number | undefined>();
+  const [dashboardCanEdit, setDashboardCanEdit] = useState(true);
   const [dashboardLoadRevision, setDashboardLoadRevision] = useState(0);
   const [dashboardLoadConflict, setDashboardLoadConflict] = useState<{ uid: string; localDocument: DisplayDocument; serverDocument: DisplayDocument; serverVersion?: number; fields: string[] }>();
   const [vision3DDraftStatus, setVision3DDraftStatus] = useState<'none' | 'local' | 'conflict' | 'recovery' | 'error'>('none');
@@ -802,7 +811,9 @@ export function App() {
         }
         if (!changedDuringLoad) {setProgrammingSelection(undefined);}
         setDashboardUid(uid);
+        setActiveModule(loadedDocument.vision3dProject || savedDocument.document.vision3dProject ? 'vision3d' : 'visualization');
         setDashboardVersion(savedDocument.version);
+        setDashboardCanEdit(savedDocument.canEdit !== false);
         setDashboardLoadRevision((revision) => revision + 1);
         setSelectedFolderUid(savedDocument.folderUid);
         setDashboardLoadState('loaded');
@@ -1102,6 +1113,7 @@ export function App() {
       setServerProjectBaseline(documentToSave.vision3dProject);
       setDashboardUid(saved.uid);
       setDashboardVersion(saved.version ?? (dashboardVersion === undefined ? undefined : dashboardVersion + 1));
+      setDashboardCanEdit(true);
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
       setDashboardLoadState('loaded');
@@ -1168,6 +1180,7 @@ export function App() {
       setServerProjectBaseline(documentToSave.vision3dProject);
       setDashboardUid(saved.uid);
       setDashboardVersion(saved.version);
+      setDashboardCanEdit(true);
       setDashboardLoadConflict(undefined);
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
@@ -1450,17 +1463,17 @@ export function App() {
               type="button"
               className={styles.saveButton}
               data-testid="pims-vision-save-dashboard"
-              disabled={saveState === 'saving' || Boolean(dashboardLoadConflict)}
+              disabled={!dashboardCanEdit || saveState === 'saving' || Boolean(dashboardLoadConflict)}
               onClick={handleSaveDashboard}
             >{saveState === 'saving' ? 'Salvando...' : hasUnsavedChanges ? 'Salvar*' : 'Salvar'}</button>
             <button
               type="button"
               className={styles.saveAsButton}
               data-testid="pims-vision-save-as-dashboard"
-              disabled={saveState === 'saving'}
+              disabled={!dashboardCanEdit || saveState === 'saving'}
               onClick={openSaveAsDialog}
             >Salvar como</button>
-            <button type="button" className={styles.saveAsButton} disabled={!dashboardUid || sharingDisplay || saveState === 'saving' || Boolean(document.vision3dProject)} title={document.vision3dProject ? 'Compartilhamento público de projetos 3D será disponibilizado na Fase 8.' : undefined} onClick={handleShareDisplay}>
+            <button type="button" className={styles.saveAsButton} disabled={!dashboardCanEdit || !dashboardUid || sharingDisplay || saveState === 'saving' || Boolean(document.vision3dProject)} title={document.vision3dProject ? 'Compartilhamento público de projetos 3D será disponibilizado na Fase 8.' : undefined} onClick={handleShareDisplay}>
               {sharingDisplay ? 'Gerando link…' : document.vision3dProject ? 'Compartilhamento 3D indisponível' : 'Compartilhar'}
             </button>
             {saveState !== 'idle' && (
@@ -1738,7 +1751,9 @@ export function App() {
         </aside>
         <main className={styles.editorArea} data-testid="pims-vision-editor-area">
           <div style={{ display: activeModule === 'vision3d' ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }} data-testid="pims-vision-3d-workspace">
-            {loadedModulesRef.current.has('vision3d') && <Suspense fallback={<p>Carregando Visão 3D...</p>}><Vision3DEditor active={activeModule === 'vision3d'} theme={visualizationTheme} initialProject={serverProjectBaseline} onProjectChange={handleVision3DProjectChange} onDraftStatusChange={handleVision3DDraftStatusChange} storageContextKey={storageContext} dashboardUid={dashboardUid} serverVersion={dashboardVersion} projectLoadContextKey={`${storageContext}:${dashboardLoadRevision}`} saving={saveState === 'saving'} /></Suspense>}
+            {loadedModulesRef.current.has('vision3d') && <Suspense fallback={<p>Carregando Visão 3D...</p>}>{dashboardUid && !dashboardCanEdit && serverProjectBaseline
+              ? <OperationalSceneViewer project={serverProjectBaseline} dashboardUid={dashboardUid} dark={visualizationTheme === 'dark'} historicalAt={timeSelection.range.to} historicalFrom={timeSelection.range.from} kiosk={isGrafanaKioskMode()} />
+              : <Vision3DEditor active={activeModule === 'vision3d'} theme={visualizationTheme} initialProject={serverProjectBaseline} onProjectChange={handleVision3DProjectChange} onDraftStatusChange={handleVision3DDraftStatusChange} storageContextKey={storageContext} dashboardUid={dashboardUid} serverVersion={dashboardVersion} projectLoadContextKey={`${storageContext}:${dashboardLoadRevision}`} saving={saveState === 'saving'} />}</Suspense>}
           </div>
           <div style={{ display: activeModule === 'visualization' || activeModule === 'sql-query' ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}>
             <div className={styles.sqlDashboardWorkspace}>
@@ -1778,6 +1793,7 @@ export function App() {
               }}
               onProgrammingEdit={handleProgrammingEdit}
               presentationMode={presentationMode}
+              readOnly={!dashboardCanEdit}
               />
             </div>
           </div>

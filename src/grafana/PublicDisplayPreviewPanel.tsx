@@ -13,6 +13,7 @@ import { REFRESH_INTERVAL_OPTIONS } from '../time/timeRange';
 import { getPublicPiPointValues, getPublicPiTrendResults, getPublicProgrammingPoints, type PublicDataFrame } from './publicProgrammingData';
 import type { NativeShareOptions } from './nativeShareDashboard';
 import { displayTimeExpression, updateTimeRangeOrRefresh } from './publicDashboardTime';
+import { OperationalSceneViewer } from '../vision3d/components/OperationalSceneViewer';
 
 const noElementSelection = () => undefined;
 const noElementSelectionMany = () => undefined;
@@ -124,6 +125,16 @@ export function PublicDisplayPreviewPanel({ data, options, timeRange }: PanelPro
 
   const refresh = new URLSearchParams(window.location.search).get('refresh') ?? '';
   const supportedRefresh = REFRESH_INTERVAL_OPTIONS.filter((option) => option.value !== 'adaptativa');
+  if (options.operational3d) {
+    return <OperationalSceneViewer
+      project={options.operational3d.project}
+      dashboardUid={options.operational3d.dashboardUid}
+      dark={theme === 'dark'}
+      historicalAt={timeRange.to.valueOf()}
+      historicalFrom={timeRange.from.valueOf()}
+      kiosk={new URLSearchParams(window.location.search).has('kiosk')}
+    />;
+  }
   if (!document) {
     return <div role="alert">O dashboard público não contém um display PIMS Vision.</div>;
   }

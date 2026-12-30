@@ -13,6 +13,7 @@ interface GrafanaDashboardResponse {
   };
   meta?: {
     folderUid?: string;
+    canEdit?: boolean;
   };
 }
 
@@ -42,6 +43,7 @@ export interface LoadedPimsVisionDashboard {
   document: DisplayDocument;
   folderUid: string;
   version?: number;
+  canEdit?: boolean;
 }
 
 export class DashboardWriteConflictError extends Error {
@@ -85,7 +87,7 @@ export async function loadPimsVisionDashboard(uid: string): Promise<LoadedPimsVi
     ? { ...savedDocument, vision3dProject: deserializeSceneProject(JSON.stringify(savedDocument.vision3dProject)) }
     : savedDocument;
   return savedDocument
-    ? { document: document!, folderUid: response.meta?.folderUid ?? '', version: response.dashboard?.version }
+    ? { document: document!, folderUid: response.meta?.folderUid ?? '', version: response.dashboard?.version, canEdit: response.meta?.canEdit }
     : undefined;
 }
 
@@ -148,16 +150,29 @@ function createDashboardUid(): string {
 }
 
 function createDashboardModel(document: DisplayDocument, title: string, uid?: string) {
-  const appUrl = `${PLUGIN_BASE_URL}?dashboardUid=${encodeURIComponent(uid ?? '')}`;
-  return {
-    uid,
-    title,
-    tags: [PIMS_VISION_DASHBOARD_TAG],
-    schemaVersion: 36,
-    editable: true,
-    time: { from: 'now-8h', to: 'now' },
-    pimsVision: document,
-    panels: [{
+  const params = new URLSearchParams({ dashboardUid: uid ?? '' });
+  if (document.vision3dProject) {params.set('module', 'vision3d');}
+  const appUrl = `${PLUGIN_BASE_URL}?${params.toString()}`;
+  const panels = document.vision3dProject
+    ? [{
+      id: PIMS_VISION_PANEL_ID,
+      type: 'pims-display-preview-panel',
+      title: document.name,
+      transparent: true,
+      gridPos: { h: 24, w: 24, x: 0, y: 0 },
+      datasource: { type: 'datasource', uid: '-- Mixed --' },
+      targets: [],
+      options: {
+        display: document,
+        refIds: {},
+        limitRefIds: [],
+        operational3d: {
+          dashboardUid: uid ?? '',
+          project: JSON.parse(serializeSceneProject(document.vision3dProject)) as typeof document.vision3dProject,
+        },
+      },
+    }]
+    : [{
       id: PIMS_VISION_PANEL_ID,
       type: 'text',
       title: '',
@@ -167,7 +182,16 @@ function createDashboardModel(document: DisplayDocument, title: string, uid?: st
         mode: 'html',
         content: createDashboardRedirectHtml(appUrl),
       },
-    }],
+    }];
+  return {
+    uid,
+    title,
+    tags: [PIMS_VISION_DASHBOARD_TAG],
+    schemaVersion: 36,
+    editable: true,
+    time: { from: 'now-8h', to: 'now' },
+    pimsVision: document,
+    panels,
     links: [{
       asDropdown: false,
       icon: 'external link',

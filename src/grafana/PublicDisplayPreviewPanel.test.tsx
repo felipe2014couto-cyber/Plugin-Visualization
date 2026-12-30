@@ -4,6 +4,8 @@ import type { PanelProps } from '@grafana/data';
 import { createDisplayDocument } from '../display';
 import { PublicDisplayPreviewPanel } from './PublicDisplayPreviewPanel';
 import type { NativeShareOptions } from './nativeShareDashboard';
+import { createSceneProject } from '../vision3d/scene/SceneProject';
+import { createEmptyScene } from '../vision3d/scene/SceneDocument';
 
 jest.mock('@grafana/runtime', () => ({
   getAppEvents: () => ({ publish: jest.fn() }),
@@ -15,6 +17,9 @@ jest.mock('../display/components/DisplayEditor/DisplaySurface', () => ({
 }));
 jest.mock('../components/TimeRangeBar/TimeRangeBar', () => ({
   TimeRangeBar: () => <div data-testid="public-time-bar">Tempo</div>,
+}));
+jest.mock('../vision3d/components/OperationalSceneViewer', () => ({
+  OperationalSceneViewer: ({ dashboardUid, historicalAt, historicalFrom }: { dashboardUid: string; historicalAt: number; historicalFrom: number }) => <div data-testid="operational-scene-viewer" data-dashboard-uid={dashboardUid} data-at={historicalAt} data-from={historicalFrom} />,
 }));
 
 describe('PublicDisplayPreviewPanel layout', () => {
@@ -52,5 +57,22 @@ describe('PublicDisplayPreviewPanel layout', () => {
     expect(within(screen.getByTestId('public-display-preview-panel')).getByRole('button', { name: 'Apresentação' })).toHaveAttribute('aria-pressed', 'false');
     unmount();
     window.history.replaceState(null, '', previousPath);
+  });
+
+  it('routes 3D dashboard options to the read-only scene viewer with Grafana time bounds', () => {
+    const props = {
+      data: { series: [] },
+      options: {
+        display: createDisplayDocument({ name: 'Projeto 3D' }),
+        refIds: {},
+        operational3d: { dashboardUid: 'dashboard-3d', project: createSceneProject(createEmptyScene()) },
+      },
+      timeRange: { from: { valueOf: () => 1000 }, to: { valueOf: () => 9000 }, raw: { from: 'now-8h', to: 'now' } },
+    } as unknown as PanelProps<NativeShareOptions>;
+    render(<PublicDisplayPreviewPanel {...props} />);
+    expect(screen.getByTestId('operational-scene-viewer')).toHaveAttribute('data-dashboard-uid', 'dashboard-3d');
+    expect(screen.getByTestId('operational-scene-viewer')).toHaveAttribute('data-at', '9000');
+    expect(screen.getByTestId('operational-scene-viewer')).toHaveAttribute('data-from', '1000');
+    expect(screen.queryByTestId('display-surface')).toBeNull();
   });
 });

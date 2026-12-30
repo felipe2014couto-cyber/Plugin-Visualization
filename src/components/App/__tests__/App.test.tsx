@@ -48,7 +48,10 @@ jest.mock('../../../pi', () => ({
 }));
 
 jest.mock('../../../vision3d/components/Vision3DEditor', () => ({
-  Vision3DEditor: ({ active, onProjectChange, projectLoadContextKey, serverVersion }: { active?: boolean; onProjectChange?: (project: SceneProjectDocument) => void; projectLoadContextKey?: string; serverVersion?: number }) => <div data-testid="vision3d-editor" data-active={String(active)} data-project-load-context={projectLoadContextKey} data-server-version={serverVersion ?? ''}>MODO SIMULAÇÃO — DADOS FICTÍCIOS<button type="button" onClick={() => onProjectChange?.(createSceneProject(createEmptyScene()))}>Editar projeto 3D</button></div>,
+  Vision3DEditor: ({ active, initialProject, onProjectChange, projectLoadContextKey, serverVersion }: { active?: boolean; initialProject?: SceneProjectDocument; onProjectChange?: (project: SceneProjectDocument) => void; projectLoadContextKey?: string; serverVersion?: number }) => <div data-testid="vision3d-editor" data-active={String(active)} data-project-load-context={projectLoadContextKey} data-server-version={serverVersion ?? ''} data-project-id={initialProject?.projectId ?? ''}>MODO SIMULAÇÃO — DADOS FICTÍCIOS<button type="button" onClick={() => onProjectChange?.(createSceneProject(createEmptyScene()))}>Editar projeto 3D</button></div>,
+}));
+jest.mock('../../../vision3d/components/OperationalSceneViewer', () => ({
+  OperationalSceneViewer: ({ project, dashboardUid }: { project: SceneProjectDocument; dashboardUid: string }) => <div data-testid="app-readonly-3d-viewer" data-project-id={project.projectId} data-dashboard-uid={dashboardUid} data-readonly="true" />,
 }));
 
 describe('App', () => {
@@ -105,6 +108,50 @@ describe('App', () => {
     fireEvent.click(screen.getByTestId('pims-vision-3d-tab'));
     expect(screen.getByTestId('vision3d-editor')).toHaveAttribute('data-active', 'true');
     expect(screen.getByTestId('pims-vision-assets-panel')).toHaveStyle({ display: 'none' });
+  });
+
+  it('abre diretamente o módulo 3D e restaura o projeto carregado do dashboard pelo UID', async () => {
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=dashboard-3d&module=vision3d');
+    const project = createSceneProject(createEmptyScene());
+    project.scenes[0].name = 'Linha 3D salva';
+    mockGetBackendSrv.mockImplementation((url: string) => {
+      if (url === '/api/user') {return Promise.resolve({ id: 1, login: 'viewer' });}
+      if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
+      if (url === '/api/dashboards/uid/dashboard-3d') {
+        return Promise.resolve({ dashboard: { version: 12, pimsVision: { ...createDisplayDocument({ name: 'Projeto 3D' }), vision3dProject: project } }, meta: { folderUid: 'folder-3d' } });
+      }
+      return Promise.resolve({});
+    });
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+
+    render(<App />);
+
+    const editor = await screen.findByTestId('vision3d-editor');
+    await waitFor(() => expect(editor).toHaveAttribute('data-active', 'true'));
+    expect(editor).toHaveAttribute('data-project-id', project.projectId);
+    expect(editor).toHaveAttribute('data-server-version', '12');
+    expect(screen.getByTestId('pims-vision-3d-workspace')).toBeVisible();
+  });
+
+  it('mostra projeto 3D em visualização e bloqueia edição para quem não pode editar o dashboard', async () => {
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=dashboard-view-only&module=vision3d');
+    const project = createSceneProject(createEmptyScene());
+    mockGetBackendSrv.mockImplementation((url: string) => {
+      if (url === '/api/user') {return Promise.resolve({ id: 2, login: 'viewer' });}
+      if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
+      if (url === '/api/dashboards/uid/dashboard-view-only') {
+        return Promise.resolve({ dashboard: { version: 2, pimsVision: { ...createDisplayDocument(), vision3dProject: project } }, meta: { folderUid: 'folder', canEdit: false } });
+      }
+      return Promise.resolve({});
+    });
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+
+    render(<App />);
+
+    expect(await screen.findByTestId('app-readonly-3d-viewer')).toHaveAttribute('data-readonly', 'true');
+    expect(screen.queryByTestId('vision3d-editor')).toBeNull();
+    expect(screen.getByTestId('pims-vision-save-dashboard')).toBeDisabled();
+    expect(screen.getByTestId('pims-vision-save-as-dashboard')).toBeDisabled();
   });
 
   it('usa PlotData para séries numéricas e Recorded para estados no carregamento final do popup', async () => {

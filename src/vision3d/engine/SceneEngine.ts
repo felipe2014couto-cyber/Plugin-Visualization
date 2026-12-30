@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { createCustomModelGroup, createEquipmentMesh, isolateEquipmentMaterials, updateCustomModelAnimations, updateEquipmentAlarm, updateEquipmentAnimation, updateEquipmentParameters } from '../equipment/EquipmentFactory';
-import { DEFAULT_SCENE_ENVIRONMENT, type DataSample, type SceneCameraView, type SceneConnectionEndpoint, type SceneDocument, type SceneEnvironment, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type ScenePipeRoute, type SceneWorkPlane } from '../scene/SceneDocument';
+import { DEFAULT_SCENE_ENVIRONMENT, type DataSample, type SceneCameraView, type SceneConnection, type SceneConnectionEndpoint, type SceneDocument, type SceneEnvironment, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type ScenePipeRoute, type SceneWorkPlane } from '../scene/SceneDocument';
 import { isObjectEffectivelyVisible, isObjectLocked, toggleObjectSelection } from '../scene/SceneStructure';
 import { snapPosition } from '../scene/SceneEditingTools';
 import { chooseStablePortCandidate, findPipePortCandidates, placeBoundsOnSurface, workPlaneEquation, type PipePortCandidate } from '../scene/ScenePrecisionTools';
@@ -67,6 +67,7 @@ export class SceneEngine {
   private readonly transform: TransformControls;
   private readonly objects = new Map<string, EngineObject>();
   private readonly pipeMeshes = new Map<string, THREE.Mesh>();
+  private readonly connectionLines = new Map<string, THREE.Line>();
   private pipePreview?: THREE.Line;
   private portSnapEnabled = false;
   private portSnapRadius = 0.35;
@@ -93,6 +94,7 @@ export class SceneEngine {
   private selectedId?: string;
   private customTransformTarget?: { objectId: string; nodeId: string; target: THREE.Object3D };
   private selectedIds: string[] = [];
+  private operationalSelectionEnabled = false;
   private placement?: { document: SceneObjectDocument; group: THREE.Group; snapStep?: number; workPlane: SceneWorkPlane };
   private areaSelectionEnabled = false;
   private pipeToolActive = false;
@@ -359,6 +361,44 @@ export class SceneEngine {
     this.setShadows(document.shadowsEnabled);
     this.setEnvironment(document.environment ?? DEFAULT_SCENE_ENVIRONMENT);
     this.setPipes(document.pipes ?? []);
+    this.setConnections(document.connections ?? []);
+  }
+
+  setConnections(connections: SceneConnection[]): void {
+    const ids = new Set(connections.map((connection) => connection.id));
+    this.connectionLines.forEach((line, id) => {
+      if (ids.has(id)) {return;}
+      this.scene.remove(line);
+      line.geometry.dispose();
+      (Array.isArray(line.material) ? line.material : [line.material]).forEach((material) => material.dispose());
+      this.connectionLines.delete(id);
+    });
+    connections.forEach((connection) => {
+      const fromGroup = this.objects.get(connection.from.objectId)?.group;
+      const toGroup = this.objects.get(connection.to.objectId)?.group;
+      const fromPort = fromGroup?.getObjectByName(`connection-port:${connection.from.portId}`);
+      const toPort = toGroup?.getObjectByName(`connection-port:${connection.to.portId}`);
+      if (!fromGroup || !toGroup || !fromPort || !toPort) {return;}
+      fromGroup.updateMatrixWorld(true);
+      toGroup.updateMatrixWorld(true);
+      const points = [fromPort.getWorldPosition(new THREE.Vector3()), toPort.getWorldPosition(new THREE.Vector3())];
+      const existing = this.connectionLines.get(connection.id);
+      if (existing && JSON.stringify(existing.userData.connection) === JSON.stringify(connection)) {
+        existing.geometry.setFromPoints(points);
+        return;
+      }
+      if (existing) {
+        this.scene.remove(existing);
+        existing.geometry.dispose();
+        (Array.isArray(existing.material) ? existing.material : [existing.material]).forEach((material) => material.dispose());
+      }
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: '#72b9d8', transparent: true, opacity: 0.9, depthTest: true }));
+      line.name = `scene-connection:${connection.id}`;
+      line.userData.connection = connection;
+      line.renderOrder = 2;
+      this.scene.add(line);
+      this.connectionLines.set(connection.id, line);
+    });
   }
 
   highlightCustomNode(objectId?: string, nodeId?: string): void {
@@ -817,6 +857,11 @@ export class SceneEngine {
     this.objects.forEach(({ group }) => group.traverse((object) => { if (object.name.startsWith('connection-port:')) {object.visible = enabled;} }));
     if (!enabled) {this.transform.detach();}
     else {this.selectMany(this.selectedIds, this.selectedId);}
+  }
+
+  /** Allows read-only equipment inspection without enabling transform controls. */
+  setOperationalSelectionEnabled(enabled: boolean): void {
+    this.operationalSelectionEnabled = enabled;
   }
 
   setActive(active: boolean): void {
@@ -1278,7 +1323,7 @@ export class SceneEngine {
   }
 
   private selectFromPointer(event: PointerEvent): void {
-    if (!this.editMode) {return;}
+    if (!this.editMode && !this.operationalSelectionEnabled) {return;}
     if (this.transformDragging || this.placement || this.areaSelectionEnabled || this.pipeToolActive || event.button !== 0) {return;}
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
