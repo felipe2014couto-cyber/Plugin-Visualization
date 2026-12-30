@@ -14,15 +14,34 @@ A Fase 5C evolui a Visão 3D em incrementos compiláveis. Toda comunicação ind
 - Valores iniciais são configuração/fallback; amostras ao vivo, qualidade e timestamps continuam transitórios e não são gravados como estado de processo.
 - Testes de migração, validação, independência entre instâncias e persistência através do editor.
 
-O campo `origin` também reconhece `pi`, `expression` e `runtime` para evolução compatível, mas a UI não os oferece nesta entrega. Selecionar/configurar esses recursos antes de existir o fluxo correspondente produziria uma configuração sem efeito.
+O campo `origin` também reconhece `pi`, `expression` e `runtime` para evolução compatível. A Fase 5C.2 oferece `pi` apenas junto de uma referência de tag validada; `expression` e `runtime` continuam reservados para incrementos posteriores.
+
+## Entrega 5C.2 — bindings PI para propriedades operacionais
+
+- Schema v8 mantém compatibilidade com documentos v1–v7. Vínculos PI armazenam somente a referência da fonte/tag e opções validadas; nunca credenciais, tokens, leituras atuais, timers ou estado de runtime.
+- O inspetor da Visão 3D reutiliza `PiPointSearch`, `createPiPointBinding`, `GrafanaDataAdapter` e `DataSubscriptionManager`. Seleção PI é aplicada junto com a tag, evitando persistir bindings incompletos.
+- Propriedades não vetoriais aceitam um vínculo. Vetores aceitam vínculos independentes X/Y/Z. A configuração é por instância e mantém o valor recebido em estado transitório.
+- Conversões implementadas: direta, linear, multiplicação, divisão, limitação e escala linear. `stateMap` permite mapear estados PI para booleanos, texto, enums, estados e cores válidos. Valores de tipo incompatível ou fora das restrições são sinalizados como `conversion-error`; não viram zero/normal.
+- Qualidade runtime distingue válido, incerto, qualidade desconhecida, bad quality, desatualizado, tag sem dado, indisponibilidade, acesso negado, timeout, rate limit, erro de conversão, fallback e valor inicial. Fallback e valor mantido não são reportados como medição PI válida. O resumo do objeto publicado exibe valor, unidade, qualidade, timestamp e estado.
+- A leitura automática fica suspensa em simulação. Online e histórico usam os leitores atuais. O histórico seleciona o ponto/estado mais próximo do instante solicitado pelo leitor existente; isto não implementa reprodução temporal.
+- `loadPiSamples` agrupa a consulta existente por chave de fonte + servidor/caminho + tag e distribui amostras aos campos dos vínculos. O deduplicador só vive durante uma chamada autorizada; não há cache global entre organizações/sessões. Cada instância mantém seu campo e valor próprios. A frequência por vínculo respeita 5, 10, 30 ou 60 segundos, além do polling já configurado. O SceneEngine não consulta PI por frame.
+- `DataSubscriptionManager` cancela/ignora resultados antigos ao trocar subscriptions e o componente publicado interrompe a subscription ao desmontar/trocar cena. O teste manual de um vínculo usa uma chamada isolada do mesmo adaptador.
+- PI permanece exclusivamente leitura: sem rotas diretas, escrita, controle de PLC, JavaScript de bindings, mudança de CSP ou alteração do roteador global.
+
+### Limites e homologação
+
+- O controle de atualização é por vínculo, e consultas equivalentes são deduplicadas dentro de cada lote. Não foi introduzido cache compartilhado entre sessões, organizações ou contextos de autorização.
+- A UI apresenta mapeamento e transformação escalar. Transformações aritméticas são pertinentes a números/vetores; booleanos, enums, cores, texto e estado devem usar mapeamento quando a tag não corresponder diretamente ao valor de destino.
+- Testes sintéticos cobrem 10, 50, 100 e 250 instâncias. Quando compartilham a mesma tag, o adaptador faz uma chamada ao leitor para uma tag única e distribui as amostras por campo. O caso de 250 tags distintas envia uma única chamada em lote. O harness tem guarda ampla de 5 s para processamento em memória; não mede latência de rede, memória real ou FPS de GPU.
+- A suíte com leitor simulado comprova conversões, qualidade, deduplicação, ciclo de vida e restauração serializada. Não comprova uma tag PI real ou permissões de uma conta no Grafana. Homologação real precisa de sessão autenticada e uma tag autorizada escolhida pela usuária.
+- Roteiro: criar uma propriedade numérica, selecionar “Tag PI”, pesquisar e escolher uma tag autorizada, testar a leitura, revisar valor/unidade/qualidade/timestamp, salvar e reabrir. Repetir com outra instância, testar Simulação e Online, e validar bad quality/falha/fallback. Não usar tags reais até haver autorização explícita.
 
 ## Próximos incrementos necessários
 
-1. **5C.2 — bindings de propriedade:** direcionar os bindings existentes a `operationalProperties`, reutilizar busca PI, agrupamento/cache/polling/cancelamento e qualidade já implementados, mantendo amostra atual separada do documento e fallback explicitamente identificado. Incluir testes com leitores simulados; sem carga contra PI industrial.
-2. **5C.3 — avaliador declarativo:** regras limitadas, comparações, AND/OR, transformação, prioridade, habilitação e saída visual transitória. Sem `eval`/`new Function`; regras recuperadas passam por validação.
-3. **5C.4 — animações e eventos:** reutilizar `SceneEngine` e o ciclo de vida atual, sem alterar geometria-base nem escrever a cada frame no documento. Incluir limpeza ao pausar/trocar cena.
-4. **5C.5 — HTML/CSS:** sanitizador HTML, bloqueio de handlers/scripts/URLs externas, CSS escopado, bindings por interpolação escapada e orçamento de conteúdo. JavaScript continua somente no QuickJS Worker allowlisted.
-5. **5C.6 — interface/homologação:** overlays, estados e limites visuais, diagnóstico, exemplos industriais simulados, acessibilidade e testes em Grafana autenticado. Indicadores não são alarmes certificados.
+1. **5C.3 — avaliador declarativo:** regras limitadas, comparações, AND/OR, transformação, prioridade, habilitação e saída visual transitória. Sem `eval`/`new Function`; regras recuperadas passam por validação.
+2. **5C.4 — animações e eventos:** reutilizar `SceneEngine` e o ciclo de vida atual, sem alterar geometria-base nem escrever a cada frame no documento. Incluir limpeza ao pausar/trocar cena.
+3. **5C.5 — HTML/CSS:** sanitizador HTML, bloqueio de handlers/scripts/URLs externas, CSS escopado, bindings por interpolação escapada e orçamento de conteúdo. JavaScript continua somente no QuickJS Worker allowlisted.
+4. **5C.6 — interface/homologação:** overlays, estados e limites visuais, diagnóstico, exemplos industriais simulados, acessibilidade e testes em Grafana autenticado. Indicadores não são alarmes certificados.
 
 ## Segurança e API
 
@@ -30,7 +49,7 @@ O código JavaScript salvo permanece inerte. Execução requer ação explícita
 
 ## Validação e homologação
 
-Para 5C.1, executar typecheck, testes focados e completos, lint, `check:scripts`, `go test ./...`, build e `validate-build.py verify`. Harness valida o contrato e o inspetor, mas não prova leitura PI real nem homologação operacional no Grafana. A usuária confirmou que abertura automática de dashboards 2D e 3D funciona no Grafana real; essa confirmação manual está registrada em `GRAFANA_OPERATIONAL_VIEW.md`. Nova homologação PI exige sessão autorizada e não deve compartilhar tokens ou senhas.
+Para 5C.2, executar typecheck, testes focados e completos, lint, `check:scripts`, `go test ./...`, build e `validate-build.py verify`. Harness valida o contrato e o inspetor, mas não prova leitura PI real nem homologação operacional no Grafana. A usuária confirmou que abertura automática de dashboards 2D e 3D funciona no Grafana real; essa confirmação manual está registrada em `GRAFANA_OPERATIONAL_VIEW.md`. Nova homologação PI exige sessão autorizada e não deve compartilhar tokens ou senhas.
 
 ## Exemplos
 

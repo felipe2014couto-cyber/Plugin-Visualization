@@ -6,7 +6,7 @@ import { DEFAULT_PROGRAMMING_DRAFT } from '../programming/ProgrammingDraft';
 import type { GraphicsQualityProfile } from '../engine/GraphicsQuality';
 import { SceneHistory } from '../scene/SceneHistory';
 import { descendantObjectIds, groupObjects, isObjectLocked, moveObjectsToLayer, normalizeSceneStructure, setGroupState, setLayerState, toggleObjectSelection, ungroupScene } from '../scene/SceneStructure';
-import { createDefaultScene, createEmptyScene, createSceneObject, DEFAULT_SCENE_ENVIRONMENT, type EquipmentType, type OperationalPropertyDocument, type OperationalPropertyType, type OperationalPropertyValue, type SceneBinding, type SceneBindingProperty, type SceneConnection, type SceneConnectionEndpoint, type SceneDocument, type SceneEnvironment, type SceneObjectDocument, type ScenePipeRoute, type SceneProgrammingDraft, type Vector3Value } from '../scene/SceneDocument';
+import { createDefaultScene, createEmptyScene, createSceneObject, DEFAULT_SCENE_ENVIRONMENT, type DataReadBinding, type EquipmentType, type OperationalPropertyDocument, type OperationalPropertyPiBinding, type OperationalPropertyType, type OperationalPropertyValue, type SceneBinding, type SceneBindingProperty, type SceneConnection, type SceneConnectionEndpoint, type SceneDocument, type SceneEnvironment, type SceneObjectDocument, type ScenePipeRoute, type SceneProgrammingDraft, type Vector3Value } from '../scene/SceneDocument';
 import { deserializeScene, serializeScene, validateSceneDocument } from '../scene/SceneSerializer';
 import { createMockSceneSamples } from '../data/MockDataProvider';
 import { PiPointSearch } from '../../pi/PiPointSearch';
@@ -14,6 +14,8 @@ import { createPiPointBinding } from '../../pi/piPointBinding';
 import type { PiPointSearchResult } from '../../pi/piDataSource';
 import { DataSubscriptionManager } from '../data/DataSubscriptionManager';
 import { valueToDisplayText } from '../data/DataNormalizer';
+import { getOperationalPropertyReadRequests, operationalPropertyRuntimeKey, operationalPropertyStatusLabel, updateOperationalPropertyRuntime, type OperationalPropertyRuntimeState } from '../data/OperationalPropertyRuntime';
+import { loadPiSamples } from '../data/GrafanaDataAdapter';
 import { EQUIPMENT_CATEGORIES, EQUIPMENT_REGISTRY, filterEquipmentDefinitions, type EquipmentCategory } from '../equipment/EquipmentRegistry';
 import { createSceneExample, SCENE_EXAMPLES, type SceneExampleId } from '../scene/SceneExamples';
 import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
@@ -209,6 +211,24 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const [simulation, setSimulation] = useState({ playing: true, speed: 1, temperature: 840, failed: false, level: 50, flowRate: 20, valveOpening: 40, pistonExtension: 0.45, fanSpeed: 0.8, pressure: 6, bridgePosition: 0, trolleyPosition: 0, hookHeight: 0.5, loadWeight: 0, signalState: 'green', badQuality: false, disconnected: false });
   const dataMode = scene.dataMode ?? 'simulation';
   const [onlineSamples, setOnlineSamples] = useState<Record<string, ReturnType<typeof createMockSceneSamples>[string]>>({});
+  const onlineSamplesRef = useRef<Record<string, ReturnType<typeof createMockSceneSamples>[string]>>({});
+  const [operationalRuntime, setOperationalRuntime] = useState<OperationalPropertyRuntimeState>({});
+  const [selectedOperationalPropertyId, setSelectedOperationalPropertyId] = useState('');
+  const [operationalVectorAxis, setOperationalVectorAxis] = useState<'x' | 'y' | 'z'>('x');
+  const [operationalOperation, setOperationalOperation] = useState<OperationalPropertyPiBinding['operation']>('linear');
+  const [operationalFactor, setOperationalFactor] = useState(1);
+  const [operationalOffset, setOperationalOffset] = useState(0);
+  const [operationalInputMin, setOperationalInputMin] = useState('');
+  const [operationalInputMax, setOperationalInputMax] = useState('');
+  const [operationalOutputMin, setOperationalOutputMin] = useState('');
+  const [operationalOutputMax, setOperationalOutputMax] = useState('');
+  const [operationalDecimals, setOperationalDecimals] = useState(1);
+  const [operationalRefreshMs, setOperationalRefreshMs] = useState(10000);
+  const [operationalStaleMs, setOperationalStaleMs] = useState(60000);
+  const [operationalFailurePolicy, setOperationalFailurePolicy] = useState<OperationalPropertyPiBinding['failurePolicy']>('hold-last');
+  const [operationalFallbackDraft, setOperationalFallbackDraft] = useState('');
+  const [operationalStateMapText, setOperationalStateMapText] = useState('{}');
+  const [operationalTestResult, setOperationalTestResult] = useState<Record<string, { status: string; value: string; timestamp: string; quality: string }>>({});
   const [dataError, setDataError] = useState('');
   const [bindingProperty, setBindingProperty] = useState<SceneBindingProperty>('rotationSpeed');
   const [bindingOperation, setBindingOperation] = useState<NonNullable<SceneBinding['operation']>>('linear');
@@ -289,6 +309,34 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const [transformDrafts, setTransformDrafts] = useState<Record<string, string>>({});
   const clipboardRef = useRef<{ scene: SceneDocument; ids: string[] }>();
   const selected = scene.objects.find((object) => object.id === selectedId);
+  const selectedOperationalProperty = selected?.operationalProperties?.find((property) => property.id === selectedOperationalPropertyId);
+  const selectedOperationalBinding = selectedOperationalProperty?.type === 'vector'
+    ? selectedOperationalProperty.vectorBindings?.[operationalVectorAxis]
+    : selectedOperationalProperty?.binding;
+  useEffect(() => {
+    if (!selectedOperationalProperty) {return;}
+    const binding = selectedOperationalBinding;
+    setOperationalOperation(binding?.operation ?? 'linear');
+    setOperationalFactor(binding?.factor ?? 1);
+    setOperationalOffset(binding?.offset ?? 0);
+    setOperationalInputMin(binding?.inputMinimum === undefined ? '' : String(binding.inputMinimum));
+    setOperationalInputMax(binding?.inputMaximum === undefined ? '' : String(binding.inputMaximum));
+    setOperationalOutputMin(binding?.outputMinimum === undefined ? '' : String(binding.outputMinimum));
+    setOperationalOutputMax(binding?.outputMaximum === undefined ? '' : String(binding.outputMaximum));
+    setOperationalDecimals(binding?.decimals ?? 1);
+    setOperationalRefreshMs(binding?.refreshIntervalMs ?? 10_000);
+    setOperationalStaleMs(binding?.staleAfterMs ?? 60_000);
+    setOperationalFailurePolicy(binding?.failurePolicy ?? 'hold-last');
+    setOperationalFallbackDraft(String(binding?.fallback ?? (selectedOperationalProperty.type === 'vector' ? (selectedOperationalProperty.initialValue as Vector3Value)[operationalVectorAxis] : selectedOperationalProperty.initialValue)));
+    setOperationalStateMapText(JSON.stringify(binding?.stateMap ?? {}, null, 2));
+  }, [selectedOperationalProperty, selectedOperationalBinding, operationalVectorAxis]);
+  const selectedOperationalProperties = selected?.operationalProperties;
+  useEffect(() => {
+    if (!selectedOperationalProperties) {return;}
+    if (selectedOperationalPropertyId && selectedOperationalProperties.some((property) => property.id === selectedOperationalPropertyId)) {return;}
+    const next = selectedOperationalProperties.find((property) => property.origin === 'pi')?.id ?? '';
+    setSelectedOperationalPropertyId(next);
+  }, [selectedOperationalProperties, selectedOperationalPropertyId]);
   const selectedCustomNode = selected?.customModel?.nodes.find((node) => node.id === selectedCustomNodeId);
   const selectedObjects = scene.objects.filter((object) => selectedIds.includes(object.id));
   const selectionHasPorts = selectedObjects.some((object) => getSceneObjectPorts(object).length > 0);
@@ -317,7 +365,9 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   }, [snapEnabled, positionStep, rotationStep, scaleStep, transformSpace, areaSelectionMode, portSnapEnabled, portSnapRadius, leftPanelWidth, rightPanelWidth]);
   const samples = useMemo(() => createMockSceneSamples(scene.objects, { ...simulation, timeSeconds: Date.now() / 1000, lineSpeed: simulation.speed * 42 }), [simulation, scene.objects]);
   const sceneBindings = useMemo(() => scene.objects.flatMap((object) => object.bindings), [scene.objects]);
-  const bindingSignature = useMemo(() => JSON.stringify(sceneBindings), [sceneBindings]);
+  const operationalReadRequests = useMemo(() => getOperationalPropertyReadRequests(scene.objects), [scene.objects]);
+  const readBindings = useMemo<DataReadBinding[]>(() => [...sceneBindings, ...operationalReadRequests], [sceneBindings, operationalReadRequests]);
+  const bindingSignature = useMemo(() => JSON.stringify(readBindings), [readBindings]);
   const objectSignature = useMemo(() => scene.objects.map((object) => object.id).join('|'), [scene.objects]);
   const connectionSignature = JSON.stringify(scene.connections ?? []);
   const displayedSamples = dataMode === 'simulation' ? Object.values(samples) : Object.values(onlineSamples);
@@ -326,16 +376,30 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const invalidSampleCount = displayedSamples.filter((sample) => sample.updateState === 'error' || sample.updateState === 'no-data' || sample.quality === 'bad').length;
   const staleSampleCount = displayedSamples.filter((sample) => sample.updateState === 'stale').length;
   const lastSampleUpdate = displayedSamples.map((sample) => sample.queriedAt).filter((value): value is string => Boolean(value)).sort().slice(-1)[0];
+  const uniqueReadTags = new Set(readBindings.filter((binding) => binding.source).map((binding) => `${binding.source?.dataSourceUid}\u0000${binding.source?.serverPath}\u0000${binding.source?.pointName}`)).size;
+  const uniqueOperationalTags = new Set(operationalReadRequests.map((request) => `${request.source?.dataSourceUid}\u0000${request.source?.serverPath}\u0000${request.source?.pointName}`)).size;
+  const operationalStatuses = Object.values(operationalRuntime);
+  const operationalBadCount = operationalStatuses.filter((item) => item.status === 'bad-quality').length;
+  const operationalStaleCount = operationalStatuses.filter((item) => item.status === 'stale').length;
+  const operationalConversionErrors = operationalStatuses.filter((item) => item.status === 'conversion-error').length;
+
+  useEffect(() => {
+    const liveKeys = new Set(scene.objects.flatMap((object) => (object.operationalProperties ?? []).map((property) => operationalPropertyRuntimeKey(object.id, property.id))));
+    setOperationalRuntime((current) => Object.fromEntries(Object.entries(current).filter(([key]) => liveKeys.has(key))));
+  }, [scene.objects]);
 
   useEffect(() => {
     subscriptionRef.current.stop();
+    onlineSamplesRef.current = {};
+    setOnlineSamples({});
+    setOperationalRuntime(updateOperationalPropertyRuntime(sceneRef.current.objects, dataMode, {}));
     if (!active) {return undefined;}
     setDataError('');
     if (dataMode === 'simulation') {
       setOnlineSamples({});
       return undefined;
     }
-    const bindings = JSON.parse(bindingSignature) as SceneBinding[];
+    const bindings = JSON.parse(bindingSignature) as DataReadBinding[];
     if (!bindings.some((binding) => binding.source)) {
       setOnlineSamples({});
       setDataError('Nenhuma tag vinculada. Pesquise e vincule uma tag no inspetor.');
@@ -343,8 +407,21 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     }
     const historical = Date.parse(historicalAt);
     return subscriptionRef.current.subscribe(bindings, dataMode, scene.pollingIntervalMs ?? 10_000,
-      (next) => { setDataError(''); setOnlineSamples((current) => ({ ...current, ...next })); },
-      (error) => { setDataError(error.message || 'Falha ao consultar o Data Source.'); setOnlineSamples({}); },
+      (next) => {
+        setDataError('');
+        const merged = { ...onlineSamplesRef.current, ...next };
+        onlineSamplesRef.current = merged;
+        setOnlineSamples(merged);
+        setOperationalRuntime((current) => updateOperationalPropertyRuntime(sceneRef.current.objects, dataMode, merged, current));
+      },
+      (error) => {
+        const failedAt = new Date().toISOString();
+        const failed = Object.fromEntries(bindings.filter((binding) => binding.source).map((binding) => [binding.field, { id: binding.field, value: null, valueType: 'null' as const, timestamp: null, queriedAt: failedAt, quality: 'unknown' as const, updateState: 'error' as const, source: 'pi' as const, error: error.message }]));
+        onlineSamplesRef.current = { ...onlineSamplesRef.current, ...failed };
+        setOnlineSamples(onlineSamplesRef.current);
+        setOperationalRuntime((current) => updateOperationalPropertyRuntime(sceneRef.current.objects, dataMode, onlineSamplesRef.current, current));
+        setDataError(error.message || 'Falha ao consultar o Data Source.');
+      },
       dataMode === 'historical' ? { at: Number.isFinite(historical) ? historical : Date.now() } : undefined);
   }, [active, bindingSignature, dataMode, historicalAt, scene.pollingIntervalMs]);
 
@@ -1090,6 +1167,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     while (properties.some((property) => property.id === `property-${suffix}`)) {suffix += 1;}
     const property: OperationalPropertyDocument = { id: `property-${suffix}`, name: 'Nova propriedade', description: '', type: 'number', initialValue: 0, origin: 'fixed' };
     updateSelected({ operationalProperties: [...properties, property] });
+    setSelectedOperationalPropertyId(property.id);
   };
   const patchOperationalProperty = (id: string, patch: Partial<OperationalPropertyDocument>) => {
     if (!selected) {return;}
@@ -1098,6 +1176,134 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const removeOperationalProperty = (id: string) => {
     if (!selected) {return;}
     updateSelected({ operationalProperties: (selected.operationalProperties ?? []).filter((property) => property.id !== id) });
+  };
+  const saveOperationalBindingOptions = () => {
+    if (!selectedOperationalProperty || !selectedOperationalBinding) {return;}
+    let stateMap: OperationalPropertyPiBinding['stateMap'];
+    try {stateMap = parseOperationalStateMap();} catch (error) {setMessage(error instanceof Error ? error.message : 'Mapa inválido.'); return;}
+    if (operationalOperation === 'divide' && operationalFactor === 0) {setMessage('O divisor deve ser diferente de zero.'); return;}
+    const rangeValues = [operationalInputMin, operationalInputMax, operationalOutputMin, operationalOutputMax];
+    if (operationalOperation === 'scale' && rangeValues.some((value) => value === '' || !Number.isFinite(Number(value)))) {setMessage('A escala requer limites de entrada e saída finitos.'); return;}
+    if ((operationalInputMin !== '' && operationalInputMax !== '' && Number(operationalInputMin) >= Number(operationalInputMax)) || (operationalOutputMin !== '' && operationalOutputMax !== '' && Number(operationalOutputMin) > Number(operationalOutputMax))) {setMessage('As faixas de conversão são inválidas.'); return;}
+    let fallback: number | string | boolean;
+    try {fallback = parseOperationalFallback(selectedOperationalProperty);} catch (error) {setMessage(error instanceof Error ? error.message : 'Valor alternativo inválido.'); return;}
+    const patch: Partial<OperationalPropertyPiBinding> = {
+      operation: operationalOperation, factor: operationalFactor, offset: operationalOffset, decimals: operationalDecimals,
+      refreshIntervalMs: operationalRefreshMs, staleAfterMs: operationalStaleMs, failurePolicy: operationalFailurePolicy,
+      fallback,
+      ...(operationalInputMin !== '' ? { inputMinimum: Number(operationalInputMin) } : { inputMinimum: undefined }),
+      ...(operationalInputMax !== '' ? { inputMaximum: Number(operationalInputMax) } : { inputMaximum: undefined }),
+      ...(operationalOutputMin !== '' ? { outputMinimum: Number(operationalOutputMin) } : { outputMinimum: undefined }),
+      ...(operationalOutputMax !== '' ? { outputMaximum: Number(operationalOutputMax) } : { outputMaximum: undefined }),
+      stateMap: stateMap && Object.keys(stateMap).length ? stateMap : undefined,
+    };
+    updateSelectedOperationalPiBinding(patch);
+    setMessage(`Conversão e qualidade de ${selectedOperationalProperty.name} atualizadas.`);
+  };
+  const parseOperationalStateMap = () => {
+    let parsed: unknown;
+    try {parsed = JSON.parse(operationalStateMapText);} catch {throw new Error('Mapa de estados precisa conter JSON válido.');}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length > 100) {throw new Error('Mapa de estados inválido; use até 100 associações.');}
+    if (!Object.entries(parsed).every(([key, value]) => key.length <= 120 && ['string', 'number', 'boolean'].includes(typeof value) && (typeof value !== 'number' || Number.isFinite(value)))) {throw new Error('Mapa aceita apenas valores finitos, texto e booleanos.');}
+    return parsed as OperationalPropertyPiBinding['stateMap'];
+  };
+  const parseOperationalFallback = (property: OperationalPropertyDocument): number | string | boolean => {
+    const value = operationalFallbackDraft;
+    if (property.type === 'number' || property.type === 'vector') {
+      const number = Number(value);
+      if (!Number.isFinite(number)) {throw new Error('Valor alternativo precisa ser um número finito.');}
+      return number;
+    }
+    if (property.type === 'boolean') {
+      if (value !== 'true' && value !== 'false') {throw new Error('Valor alternativo booleano deve ser true ou false.');}
+      return value === 'true';
+    }
+    if (property.type === 'color' && !/^#[0-9a-f]{6}$/i.test(value)) {throw new Error('Cor alternativa inválida.');}
+    if (property.type === 'enum' && !property.options?.includes(value)) {throw new Error('Valor alternativo precisa corresponder a uma opção da enumeração.');}
+    if (property.type === 'state' && value.length > 120) {throw new Error('Estado alternativo excede 120 caracteres.');}
+    if (value.length > 500) {throw new Error('Texto alternativo excede 500 caracteres.');}
+    return value;
+  };
+  const bindOperationalPiPoint = (point: PiPointSearchResult) => {
+    if (!selected) {return;}
+    const property = selected.operationalProperties?.find((item) => item.id === selectedOperationalPropertyId);
+    if (!property) {setMessage('Selecione uma propriedade operacional.'); return;}
+    if (property.type === 'vector' && !['x', 'y', 'z'].includes(operationalVectorAxis)) {return;}
+    const source = createPiPointBinding({ dataSourceUid: point.dataSourceUid, name: point.name, path: point.path, webId: point.webId, pointType: point.pointType });
+    if (!source) {setMessage('A tag selecionada não possui identidade PI válida para consulta.'); return;}
+    let stateMap: OperationalPropertyPiBinding['stateMap'];
+    try {stateMap = parseOperationalStateMap();} catch (error) {setMessage(error instanceof Error ? error.message : 'Mapa de estados inválido.'); return;}
+    let fallback: number | string | boolean;
+    try {fallback = parseOperationalFallback(property);} catch (error) {setMessage(error instanceof Error ? error.message : 'Valor alternativo inválido.'); return;}
+    const binding: OperationalPropertyPiBinding = {
+      source: { ...source, ...(point.engineeringUnit ? { engineeringUnit: point.engineeringUnit } : {}), ...(point.description ? { description: point.description } : {}) },
+      operation: operationalOperation, factor: operationalFactor, offset: operationalOffset,
+      staleAfterMs: operationalStaleMs, refreshIntervalMs: operationalRefreshMs,
+      failurePolicy: operationalFailurePolicy, fallback,
+      ...(operationalInputMin !== '' ? { inputMinimum: Number(operationalInputMin) } : {}),
+      ...(operationalInputMax !== '' ? { inputMaximum: Number(operationalInputMax) } : {}),
+      ...(operationalOutputMin !== '' ? { outputMinimum: Number(operationalOutputMin) } : {}),
+      ...(operationalOutputMax !== '' ? { outputMaximum: Number(operationalOutputMax) } : {}),
+      ...(operationalOperation === 'scale' ? { inputMinimum: Number(operationalInputMin), inputMaximum: Number(operationalInputMax), outputMinimum: Number(operationalOutputMin), outputMaximum: Number(operationalOutputMax) } : {}),
+      ...(operationalDecimals !== undefined ? { decimals: operationalDecimals } : {}),
+      ...(stateMap && Object.keys(stateMap).length ? { stateMap } : {}),
+    };
+    if (operationalOperation === 'scale' && [operationalInputMin, operationalInputMax, operationalOutputMin, operationalOutputMax].some((value) => value === '' || !Number.isFinite(Number(value)))) {setMessage('A escala linear requer limites de entrada e saída finitos.'); return;}
+    if ((operationalInputMin !== '' && operationalInputMax !== '' && Number(operationalInputMin) >= Number(operationalInputMax)) || (operationalOutputMin !== '' && operationalOutputMax !== '' && Number(operationalOutputMin) > Number(operationalOutputMax))) {setMessage('As faixas de conversão são inválidas.'); return;}
+    if (operationalOperation === 'divide' && operationalFactor === 0) {setMessage('O divisor deve ser diferente de zero.'); return;}
+    const nextProperties = (selected.operationalProperties ?? []).map((item) => {
+      if (item.id !== property.id) {return item;}
+      if (item.type === 'vector') {return { ...item, origin: 'pi' as const, vectorBindings: { ...item.vectorBindings, [operationalVectorAxis]: binding } };}
+      return { ...item, origin: 'pi' as const, binding, vectorBindings: undefined };
+    });
+    updateSelected({ operationalProperties: nextProperties });
+    setDataError('');
+    setMessage(`Tag ${point.name} vinculada à propriedade ${property.name}.`);
+  };
+  const updateOperationalPiBinding = (propertyId: string, axis: 'value' | 'x' | 'y' | 'z', patch: Partial<OperationalPropertyPiBinding>) => {
+    if (!selected) {return;}
+    updateSelected({ operationalProperties: (selected.operationalProperties ?? []).map((property) => {
+      if (property.id !== propertyId) {return property;}
+      if (property.type === 'vector' && axis !== 'value') {const current = property.vectorBindings?.[axis]; return current ? { ...property, vectorBindings: { ...property.vectorBindings, [axis]: { ...current, ...patch } } } : property;}
+      return property.binding ? { ...property, binding: { ...property.binding, ...patch } } : property;
+    }) });
+  };
+  const updateSelectedOperationalPiBinding = (patch: Partial<OperationalPropertyPiBinding>) => {
+    if (selectedOperationalProperty) {updateOperationalPiBinding(selectedOperationalProperty.id, selectedOperationalProperty.type === 'vector' ? operationalVectorAxis : 'value', patch);}
+  };
+  const removeOperationalPiBinding = (propertyId: string, axis: 'value' | 'x' | 'y' | 'z') => {
+    if (!selected) {return;}
+    updateSelected({ operationalProperties: (selected.operationalProperties ?? []).map((property) => {
+      if (property.id !== propertyId) {return property;}
+      if (property.type === 'vector' && axis !== 'value') {
+        const vectorBindings = { ...property.vectorBindings };
+        delete vectorBindings[axis];
+        return Object.keys(vectorBindings).length ? { ...property, vectorBindings } : { ...property, origin: 'fixed' as const, vectorBindings: undefined };
+      }
+      return { ...property, origin: 'fixed' as const, binding: undefined };
+    }) });
+    setOperationalRuntime((current) => {const next = { ...current }; delete next[operationalPropertyRuntimeKey(selected.id, propertyId)]; return next;});
+  };
+  const testOperationalPiBinding = async (propertyId: string, axis: 'value' | 'x' | 'y' | 'z') => {
+    if (!selected) {return;}
+    const property = selected.operationalProperties?.find((item) => item.id === propertyId);
+    const binding = property?.type === 'vector' && axis !== 'value' ? property.vectorBindings?.[axis] : property?.binding;
+    if (!property || !binding) {return;}
+    const request = getOperationalPropertyReadRequests([selected]).find((candidate) => candidate.propertyId === propertyId && (candidate.axis ?? 'value') === axis);
+    if (!request) {return;}
+    const testField = `test-${selected.id}-${propertyId}-${axis}`;
+    try {
+      const sample = (await loadPiSamples([{ ...request, field: testField }], 'online'))[testField];
+      const next = updateOperationalPropertyRuntime([selected], 'online', { [request.field]: sample })[operationalPropertyRuntimeKey(selected.id, propertyId)];
+      const result = { status: next?.status ?? 'waiting', value: String(next?.value ?? property.initialValue), timestamp: next?.timestamp ?? 'Sem timestamp', quality: sample?.quality ?? 'unknown' };
+      setOperationalTestResult((current) => ({ ...current, [testField]: result }));
+      setMessage(`Teste de leitura concluído: ${result.status}.`);
+    } catch (error) {
+      const messageText = error instanceof Error ? error.message : String(error);
+      const status = /401|403|unauthori[sz]ed|forbidden/i.test(messageText) ? 'access-denied' : /429|rate limit/i.test(messageText) ? 'rate-limited' : /timeout/i.test(messageText) ? 'timeout' : 'no-communication';
+      setOperationalTestResult((current) => ({ ...current, [testField]: { status, value: String(property.initialValue), timestamp: 'Sem timestamp', quality: 'unknown' } }));
+      setMessage(`Teste de leitura PI: ${status}.`);
+    }
   };
   const changeOperationalPropertyType = (property: OperationalPropertyDocument, type: OperationalPropertyType) => {
     const initialValue: OperationalPropertyValue = type === 'number' ? 0 : type === 'boolean' ? false : type === 'color' ? '#4caf50' : type === 'vector' ? { x: 0, y: 0, z: 0 } : type === 'enum' ? 'Normal' : '';
@@ -1815,7 +2021,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
         </div></details>}
         <button type="button" style={ui.iconButton} aria-expanded={showDiagnostics} aria-label="Diagnóstico" title="Diagnóstico" onClick={() => setShowDiagnostics((current) => !current)}>◌</button>
       </div>
-      {showDiagnostics && <section aria-label="Diagnóstico da Visão 3D" style={{ padding: 10, borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#101a22' : '#fff' }}><div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}><strong>Renderer:</strong> {metrics.renderer ?? 'detectando'} <span>Perfil: {qualityProfile}</span><span>Objetos visíveis: {metrics.visibleObjectCount ?? 0}/{metrics.objectCount}</span><span>FPS {metrics.fps}</span><span>Frame {metrics.frameTimeMs.toFixed(1)} ms</span><span>Bindings {sceneBindings.length} · Válidos {validSampleCount} · Desconhecidos {unknownQualityCount} · Inválidos {invalidSampleCount} · Desatualizados {staleSampleCount}</span><span>Origem {dataMode === 'simulation' ? 'fictícia' : 'PI/Grafana'} · Atualização {lastSampleUpdate ? new Date(lastSampleUpdate).toLocaleTimeString() : '—'}</span><span>Draw calls {metrics.drawCalls}</span><span>Triângulos {metrics.triangles}</span><span>Geometrias {metrics.geometries}</span><span>Materiais {metrics.materials}</span>{metrics.heapBytes !== undefined && <span>Heap {(metrics.heapBytes / 1048576).toFixed(1)} MiB</span>}{metrics.firstRenderMs !== undefined && <span>Primeiro frame {metrics.firstRenderMs.toFixed(0)} ms</span>}<button type="button" style={ui.button} onClick={() => void copyDiagnostics()}>Copiar relatório sanitizado</button></div><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 140, overflow: 'auto', marginBottom: 0 }}>{JSON.stringify({ metrics, profile: qualityProfile }, null, 2)}</pre></section>}
+      {showDiagnostics && <section aria-label="Diagnóstico da Visão 3D" style={{ padding: 10, borderBottom: `1px solid ${dark ? '#30414f' : '#c9d4dc'}`, background: dark ? '#101a22' : '#fff' }}><div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}><strong>Renderer:</strong> {metrics.renderer ?? 'detectando'} <span>Perfil: {qualityProfile}</span><span>Objetos visíveis: {metrics.visibleObjectCount ?? 0}/{metrics.objectCount}</span><span>FPS {metrics.fps}</span><span>Frame {metrics.frameTimeMs.toFixed(1)} ms</span><span>Bindings 3D {sceneBindings.length} · propriedades PI {operationalReadRequests.length} · tags únicas {uniqueReadTags} · Válidos {validSampleCount} · Desconhecidos {unknownQualityCount} · Inválidos {invalidSampleCount} · Bad quality {operationalBadCount} · Desatualizados {staleSampleCount + operationalStaleCount} · conversão inválida {operationalConversionErrors}</span><span>Origem {dataMode === 'simulation' ? 'fictícia' : 'PI/Grafana'} · Atualização {lastSampleUpdate ? new Date(lastSampleUpdate).toLocaleTimeString() : '—'}</span><span>Draw calls {metrics.drawCalls}</span><span>Triângulos {metrics.triangles}</span><span>Geometrias {metrics.geometries}</span><span>Materiais {metrics.materials}</span>{metrics.heapBytes !== undefined && <span>Heap {(metrics.heapBytes / 1048576).toFixed(1)} MiB</span>}{metrics.firstRenderMs !== undefined && <span>Primeiro frame {metrics.firstRenderMs.toFixed(0)} ms</span>}<button type="button" style={ui.button} onClick={() => void copyDiagnostics()}>Copiar relatório sanitizado</button></div><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 140, overflow: 'auto', marginBottom: 0 }}>{JSON.stringify({ metrics, profile: qualityProfile, operationalBindings: { requests: operationalReadRequests.length, uniquePropertyTags: uniqueOperationalTags, uniqueReadTags, badQuality: operationalBadCount, stale: operationalStaleCount, conversionErrors: operationalConversionErrors } }, null, 2)}</pre></section>}
       <div style={ui.body}>
         <aside style={{ ...ui.panel, gridColumn: !compact && editMode ? '1' : undefined, position: compact ? 'absolute' : 'relative', top: compact ? 0 : undefined, bottom: compact ? 0 : undefined, left: 0, zIndex: 3, width: compact ? 'min(220px, 75vw)' : leftPanelWidth, display: editMode && !leftCollapsed && (!compact || showLibraryPanel) ? 'block' : 'none' }} aria-label="Biblioteca e hierarquia">
           <h2 style={{ ...ui.title, display: 'flex', alignItems: 'center' }}><span style={{ flex: 1 }}>{leftPanelTab === 'library' ? 'Biblioteca' : leftPanelTab === 'scene' ? 'Cena' : 'Camadas'}</span>{!compact && <><button type="button" style={ui.button} title="Restaurar largura padrão" aria-label="Restaurar largura do painel esquerdo" onClick={() => setLeftPanelWidth(250)}>↔</button><button type="button" style={ui.button} aria-label="Recolher painel esquerdo" onClick={() => setLeftCollapsed(true)}>‹</button></>}</h2>
@@ -2018,7 +2224,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
                 <label style={ui.field}>Nome<input aria-label={`Nome da propriedade ${property.id}`} style={ui.input} maxLength={120} value={property.name} onChange={(event) => patchOperationalProperty(property.id, { name: event.currentTarget.value.trim() ? event.currentTarget.value : property.id })} /></label>
                 <label style={ui.field}>Tipo<select aria-label={`Tipo da propriedade ${property.id}`} style={ui.input} value={property.type} onChange={(event) => changeOperationalPropertyType(property, event.currentTarget.value as OperationalPropertyType)}>{[['number','Número'],['text','Texto'],['boolean','Booleano'],['color','Cor'],['enum','Enumeração'],['vector','Vetor'],['state','Estado operacional']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 <label style={ui.field}>Descrição<input style={ui.input} maxLength={500} value={property.description} onChange={(event) => patchOperationalProperty(property.id, { description: event.currentTarget.value })} /></label>
-                <label style={ui.field}>Origem<select aria-label={`Origem da propriedade ${property.id}`} style={ui.input} value={property.origin} onChange={(event) => patchOperationalProperty(property.id, { origin: event.currentTarget.value as OperationalPropertyDocument['origin'] })}><option value="fixed">Fixo</option><option value="simulation">Simulação</option><option value="pi" disabled>Tag PI · próximo incremento</option><option value="expression" disabled>Expressão · próximo incremento</option><option value="runtime" disabled>Runtime isolado · próximo incremento</option></select></label>
+                <label style={ui.field}>Origem<select aria-label={`Origem da propriedade ${property.id}`} style={ui.input} value={property.origin === 'fixed' && selectedOperationalPropertyId === property.id ? 'pi' : property.origin} onChange={(event) => {const origin = event.currentTarget.value as OperationalPropertyDocument['origin']; if (origin === 'pi') {setSelectedOperationalPropertyId(property.id); return;} patchOperationalProperty(property.id, { origin, binding: undefined, vectorBindings: undefined }); if (selectedOperationalPropertyId === property.id) {setSelectedOperationalPropertyId('');}}}><option value="fixed">Fixo</option><option value="simulation">Simulação</option><option value="pi">Tag PI · somente leitura</option><option value="expression" disabled>Expressão · futura</option><option value="runtime" disabled>Runtime isolado · futuro</option></select></label>
                 {property.type === 'number' && <><label style={ui.field}>Valor inicial<input aria-label={`Valor inicial ${property.name}`} type="number" step="any" style={ui.input} value={property.initialValue as number} onChange={(event) => {const initialValue = Number(event.currentTarget.value); if (Number.isFinite(initialValue)) {patchOperationalProperty(property.id, { initialValue });}}} /></label><div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}><label style={ui.field}>Mínimo<input aria-label={`Mínimo ${property.name}`} type="number" step="any" style={ui.input} value={property.minimum ?? ''} onChange={(event) => {const minimum = event.currentTarget.value === '' ? undefined : Number(event.currentTarget.value); if (minimum === undefined || Number.isFinite(minimum)) {patchOperationalProperty(property.id, { minimum, ...(minimum !== undefined && property.maximum !== undefined && minimum > property.maximum ? { maximum: minimum } : {}), ...(minimum !== undefined && (property.initialValue as number) < minimum ? { initialValue: minimum } : {}) });}}} /></label><label style={ui.field}>Máximo<input aria-label={`Máximo ${property.name}`} type="number" step="any" style={ui.input} value={property.maximum ?? ''} onChange={(event) => {const maximum = event.currentTarget.value === '' ? undefined : Number(event.currentTarget.value); if (maximum === undefined || Number.isFinite(maximum)) {patchOperationalProperty(property.id, { maximum, ...(maximum !== undefined && property.minimum !== undefined && maximum < property.minimum ? { minimum: maximum } : {}), ...(maximum !== undefined && (property.initialValue as number) > maximum ? { initialValue: maximum } : {}) });}}} /></label></div></>}
                 {property.type === 'boolean' && <label style={ui.rowButton}><input type="checkbox" checked={property.initialValue as boolean} onChange={(event) => patchOperationalProperty(property.id, { initialValue: event.currentTarget.checked })} /> Valor inicial</label>}
                 {property.type === 'color' && <label style={ui.field}>Valor inicial<input aria-label={`Cor inicial ${property.name}`} type="color" style={ui.input} value={property.initialValue as string} onChange={(event) => patchOperationalProperty(property.id, { initialValue: event.currentTarget.value })} /></label>}
@@ -2026,6 +2232,21 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
                 {property.type === 'enum' && <><label style={ui.field}>Opções · uma por linha<textarea aria-label={`Opções ${property.name}`} style={{ ...ui.input, minHeight: 60 }} value={(property.options ?? []).join('\n')} onChange={(event) => {const parsedOptions = [...new Set(event.currentTarget.value.split('\n').map((item) => item.trim()).filter(Boolean))].slice(0, 100); const options = parsedOptions.length ? parsedOptions : property.options ?? ['Normal']; patchOperationalProperty(property.id, { options, initialValue: options.includes(property.initialValue as string) ? property.initialValue : options[0] });}} /></label><label style={ui.field}>Valor inicial<select style={ui.input} value={property.initialValue as string} onChange={(event) => patchOperationalProperty(property.id, { initialValue: event.currentTarget.value })}>{(property.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}</select></label></>}
                 {property.type === 'vector' && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 5 }}>{(['x','y','z'] as const).map((axis) => <label key={axis} style={ui.field}>{axis.toUpperCase()}<input aria-label={`${property.name} ${axis}`} type="number" step="any" style={ui.input} value={(property.initialValue as Vector3Value)[axis]} onChange={(event) => {const number = Number(event.currentTarget.value); if (Number.isFinite(number)) {patchOperationalProperty(property.id, { initialValue: { ...(property.initialValue as Vector3Value), [axis]: number } });}}} /></label>)}</div>}
                 <label style={ui.field}>Unidade<input style={ui.input} maxLength={24} value={property.unit ?? ''} onChange={(event) => patchOperationalProperty(property.id, { unit: event.currentTarget.value || undefined })} /></label>
+                {(property.origin === 'pi' || selectedOperationalPropertyId === property.id) && <div style={{ borderTop: `1px solid ${dark ? '#354754' : '#d4dee4'}`, marginTop: 8, paddingTop: 8 }}>
+                  <strong>Estado atual</strong>{(() => {const runtime = operationalRuntime[operationalPropertyRuntimeKey(selected.id, property.id)]; return <div role="status" style={{ fontSize: 11, margin: '4px 0 8px' }}>{runtime ? `${typeof runtime.value === 'object' ? `X ${runtime.value.x}, Y ${runtime.value.y}, Z ${runtime.value.z}` : String(runtime.value)}${runtime.unit ? ` ${runtime.unit}` : ''} · ${operationalPropertyStatusLabel(runtime.status)} · qualidade ${runtime.quality} · ${runtime.timestamp ?? 'sem timestamp'}` : 'Aguardando leitura PI'}</div>;})()}
+                  {property.type === 'vector' && <label style={ui.field}>Eixo do vetor<select style={ui.input} value={operationalVectorAxis} onChange={(event) => {setOperationalVectorAxis(event.currentTarget.value as 'x'|'y'|'z'); setSelectedOperationalPropertyId(property.id);}}>{(['x','y','z'] as const).map((axis) => <option key={axis} value={axis}>{axis.toUpperCase()}</option>)}</select></label>}
+                  {property.type === 'vector' ? (['x','y','z'] as const).map((axis) => {const binding = property.vectorBindings?.[axis]; return binding && <div key={axis} style={{ fontSize: 11, marginBottom: 4 }}>{axis.toUpperCase()} ← {binding.source.pointName} · {binding.source.pointType ?? 'tipo não informado'} · {operationalRuntime[operationalPropertyRuntimeKey(selected.id, property.id)]?.status ?? 'aguardando'} <button type="button" style={ui.button} onClick={() => testOperationalPiBinding(property.id, axis)}>Testar</button><button type="button" style={ui.button} onClick={() => removeOperationalPiBinding(property.id, axis)}>Remover</button></div>;}) : property.binding && <div style={{ fontSize: 11, marginBottom: 6 }}>{property.binding.source.pointName} · {property.binding.source.pointType ?? 'tipo não informado'} · {property.binding.source.serverPath}{property.binding.source.engineeringUnit ? ` · ${property.binding.source.engineeringUnit}` : ''}{property.binding.source.description ? ` · ${property.binding.source.description}` : ''}<button type="button" style={ui.button} onClick={() => testOperationalPiBinding(property.id, 'value')}>Testar leitura</button><button type="button" style={ui.button} onClick={() => removeOperationalPiBinding(property.id, 'value')}>Remover vínculo</button>{operationalTestResult[`test-${selected.id}-${property.id}-value`] && <small style={{ display: 'block' }}>Teste: {operationalTestResult[`test-${selected.id}-${property.id}-value`].value} · {operationalTestResult[`test-${selected.id}-${property.id}-value`].status} · qualidade {operationalTestResult[`test-${selected.id}-${property.id}-value`].quality} · {operationalTestResult[`test-${selected.id}-${property.id}-value`].timestamp}</small>}</div>}
+                  {selectedOperationalPropertyId === property.id && <>
+                    <label style={ui.field}>Conversão<select style={ui.input} value={operationalOperation} onChange={(event) => setOperationalOperation(event.currentTarget.value as OperationalPropertyPiBinding['operation'])}><option value="direct">Direta</option><option value="linear">Fator e offset</option><option value="multiply">Multiplicar</option><option value="divide">Dividir</option><option value="clamp">Limitar</option><option value="scale">Escala linear</option><option value="map">Mapeamento de estados</option></select></label>
+                    {(operationalOperation === 'linear' || operationalOperation === 'multiply' || operationalOperation === 'divide') && <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}><label style={ui.field}>Fator<input type="number" step="any" style={ui.input} value={operationalFactor} onChange={(event) => setOperationalFactor(Number(event.currentTarget.value) || 0)} /></label><label style={ui.field}>Offset<input type="number" step="any" style={ui.input} value={operationalOffset} onChange={(event) => setOperationalOffset(Number(event.currentTarget.value) || 0)} /></label></div>}
+                    {(operationalOperation === 'scale' || operationalOperation === 'clamp') && <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>{([['Entrada mín.', operationalInputMin, setOperationalInputMin],['Entrada máx.', operationalInputMax, setOperationalInputMax],['Saída mín.', operationalOutputMin, setOperationalOutputMin],['Saída máx.', operationalOutputMax, setOperationalOutputMax]] as const).map(([label, value, setter]) => <label key={label} style={ui.field}>{label}<input type="number" step="any" style={ui.input} value={value} onChange={(event) => setter(event.currentTarget.value)} /></label>)}</div>}
+                    {(property.type === 'boolean' || property.type === 'enum' || property.type === 'state' || property.type === 'color' || operationalOperation === 'map') && <label style={ui.field}>Mapa PI → valor (JSON)<textarea style={{ ...ui.input, minHeight: 55 }} value={operationalStateMapText} onChange={(event) => setOperationalStateMapText(event.currentTarget.value)} placeholder={'{"0":"Parado","1":"Operando"}'} /></label>}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}><label style={ui.field}>Casas decimais<input type="number" min="0" max="8" style={ui.input} value={operationalDecimals} onChange={(event) => setOperationalDecimals(Math.max(0, Math.min(8, Number(event.currentTarget.value) || 0)))} /></label><label style={ui.field}>Atualizar (ms)<select style={ui.input} value={operationalRefreshMs} onChange={(event) => setOperationalRefreshMs(Number(event.currentTarget.value))}>{[5000,10000,30000,60000].map((ms) => <option key={ms} value={ms}>{ms}</option>)}</select></label><label style={ui.field}>Desatualizado após (ms)<input type="number" min="1000" max="3600000" style={ui.input} value={operationalStaleMs} onChange={(event) => setOperationalStaleMs(Math.max(1000, Math.min(3600000, Number(event.currentTarget.value) || 1000)))} /></label><label style={ui.field}>Falha<select style={ui.input} value={operationalFailurePolicy} onChange={(event) => setOperationalFailurePolicy(event.currentTarget.value as OperationalPropertyPiBinding['failurePolicy'])}><option value="hold-last">Manter último (marcar desatualizado)</option><option value="fallback">Usar valor alternativo</option><option value="initial">Voltar ao inicial</option></select></label><label style={ui.field}>Valor alternativo{property.type === 'boolean' ? <select style={ui.input} value={operationalFallbackDraft} onChange={(event) => setOperationalFallbackDraft(event.currentTarget.value)}><option value="false">false</option><option value="true">true</option></select> : property.type === 'enum' ? <select style={ui.input} value={operationalFallbackDraft} onChange={(event) => setOperationalFallbackDraft(event.currentTarget.value)}>{(property.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}</select> : <input type={property.type === 'number' || property.type === 'vector' ? 'number' : property.type === 'color' ? 'color' : 'text'} step="any" style={ui.input} value={operationalFallbackDraft} maxLength={500} onChange={(event) => setOperationalFallbackDraft(event.currentTarget.value)} />}</label></div>
+                    {selectedOperationalBinding && <button type="button" style={ui.button} onClick={saveOperationalBindingOptions}>Aplicar conversão e qualidade</button>}
+                    <p style={{ fontSize: 11 }}>Escolha a tag PI para criar ou substituir o vínculo desta propriedade{property.type === 'vector' ? ` (${operationalVectorAxis.toUpperCase()})` : ''}.</p>
+                    <PiPointSearch enabled={active} onSelect={bindOperationalPiPoint} />
+                  </>}
+                </div>}
                 <button type="button" aria-label={`Remover propriedade ${property.name}`} style={ui.button} onClick={() => removeOperationalProperty(property.id)}>Remover propriedade</button>
               </fieldset>)}
               <button type="button" style={ui.button} disabled={(selected.operationalProperties?.length ?? 0) >= 32} onClick={addOperationalProperty}>＋ Adicionar propriedade</button>

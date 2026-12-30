@@ -1,4 +1,4 @@
-import { createDefaultScene, createEmptyScene, createSceneObject } from '../scene/SceneDocument';
+import { createDefaultScene, createEmptyScene, createSceneObject, VISION3D_SCHEMA_VERSION } from '../scene/SceneDocument';
 import { deserializeScene, serializeScene, validateSceneDocument } from '../scene/SceneSerializer';
 
 describe('vision3d scene documents', () => {
@@ -26,7 +26,7 @@ describe('vision3d scene documents', () => {
     const current = createDefaultScene();
     const { dataMode: _dataMode, pollingIntervalMs: _polling, showLabels: _labels, historicalAt: _historicalAt, ...phaseOne } = current;
     const migrated = deserializeScene(JSON.stringify({ ...phaseOne, schemaVersion: 1 }));
-    expect(migrated.schemaVersion).toBe(7);
+    expect(migrated.schemaVersion).toBe(8);
     expect(migrated.dataMode).toBe('simulation');
     expect(migrated.objects).toEqual(current.objects);
   });
@@ -40,7 +40,7 @@ describe('vision3d scene documents', () => {
     current.connections = [{ id: 'connection-v2', from: { objectId: pump.id, portId: 'outlet' }, to: { objectId: pipe.id, portId: 'inlet' } }];
     const legacy = { ...current, schemaVersion: 2, groups: undefined, layers: undefined, objects: current.objects.map(({ layerId: _layer, ...object }) => object) };
     const migrated = deserializeScene(JSON.stringify(legacy));
-    expect(migrated.schemaVersion).toBe(7);
+    expect(migrated.schemaVersion).toBe(8);
     expect(migrated.connections).toEqual(current.connections);
     expect(migrated.layers).toEqual([{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }]);
     expect(migrated.objects.every((object) => object.layerId === 'layer-equipment')).toBe(true);
@@ -50,7 +50,7 @@ describe('vision3d scene documents', () => {
     const current = createEmptyScene();
     const { pipes: _pipes, workPlane: _plane, environment: _environment, cameraViews: _views, ...legacy } = current;
     const migrated = deserializeScene(JSON.stringify({ ...legacy, schemaVersion: 3 }));
-    expect(migrated.schemaVersion).toBe(7);
+    expect(migrated.schemaVersion).toBe(8);
     expect(migrated.objects).toEqual(current.objects);
     expect(migrated.pipes).toEqual([]);
     expect(migrated.workPlane).toEqual({ kind: 'horizontal', height: 0 });
@@ -77,7 +77,7 @@ describe('vision3d scene documents', () => {
     const current = createEmptyScene();
     const { programming: _programming, ...v4 } = current;
     const migrated = deserializeScene(JSON.stringify({ ...v4, schemaVersion: 4 }));
-    expect(migrated.schemaVersion).toBe(7);
+    expect(migrated.schemaVersion).toBe(8);
     expect(migrated.programming).toBeUndefined();
     const draft = { version: 1 as const, apiVersion: 1 as const, mode: 'javascript' as const, html: '', css: '', javascript: 'while (true) {}', declarative: '{"version":1,"commands":[]}' };
     const withDraft = { ...migrated, programming: draft };
@@ -91,7 +91,7 @@ describe('vision3d scene documents', () => {
     const right = createSceneObject('motor', 2); right.id = 'motor-right';
     const legacy = { ...scene, schemaVersion: 6, objects: [left, right] };
     const migrated = deserializeScene(JSON.stringify(legacy));
-    expect(migrated.schemaVersion).toBe(7);
+    expect(migrated.schemaVersion).toBe(8);
     expect(migrated.objects.every((object) => object.operationalProperties?.length === 0)).toBe(true);
 
     left.operationalProperties = [
@@ -106,6 +106,26 @@ describe('vision3d scene documents', () => {
     expect(validateSceneDocument({ ...stored, objects: [{ ...left, operationalProperties: [{ ...left.operationalProperties[0], initialValue: 999 }] }, right] })).toBe(false);
     expect(validateSceneDocument({ ...stored, objects: [{ ...left, operationalProperties: [{ ...left.operationalProperties[2], initialValue: 'Offline' }] }, right] })).toBe(false);
     expect(validateSceneDocument({ ...stored, objects: [{ ...left, operationalProperties: [{ ...left.operationalProperties[0], id: 'bad id' }] }, right] })).toBe(false);
+  });
+
+  it('migrates v7 and round-trips validated PI property bindings without runtime values', () => {
+    const scene = createEmptyScene();
+    const motor = createSceneObject('motor', 1);
+    motor.id = 'bound-motor';
+    motor.operationalProperties = [{ id: 'rpm', name: 'Velocidade', description: 'Rotação', type: 'number', initialValue: 0, unit: 'rpm', origin: 'pi', binding: {
+      source: { dataSourceUid: 'pi-ds', serverPath: 'PI-SERVER', pointName: 'MOTOR_RPM', pointType: 'Float32', engineeringUnit: 'rpm' },
+      operation: 'linear', factor: 2, offset: 1, outputMinimum: 0, outputMaximum: 3000,
+      decimals: 1, staleAfterMs: 60_000, refreshIntervalMs: 10_000, failurePolicy: 'hold-last',
+    } }];
+    const v7 = { ...scene, schemaVersion: 7, objects: [motor] };
+    const migrated = deserializeScene(JSON.stringify(v7));
+    expect(migrated.schemaVersion).toBe(VISION3D_SCHEMA_VERSION);
+    expect(migrated.objects[0].operationalProperties).toEqual(motor.operationalProperties);
+    expect(deserializeScene(serializeScene(migrated))).toEqual(migrated);
+    expect(validateSceneDocument({ ...migrated, objects: [{ ...motor, operationalProperties: [{ ...motor.operationalProperties![0], origin: 'fixed' }] }] })).toBe(false);
+    expect(validateSceneDocument({ ...migrated, objects: [{ ...motor, operationalProperties: [{ ...motor.operationalProperties![0], binding: { ...motor.operationalProperties![0].binding!, operation: 'scale', inputMinimum: 0 } }] }] })).toBe(false);
+    expect(JSON.stringify(migrated)).not.toContain('queriedAt');
+    expect(JSON.stringify(migrated)).not.toContain('accessToken');
   });
 
   it('rejects unsafe or malformed imported documents and oversized files', () => {

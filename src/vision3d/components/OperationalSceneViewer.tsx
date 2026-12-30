@@ -7,6 +7,7 @@ import { DataSubscriptionManager } from '../data/DataSubscriptionManager';
 import type { EngineMetrics, SceneEngine } from '../engine/SceneEngine';
 import { deserializeSceneProject, validateSceneProject, type SceneProjectDocument } from '../scene/SceneProject';
 import type { DataSample, SceneCameraView } from '../scene/SceneDocument';
+import { getOperationalPropertyReadRequests, operationalPropertyRuntimeKey, operationalPropertyStatusLabel, updateOperationalPropertyRuntime, type OperationalPropertyRuntimeState } from '../data/OperationalPropertyRuntime';
 
 const styles = {
   root: css({ boxSizing: 'border-box', position: 'relative', display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minWidth: 0, minHeight: 0, overflow: 'hidden', color: 'var(--text-primary)', background: 'var(--app-bg)', '&:fullscreen': { width: '100vw', height: '100vh' } }),
@@ -44,9 +45,11 @@ export function OperationalSceneViewer({ project: untrustedProject, dashboardUid
   const engineRef = useRef<SceneEngine>();
   const engineSceneIdRef = useRef<string>();
   const subscriptionsRef = useRef(new DataSubscriptionManager());
+  const samplesRef = useRef<Record<string, DataSample>>({});
   const [selectedObjectId, setSelectedObjectId] = useState<string>();
   const [selectedCameraViewId, setSelectedCameraViewId] = useState(initialScene?.cameraViews?.[0]?.id ?? '');
   const [samples, setSamples] = useState<Record<string, DataSample>>({});
+  const [operationalRuntime, setOperationalRuntime] = useState<OperationalPropertyRuntimeState>({});
   const [dataError, setDataError] = useState('');
   const [engineError, setEngineError] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
@@ -105,9 +108,11 @@ export function OperationalSceneViewer({ project: untrustedProject, dashboardUid
   useEffect(() => {
     subscriptionsRef.current.stop();
     setDataError('');
+    samplesRef.current = {};
     setSamples({});
+    setOperationalRuntime({});
     if (!scene || dataMode === 'simulation') {return undefined;}
-    const bindings = scene.objects.flatMap((object) => object.bindings);
+    const bindings = [...scene.objects.flatMap((object) => object.bindings), ...getOperationalPropertyReadRequests(scene.objects)];
     if (!bindings.some((binding) => binding.source)) {
       setDataError('Não há vínculos de dados configurados nesta cena. Nenhum dado real foi inventado.');
       return undefined;
@@ -116,13 +121,14 @@ export function OperationalSceneViewer({ project: untrustedProject, dashboardUid
     const to = Number.isFinite(historicalAt) ? Number(historicalAt) : Date.now();
     const at = from + Math.max(0, to - from) / 2;
     return subscriptionsRef.current.subscribe(bindings, dataMode, scene.pollingIntervalMs ?? 10_000,
-      (next) => {setSamples(next); setDataError('');},
-      (error) => {setSamples({}); setDataError(`Falha de leitura do Data Source: ${error.message}`);},
+      (next) => {const merged = { ...samplesRef.current, ...next }; samplesRef.current = merged; setSamples(merged); setOperationalRuntime((runtime) => updateOperationalPropertyRuntime(scene.objects, dataMode, merged, runtime)); setDataError('');},
+      (error) => {const queriedAt = new Date().toISOString(); const failed = Object.fromEntries(bindings.filter((binding) => binding.source).map((binding) => [binding.field, { id: binding.field, value: null, valueType: 'null' as const, timestamp: null, queriedAt, quality: 'unknown' as const, updateState: 'error' as const, source: 'pi' as const, error: error.message }])); const merged = { ...samplesRef.current, ...failed }; samplesRef.current = merged; setSamples(merged); setOperationalRuntime((runtime) => updateOperationalPropertyRuntime(scene.objects, dataMode, merged, runtime)); setDataError(`Falha de leitura do Data Source: ${error.message}`);},
       dataMode === 'historical' ? { at, windowMs: Math.max(60_000, to - from) } : undefined);
   }, [dataMode, historicalAt, historicalFrom, scene]);
 
   useEffect(() => {
     if (!scene) {return;}
+    setOperationalRuntime((current) => updateOperationalPropertyRuntime(scene.objects, dataMode, samples, current));
     const activeSamples = dataMode === 'simulation'
       ? createMockSceneSamples(scene.objects, { timeSeconds: Date.now() / 1000, lineSpeed: 42, temperature: 840, failed: false })
       : samples;
@@ -176,6 +182,7 @@ export function OperationalSceneViewer({ project: untrustedProject, dashboardUid
     {(engineError || dataError) && <div className={styles.status} role="status">{engineError || dataError}</div>}
     {selected && <div className={styles.info} role="status" aria-label="Informações do equipamento"><strong>{selected.name}</strong><div>{selected.type}</div>
       {selected.bindings.slice(0, 4).map((binding) => <div key={`${binding.field}-${binding.property}`}>{binding.property}: {samples[binding.field]?.value === undefined ? 'Sem amostra' : String(samples[binding.field]?.value)} · qualidade {samples[binding.field]?.quality ?? 'desconhecida'}</div>)}
+      {selected.operationalProperties?.map((property) => {const runtime = operationalRuntime[operationalPropertyRuntimeKey(selected.id, property.id)]; const value = runtime?.value ?? property.initialValue; const display = typeof value === 'object' ? `X ${value.x}, Y ${value.y}, Z ${value.z}` : String(value); return <div key={property.id}>{property.name}: {display}{runtime?.unit || property.unit ? ` ${runtime?.unit ?? property.unit}` : ''} · {runtime ? operationalPropertyStatusLabel(runtime.status) : property.origin === 'simulation' || dataMode === 'simulation' ? 'Simulado' : 'Aguardando dados'} · qualidade {runtime?.quality ?? 'desconhecida'} · {runtime?.timestamp ?? 'sem timestamp'}</div>;})}
     </div>}
   </section>;
 }

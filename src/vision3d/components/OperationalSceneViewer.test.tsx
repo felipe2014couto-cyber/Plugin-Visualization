@@ -71,4 +71,15 @@ describe('OperationalSceneViewer', () => {
     expect(screen.queryByText(/Biblioteca|Inspetor|Editar geometria/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Enquadrar' })).toBeInTheDocument();
   });
+
+  it('shows instance-specific operational properties in the read-only equipment card', async () => {
+    const scene = createEmptyScene();
+    const motor = createSceneObject('motor', 1);
+    motor.operationalProperties = [{ id: 'rpm', name: 'Velocidade', description: '', type: 'number', initialValue: 1450, unit: 'rpm', origin: 'simulation' }];
+    scene.objects = [motor];
+    render(<OperationalSceneViewer project={createSceneProject(scene)} dashboardUid="dashboard-operational" />);
+    await waitFor(() => expect(mockEngine.setEditMode).toHaveBeenCalledWith(false));
+    act(() => mockCallbacks?.onSelect(motor.id));
+    expect(screen.getByRole('status', { name: 'Informações do equipamento' })).toHaveTextContent('Velocidade: 1450 rpm · Simulado');
+  });
 });

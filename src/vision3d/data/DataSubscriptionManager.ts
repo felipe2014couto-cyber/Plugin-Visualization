@@ -1,7 +1,7 @@
-import type { DataSample, SceneBinding, SceneDataMode } from '../scene/SceneDocument';
+import type { DataReadBinding, DataSample, SceneDataMode } from '../scene/SceneDocument';
 import { loadPiSamples, type HistoricalQueryOptions } from './GrafanaDataAdapter';
 
-export type DataLoader = (bindings: readonly SceneBinding[], mode: SceneDataMode, options?: HistoricalQueryOptions) => Promise<Record<string, DataSample>>;
+export type DataLoader = (bindings: readonly DataReadBinding[], mode: SceneDataMode, options?: HistoricalQueryOptions) => Promise<Record<string, DataSample>>;
 
 /** One poll loop per scene, with overlapping refreshes coalesced and obsolete results ignored. */
 export class DataSubscriptionManager {
@@ -12,7 +12,7 @@ export class DataSubscriptionManager {
   constructor(private readonly loader: DataLoader = loadPiSamples) {}
 
   subscribe(
-    bindings: readonly SceneBinding[], mode: SceneDataMode, intervalMs: number,
+    bindings: readonly DataReadBinding[], mode: SceneDataMode, intervalMs: number,
     onSamples: (samples: Record<string, DataSample>) => void,
     onError: (error: Error) => void,
     options?: HistoricalQueryOptions,
@@ -21,20 +21,28 @@ export class DataSubscriptionManager {
     this.disposed = false;
     const generation = ++this.generation;
     const requestBindings = bindings.filter((binding) => binding.source);
+    const lastRequestedAt = new Map<string, number>();
     let active = false;
     let failures = 0;
     let retryAfterMs = 0;
     const run = async () => {
       if (active || this.disposed || generation !== this.generation) {return;}
+      const now = Date.now();
+      const dueBindings = requestBindings.filter((binding) => {
+        const refresh = Math.max(1000, binding.refreshIntervalMs ?? intervalMs);
+        return lastRequestedAt.get(binding.field) === undefined || now - lastRequestedAt.get(binding.field)! >= refresh;
+      });
+      if (!dueBindings.length) {scheduleNext(); return;}
       active = true;
       try {
-        const result = await this.loader(requestBindings, mode, options);
+        dueBindings.forEach((binding) => lastRequestedAt.set(binding.field, now));
+        const result = await this.loader(dueBindings, mode, options);
         if (!this.disposed && generation === this.generation) {
           const samples: Record<string, DataSample> = {};
-          requestBindings.forEach((binding) => { if (result[binding.field]) {samples[binding.field] = result[binding.field];} });
+          dueBindings.forEach((binding) => { if (result[binding.field]) {samples[binding.field] = result[binding.field];} });
           onSamples(samples);
+          retryAfterMs = Math.max(0, ...Object.values(samples).map((sample) => sample.retryAfterMs ?? 0));
           failures = Object.keys(samples).length > 0 && Object.values(samples).every((sample) => sample.updateState === 'error' || sample.updateState === 'no-data') ? failures + 1 : 0;
-          if (failures === 0) {retryAfterMs = 0;}
         }
       } catch (error) {
         failures += 1;
@@ -44,10 +52,22 @@ export class DataSubscriptionManager {
       } finally {
         active = false;
         if (!this.disposed && generation === this.generation && mode === 'online') {
-          const backoff = Math.min(60_000, Math.max(1000, intervalMs) * (2 ** Math.min(failures, 4)));
-          this.timer = setTimeout(run, Math.max(backoff, retryAfterMs));
+          const backoff = failures ? Math.min(60_000, Math.max(1000, intervalMs) * (2 ** Math.min(failures, 4))) : 0;
+          const wait = nextDelay();
+          this.timer = setTimeout(run, Math.max(1000, backoff, retryAfterMs, wait));
         }
       }
+    };
+    const nextDelay = () => {
+      const now = Date.now();
+      return requestBindings.reduce((delay, binding) => {
+        const refresh = Math.max(1000, binding.refreshIntervalMs ?? intervalMs);
+        const last = lastRequestedAt.get(binding.field);
+        return Math.min(delay, last === undefined ? 0 : Math.max(0, refresh - (now - last)));
+      }, Math.max(1000, intervalMs));
+    };
+    const scheduleNext = () => {
+      if (!this.disposed && generation === this.generation && mode === 'online') {this.timer = setTimeout(run, nextDelay());}
     };
     void run();
     return () => this.stop();

@@ -1,4 +1,4 @@
-import { DEFAULT_SCENE_ENVIRONMENT, DEFAULT_SCENE_WORK_PLANE, VISION3D_SCHEMA_VERSION, type EquipmentType, type OperationalPropertyDocument, type OperationalPropertyValue, type SceneBinding, type SceneConnection, type SceneDocument, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type SceneBindingProperty, type ScenePipeRoute, type SceneProgrammingDraft } from './SceneDocument';
+import { DEFAULT_SCENE_ENVIRONMENT, DEFAULT_SCENE_WORK_PLANE, VISION3D_SCHEMA_VERSION, type EquipmentType, type OperationalPropertyDocument, type OperationalPropertyPiBinding, type OperationalPropertyValue, type SceneBinding, type SceneBindingSource, type SceneConnection, type SceneDocument, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type SceneBindingProperty, type ScenePipeRoute, type SceneProgrammingDraft } from './SceneDocument';
 import { COMMON_BINDING_PROPERTIES, EQUIPMENT_DEFINITIONS, EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import { evaluatePortCompatibility } from '../equipment/ConnectionRules';
 import { isEquipmentMaterialId } from '../equipment/MaterialLibrary';
@@ -64,13 +64,62 @@ function isOperationalProperty(value: unknown): value is OperationalPropertyDocu
   const type = value.type as OperationalPropertyDocument['type'];
   if ((type === 'enum') !== Array.isArray(value.options)) {return false;}
   if (!isOperationalValue(type, value.initialValue, value.options as string[] | undefined)) {return false;}
-  return type !== 'number' || ((value.minimum === undefined || (value.initialValue as number) >= value.minimum)
-    && (value.maximum === undefined || (value.initialValue as number) <= value.maximum));
+  return hasValidOperationalBindings(value)
+    && (type !== 'number' || ((value.minimum === undefined || (value.initialValue as number) >= value.minimum)
+      && (value.maximum === undefined || (value.initialValue as number) <= value.maximum)));
 }
 
 function isOperationalProperties(value: unknown): value is OperationalPropertyDocument[] {
   return Array.isArray(value) && value.length <= MAX_OPERATIONAL_PROPERTIES && value.every(isOperationalProperty)
     && new Set(value.map((item) => (item as OperationalPropertyDocument).id)).size === value.length;
+}
+
+function isSceneBindingSource(value: unknown): value is SceneBindingSource {
+  return isRecord(value)
+    && typeof value.dataSourceUid === 'string' && value.dataSourceUid.length > 0 && value.dataSourceUid.length <= 120
+    && typeof value.serverPath === 'string' && value.serverPath.length > 0 && value.serverPath.length <= 500
+    && typeof value.pointName === 'string' && value.pointName.length > 0 && value.pointName.length <= 500
+    && (value.webId === undefined || (typeof value.webId === 'string' && value.webId.length <= 500))
+    && (value.pointType === undefined || (typeof value.pointType === 'string' && value.pointType.length <= 120))
+    && (value.engineeringUnit === undefined || (typeof value.engineeringUnit === 'string' && value.engineeringUnit.length <= 24))
+    && (value.description === undefined || (typeof value.description === 'string' && value.description.length <= 500));
+}
+
+function isOperationalPropertyPiBinding(value: unknown, propertyType: OperationalPropertyDocument['type'], axis?: 'x' | 'y' | 'z'): value is OperationalPropertyPiBinding {
+  if (!isRecord(value) || !isSceneBindingSource(value.source)
+    || !['direct', 'linear', 'multiply', 'divide', 'clamp', 'map', 'scale'].includes(String(value.operation))
+    || typeof value.factor !== 'number' || !Number.isFinite(value.factor)
+    || typeof value.offset !== 'number' || !Number.isFinite(value.offset)
+    || typeof value.staleAfterMs !== 'number' || !Number.isFinite(value.staleAfterMs) || value.staleAfterMs < 0 || value.staleAfterMs > 86_400_000
+    || ![5000, 10000, 30000, 60000].includes(Number(value.refreshIntervalMs))
+    || !['hold-last', 'fallback', 'initial'].includes(String(value.failurePolicy))) {return false;}
+  for (const key of ['inputMinimum', 'inputMaximum', 'outputMinimum', 'outputMaximum'] as const) {
+    if (value[key] !== undefined && (typeof value[key] !== 'number' || !Number.isFinite(value[key]))) {return false;}
+  }
+  if (value.inputMinimum !== undefined && value.inputMaximum !== undefined && Number(value.inputMinimum) >= Number(value.inputMaximum)) {return false;}
+  if (value.outputMinimum !== undefined && value.outputMaximum !== undefined && Number(value.outputMinimum) > Number(value.outputMaximum)) {return false;}
+  if (value.operation === 'scale' && (value.inputMinimum === undefined || value.inputMaximum === undefined || value.outputMinimum === undefined || value.outputMaximum === undefined)) {return false;}
+  if (value.decimals !== undefined && (!Number.isInteger(value.decimals) || Number(value.decimals) < 0 || Number(value.decimals) > 8)) {return false;}
+  if (value.fallback !== undefined) {
+    if (axis ? typeof value.fallback !== 'number' || !Number.isFinite(value.fallback) : propertyType === 'vector' || !isOperationalValue(propertyType, value.fallback)) {return false;}
+  }
+  if (value.failurePolicy === 'fallback' && value.fallback === undefined) {return false;}
+  return value.stateMap === undefined || (isRecord(value.stateMap) && Object.keys(value.stateMap).length <= 100
+    && Object.entries(value.stateMap).every(([key, mapped]) => key.length <= 120
+      && ['string', 'number', 'boolean'].includes(typeof mapped)
+      && (typeof mapped !== 'number' || Number.isFinite(mapped))
+      && (axis ? typeof mapped === 'number' : propertyType !== 'vector' && isOperationalValue(propertyType, mapped))));
+}
+
+function hasValidOperationalBindings(value: Record<string, unknown>): boolean {
+  const type = value.type as OperationalPropertyDocument['type'];
+  if (value.binding !== undefined && (type === 'vector' || !isOperationalPropertyPiBinding(value.binding, type))) {return false;}
+  if (value.vectorBindings !== undefined) {
+    if (type !== 'vector' || !isRecord(value.vectorBindings) || Object.keys(value.vectorBindings).some((axis) => !['x', 'y', 'z'].includes(axis))
+      || Object.entries(value.vectorBindings).some(([axis, binding]) => !isOperationalPropertyPiBinding(binding, type, axis as 'x' | 'y' | 'z'))) {return false;}
+  }
+  const hasBinding = type === 'vector' ? Object.keys((value.vectorBindings as Record<string, unknown> | undefined) ?? {}).length > 0 : value.binding !== undefined;
+  return value.origin === 'pi' ? hasBinding : !hasBinding;
 }
 
 function isBinding(value: unknown): value is SceneBinding {
@@ -82,6 +131,7 @@ function isBinding(value: unknown): value is SceneBinding {
     && (value.minimum === undefined || (typeof value.minimum === 'number' && Number.isFinite(value.minimum)))
     && (value.maximum === undefined || (typeof value.maximum === 'number' && Number.isFinite(value.maximum)))
     && (value.staleAfterMs === undefined || (typeof value.staleAfterMs === 'number' && Number.isFinite(value.staleAfterMs) && value.staleAfterMs >= 0))
+    && (value.refreshIntervalMs === undefined || [1000, 5000, 10000, 30000, 60000].includes(Number(value.refreshIntervalMs)))
     && (value.operation === undefined || ['direct', 'multiply', 'divide', 'linear', 'clamp', 'map'].includes(String(value.operation)))
     && (value.source === undefined || (isRecord(value.source)
       && typeof value.source.dataSourceUid === 'string' && typeof value.source.serverPath === 'string'
@@ -305,7 +355,7 @@ export function deserializeScene(json: string): SceneDocument {
     if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
     return migrated;
   }
-  if (isRecord(parsed) && [4, 5, 6, VISION3D_SCHEMA_VERSION].includes(Number(parsed.schemaVersion))) {
+  if (isRecord(parsed) && [4, 5, 6, 7, VISION3D_SCHEMA_VERSION].includes(Number(parsed.schemaVersion))) {
     const migrated = {
       ...parsed,
       schemaVersion: VISION3D_SCHEMA_VERSION,

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { createCustomModelGroup, createEquipmentMesh, isolateEquipmentMaterials, updateCustomModelAnimations, updateEquipmentAlarm, updateEquipmentAnimation, updateEquipmentParameters } from '../equipment/EquipmentFactory';
-import { DEFAULT_SCENE_ENVIRONMENT, type DataSample, type SceneCameraView, type SceneConnection, type SceneConnectionEndpoint, type SceneDocument, type SceneEnvironment, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type ScenePipeRoute, type SceneWorkPlane } from '../scene/SceneDocument';
+import { DEFAULT_SCENE_ENVIRONMENT, VISION3D_SCHEMA_VERSION, type DataSample, type SceneCameraView, type SceneConnection, type SceneConnectionEndpoint, type SceneDocument, type SceneEnvironment, type SceneGroupDocument, type SceneLayerDocument, type SceneObjectDocument, type ScenePipeRoute, type SceneWorkPlane } from '../scene/SceneDocument';
 import { isObjectEffectivelyVisible, isObjectLocked, toggleObjectSelection } from '../scene/SceneStructure';
 import { snapPosition } from '../scene/SceneEditingTools';
 import { chooseStablePortCandidate, findPipePortCandidates, placeBoundsOnSurface, workPlaneEquation, type PipePortCandidate } from '../scene/ScenePrecisionTools';
@@ -940,7 +940,7 @@ export class SceneEngine {
   private applyPortSnap(document: SceneObjectDocument, group: THREE.Group): void {
     if (!this.portSnapEnabled) {return;}
     const scene: SceneDocument = {
-      schemaVersion: 7, id: 'transient-snap', name: 'transient-snap',
+      schemaVersion: VISION3D_SCHEMA_VERSION, id: 'transient-snap', name: 'transient-snap',
       camera: { projection: 'perspective', position: { x: 0, y: 0, z: 1 }, target: { x: 0, y: 0, z: 0 } },
       showGrid: false, showAxes: false, shadowsEnabled: false,
       objects: [...Array.from(this.objects.values()).map((entry) => entry.document).filter((item) => item.id !== document.id), document],

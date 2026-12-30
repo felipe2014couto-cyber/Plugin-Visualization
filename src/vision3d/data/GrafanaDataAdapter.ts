@@ -1,12 +1,27 @@
 import { getPiPointsCurrentValues, getPiTrendsHistoryForRange, type PiPointValue, type PiPointValueResult, type PiTrendTimeRange } from '../../pi/piDataSource';
 import { getBindingKey, type PiPointBinding } from '../../pi/piPointBinding';
 import { normalizeSample } from './DataNormalizer';
-import type { DataSample, SceneBinding, SceneDataMode } from '../scene/SceneDocument';
+import type { DataReadBinding, DataSample, SceneDataMode } from '../scene/SceneDocument';
 
 export interface HistoricalQueryOptions { at: number; windowMs?: number }
 
-export async function loadPiSamples(bindings: readonly SceneBinding[], mode: SceneDataMode, options?: HistoricalQueryOptions): Promise<Record<string, DataSample>> {
-  const linked = bindings.filter((binding): binding is SceneBinding & { source: NonNullable<SceneBinding['source']> } => Boolean(binding.source));
+function retryAfterMs(error: unknown, now = Date.now()): number | undefined {
+  if (!error || typeof error !== 'object') {return undefined;}
+  const record = error as { retryAfterMs?: unknown; retryAfter?: unknown; response?: { headers?: { get?: (name: string) => string | null } } };
+  if (typeof record.retryAfterMs === 'number' && Number.isFinite(record.retryAfterMs) && record.retryAfterMs >= 0) {return Math.min(86_400_000, record.retryAfterMs);}
+  const raw = record.retryAfter ?? record.response?.headers?.get?.('Retry-After');
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {return Math.min(86_400_000, raw * 1000);}
+  if (typeof raw === 'string') {
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds >= 0) {return Math.min(86_400_000, seconds * 1000);}
+    const date = Date.parse(raw);
+    if (Number.isFinite(date)) {return Math.min(86_400_000, Math.max(0, date - now));}
+  }
+  return undefined;
+}
+
+export async function loadPiSamples(bindings: readonly DataReadBinding[], mode: SceneDataMode, options?: HistoricalQueryOptions): Promise<Record<string, DataSample>> {
+  const linked = bindings.filter((binding): binding is DataReadBinding & { source: NonNullable<DataReadBinding['source']> } => Boolean(binding.source));
   const pointBindings: PiPointBinding[] = linked.map((binding) => ({
     dataSourceUid: binding.source.dataSourceUid,
     serverPath: binding.source.serverPath,
@@ -26,7 +41,8 @@ export async function loadPiSamples(bindings: readonly SceneBinding[], mode: Sce
       const point = pointBindings[linked.indexOf(binding)];
       const series = history[getBindingKey(point)];
       if (!series || series.status !== 'success') {
-        results[binding.field] = normalizeSample({ id: binding.field, value: null, queriedAt, source: 'pi', sourceId: point.dataSourceUid, tagId: getBindingKey(point), error: series?.status === 'error' ? series.error.message : 'Sem amostra histórica' });
+        const error = series?.status === 'error' ? series.error : undefined;
+        results[binding.field] = { ...normalizeSample({ id: binding.field, value: null, queriedAt, source: 'pi', sourceId: point.dataSourceUid, tagId: getBindingKey(point), error: error?.message ?? 'Sem amostra histórica' }), ...(error && retryAfterMs(error) !== undefined ? { retryAfterMs: retryAfterMs(error) } : {}) };
         continue;
       }
       const candidates = [
@@ -43,7 +59,8 @@ export async function loadPiSamples(bindings: readonly SceneBinding[], mode: Sce
     const point = pointBindings[index];
     const response: PiPointValueResult | undefined = current[getBindingKey(point)];
     if (!response || response.status === 'error') {
-      results[binding.field] = normalizeSample({ id: binding.field, value: null, queriedAt, source: 'pi', sourceId: point.dataSourceUid, tagId: getBindingKey(point), error: response?.status === 'error' ? response.error.message : 'Sem resposta do Data Source', staleAfterMs: binding.staleAfterMs ?? 60_000 });
+      const error = response?.status === 'error' ? response.error : undefined;
+      results[binding.field] = { ...normalizeSample({ id: binding.field, value: null, queriedAt, source: 'pi', sourceId: point.dataSourceUid, tagId: getBindingKey(point), error: error?.message ?? 'Sem resposta do Data Source', staleAfterMs: binding.staleAfterMs ?? 60_000 }), ...(error && retryAfterMs(error) !== undefined ? { retryAfterMs: retryAfterMs(error) } : {}) };
       return;
     }
     const value: PiPointValue = response.value;

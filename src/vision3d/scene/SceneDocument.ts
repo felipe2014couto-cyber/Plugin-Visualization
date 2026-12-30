@@ -1,7 +1,7 @@
 import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import type { EquipmentMaterialId } from '../equipment/MaterialLibrary';
 
-export const VISION3D_SCHEMA_VERSION = 7 as const;
+export const VISION3D_SCHEMA_VERSION = 8 as const;
 
 export interface SceneProgrammingDraft {
   version: 1;
@@ -29,6 +29,35 @@ export interface OperationalPropertyDocument {
   maximum?: number;
   options?: string[];
   origin: 'fixed' | 'simulation' | 'pi' | 'expression' | 'runtime';
+  binding?: OperationalPropertyPiBinding;
+  vectorBindings?: Partial<Record<'x' | 'y' | 'z', OperationalPropertyPiBinding>>;
+}
+
+export interface SceneBindingSource {
+  dataSourceUid: string;
+  serverPath: string;
+  pointName: string;
+  webId?: string;
+  pointType?: string;
+  engineeringUnit?: string;
+  description?: string;
+}
+
+export interface OperationalPropertyPiBinding {
+  source: SceneBindingSource;
+  operation: 'direct' | 'linear' | 'multiply' | 'divide' | 'clamp' | 'map' | 'scale';
+  factor: number;
+  offset: number;
+  inputMinimum?: number;
+  inputMaximum?: number;
+  outputMinimum?: number;
+  outputMaximum?: number;
+  decimals?: number;
+  staleAfterMs: number;
+  refreshIntervalMs: number;
+  failurePolicy: 'hold-last' | 'fallback' | 'initial';
+  fallback?: number | string | boolean;
+  stateMap?: Record<string, number | string | boolean>;
 }
 export type SceneBindingProperty = 'rotationSpeed' | 'temperature' | 'lineSpeed' | 'alarm' | 'operatingState' | 'label' | 'position.x' | 'position.y' | 'position.z' | 'rotation.x' | 'rotation.y' | 'rotation.z' | 'scale.x' | 'scale.y' | 'scale.z' | 'visible' | 'color' | 'opacity' | 'material.emissiveIntensity' | 'liquidLevel' | 'materialLevel' | 'flowRate' | 'flowDirection' | 'flowSpeed' | 'flowVisible' | 'valveOpening' | 'pistonExtension' | 'fanSpeed' | 'pressure' | 'current' | 'vibration' | 'loadWeight' | 'bridgePosition' | 'trolleyPosition' | 'hookHeight' | 'signalState' | 'materialTemperature';
 
@@ -53,19 +82,25 @@ export interface DataSample {
   tagId?: string;
   originalValue?: unknown;
   error?: string;
+  /** Server-provided retry delay, transient and never persisted in a scene. */
+  retryAfterMs?: number;
 }
 
-export interface SceneBinding {
-  property: SceneBindingProperty;
+export interface DataReadBinding {
   field: string;
+  source?: SceneBindingSource;
+  staleAfterMs?: number;
+  refreshIntervalMs?: number;
+}
+
+export interface SceneBinding extends DataReadBinding {
+  property: SceneBindingProperty;
   factor: number;
   offset: number;
   onInvalid: 'stop' | 'hold';
-  source?: { dataSourceUid: string; serverPath: string; pointName: string; webId?: string; pointType?: string; engineeringUnit?: string; description?: string };
   operation?: 'direct' | 'multiply' | 'divide' | 'linear' | 'clamp' | 'map';
   minimum?: number;
   maximum?: number;
-  staleAfterMs?: number;
   stateMap?: Record<string, number | boolean | string>;
   compare?: { operator: 'lt' | 'lte' | 'gt' | 'gte' | 'eq' | 'between'; value: number | string | boolean; upper?: number };
 }
