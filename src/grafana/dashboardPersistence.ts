@@ -49,7 +49,7 @@ export interface LoadedPimsVisionDashboard {
   folderUid: string;
   version?: number;
   canEdit?: boolean;
-  needs3dPanelMigration?: boolean;
+  canPublishNative3dPanel?: boolean;
 }
 
 export type Legacy3DDashboardBackup = GrafanaDashboardResponse;
@@ -116,7 +116,7 @@ export async function loadPimsVisionDashboard(uid: string): Promise<LoadedPimsVi
   const legacyPanel = response.dashboard?.panels?.filter((panel) => isLegacy3DRedirectPanel(panel, uid)) ?? [];
   return savedDocument
     ? { document: document!, folderUid: response.meta?.folderUid ?? '', version: response.dashboard?.version, canEdit: response.meta?.canEdit,
-      needs3dPanelMigration: Boolean(savedDocument.vision3dProject && response.dashboard?.tags?.includes(PIMS_VISION_DASHBOARD_TAG) && legacyPanel.length === 1) }
+      canPublishNative3dPanel: Boolean(savedDocument.vision3dProject && response.dashboard?.tags?.includes(PIMS_VISION_DASHBOARD_TAG) && legacyPanel.length === 1) }
     : undefined;
 }
 
@@ -241,7 +241,6 @@ export async function savePimsVisionDashboard(
   dashboardUid?: string,
   folderUid = '',
   dashboardVersion?: number,
-  backupLegacyBeforeMigration?: (response: Legacy3DDashboardBackup) => void,
 ): Promise<SaveDashboardResponse> {
   const title = document.name.trim() || 'Visualization';
   // Gerar o UID no cliente permite incluir o link correto no painel já na
@@ -261,10 +260,6 @@ export async function savePimsVisionDashboard(
     version = currentVersion;
     destinationFolderUid = current.meta?.folderUid ?? folderUid;
     dashboardModel = mergeExistingDashboardFor3dSave(current.dashboard!, dashboardModel, document, uid);
-    if (current.dashboard?.panels?.some((panel) => isLegacy3DRedirectPanel(panel, uid))) {
-      if (!backupLegacyBeforeMigration) {throw new Error('Exporte o JSON original antes de atualizar o painel Text legado.');}
-      backupLegacyBeforeMigration(JSON.parse(JSON.stringify(current)) as Legacy3DDashboardBackup);
-    }
   } else if (dashboardUid && version === undefined) {
     const current = await getBackendSrv().get<{ dashboard?: { version?: number } }>(`/api/dashboards/uid/${encodeURIComponent(dashboardUid)}`);
     version = current.dashboard?.version;
@@ -292,36 +287,19 @@ function createDashboardModel(document: DisplayDocument, title: string, uid?: st
   const params = new URLSearchParams({ dashboardUid: uid ?? '' });
   if (document.vision3dProject) {params.set('module', 'vision3d');}
   const appUrl = `${PLUGIN_BASE_URL}?${params.toString()}`;
-  const panels = document.vision3dProject
-    ? [{
-      id: PIMS_VISION_PANEL_ID,
-      type: 'pims-display-preview-panel',
-      title: document.name,
-      transparent: true,
-      gridPos: { h: 24, w: 24, x: 0, y: 0 },
-      datasource: { type: 'datasource', uid: '-- Mixed --' },
-      targets: [],
-      options: {
-        display: document,
-        refIds: {},
-        limitRefIds: [],
-        operational3d: {
-          dashboardUid: uid ?? '',
-          project: JSON.parse(serializeSceneProject(document.vision3dProject)) as typeof document.vision3dProject,
-        },
-      },
-    }]
-    : [{
-      id: PIMS_VISION_PANEL_ID,
-      type: 'text',
-      title: '',
-      transparent: true,
-      gridPos: { h: 1, w: 24, x: 0, y: 0 },
-      options: {
-        mode: 'html',
-        content: createDashboardRedirectHtml(appUrl),
-      },
-    }];
+  // Saved app projects use the same Grafana Text redirect route for 2D and 3D.
+  // The native panel remains available through the explicit publish/share flow.
+  const panels = [{
+    id: PIMS_VISION_PANEL_ID,
+    type: 'text',
+    title: '',
+    transparent: true,
+    gridPos: { h: 1, w: 24, x: 0, y: 0 },
+    options: {
+      mode: 'html',
+      content: createDashboardRedirectHtml(appUrl),
+    },
+  }];
   return {
     uid,
     title,
@@ -361,20 +339,34 @@ function mergeExistingDashboardFor3dSave(
     const target = matches[0];
     const oldGrid = isRecord(target.gridPos) ? target.gridPos : {};
     const gridPos: Record<string, unknown> = isLegacy3DRedirectPanel(target, uid)
-      ? { x: boundedGridNumber(oldGrid.x, 0, 23), y: boundedGridNumber(oldGrid.y, 0, 10_000), w: boundedGridNumber(oldGrid.w, 24, 24), h: Math.max(24, boundedGridNumber(oldGrid.h, 1, 10_000)) }
+      ? { x: boundedGridNumber(oldGrid.x, 0, 23), y: boundedGridNumber(oldGrid.y, 0, 10_000), w: boundedGridNumber(oldGrid.w, 24, 24), h: 1 }
       : isRecord(target.gridPos) ? target.gridPos : isRecord(proposedPanel.gridPos) ? proposedPanel.gridPos : { x: 0, y: 0, w: 24, h: 24 };
-    if (isLegacy3DRedirectPanel(target, uid)
-      && existingPanels.some((panel) => panel !== target && gridPositionsOverlap(gridPos, panel.gridPos))) {
-      throw new Error('Outros painéis ocupam a área prevista para a cena. Salve ou reorganize o dashboard antes de substituir o painel legado.');
-    }
-    panels = existingPanels.map((panel) => panel === target ? { ...proposedPanel, id: target.id, gridPos } : panel);
+    panels = existingPanels.map((panel) => {
+      if (panel !== target) {return panel;}
+      if (isOperational3dPanel(target, uid)) {
+        const currentOptions = isRecord(target.options) ? target.options : {};
+        return {
+          ...target,
+          title: document.name,
+          options: {
+            ...currentOptions,
+            display: document,
+            operational3d: {
+              dashboardUid: uid,
+              project: JSON.parse(serializeSceneProject(document.vision3dProject!)) as typeof document.vision3dProject,
+            },
+          },
+        };
+      }
+      return { ...proposedPanel, id: target.id, gridPos };
+    });
   } else {
     const id = existingPanels.reduce((maximum, panel) => typeof panel.id === 'number' && Number.isSafeInteger(panel.id) ? Math.max(maximum, panel.id) : maximum, 0) + 1;
     const y = existingPanels.reduce((bottom, panel) => {
       if (!isRecord(panel.gridPos)) {return bottom;}
       return Math.max(bottom, boundedGridNumber(panel.gridPos.y, 0, 10_000) + boundedGridNumber(panel.gridPos.h, 1, 10_000));
     }, 0);
-    panels = [...existingPanels, { ...proposedPanel, id, gridPos: { x: 0, y, w: 24, h: 24 } }];
+    panels = [...existingPanels, { ...proposedPanel, id, gridPos: { x: 0, y, w: 24, h: 1 } }];
   }
   const existingTags = Array.isArray(current.tags) ? current.tags.filter((tag): tag is string => typeof tag === 'string') : [];
   const existingLinks = Array.isArray(current.links) ? current.links.filter(isRecord) : undefined;

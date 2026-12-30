@@ -133,6 +133,42 @@ describe('App', () => {
     expect(screen.getByTestId('pims-vision-3d-workspace')).toBeVisible();
   });
 
+  it('mantém a tela de carregamento sem montar a cena padrão enquanto recupera o projeto 3D pelo UID', async () => {
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=dashboard-3d-pending&module=vision3d');
+    const project = createSceneProject(createEmptyScene());
+    sessionStorage.setItem('aperam-visualization-dashboard:dashboard-3d-pending', JSON.stringify({
+      ...createDisplayDocument({ name: 'Cache local antigo' }),
+      vision3dProject: createSceneProject(createEmptyScene()),
+    }));
+    type DashboardResponse = {
+      dashboard: { version: number; pimsVision: ReturnType<typeof createDisplayDocument> & { vision3dProject: SceneProjectDocument } };
+      meta: { folderUid: string; canEdit: boolean };
+    };
+    let resolveDashboard: ((value: DashboardResponse) => void) | undefined;
+    mockGetBackendSrv.mockImplementation((url: string) => {
+      if (url === '/api/user') {return Promise.resolve({ id: 3, login: 'editor' });}
+      if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
+      if (url === '/api/dashboards/uid/dashboard-3d-pending') {
+        return new Promise<DashboardResponse>((resolve) => {resolveDashboard = resolve;});
+      }
+      return Promise.resolve({});
+    });
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+
+    render(<App />);
+
+    expect(await screen.findByTestId('pims-vision-dashboard-loading')).toHaveTextContent('Carregando display');
+    expect(screen.queryByTestId('vision3d-editor')).toBeNull();
+    expect(screen.queryByTestId('app-readonly-3d-viewer')).toBeNull();
+    resolveDashboard?.({
+      dashboard: { version: 6, pimsVision: { ...createDisplayDocument({ name: 'Aguardar 3D' }), vision3dProject: project } },
+      meta: { folderUid: 'folder-3d', canEdit: true },
+    });
+    const editor = await screen.findByTestId('vision3d-editor');
+    await waitFor(() => expect(editor).toHaveAttribute('data-active', 'true'));
+    expect(editor).toHaveAttribute('data-project-id', project.projectId);
+  });
+
   it('mostra projeto 3D em visualização e bloqueia edição para quem não pode editar o dashboard', async () => {
     globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=dashboard-view-only&module=vision3d');
     const project = createSceneProject(createEmptyScene());
@@ -175,7 +211,7 @@ describe('App', () => {
     expect(screen.getByTestId('pims-vision-save-as-dashboard')).toBeDisabled();
   });
 
-  it('offers explicit legacy 3D migration only after Grafana confirms edit permission', async () => {
+  it('offers native 3D publication only after Grafana confirms edit permission', async () => {
     globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=dashboard-legacy&module=vision3d');
     const project = createSceneProject(createEmptyScene());
     mockGetBackendSrv.mockImplementation((url: string) => {
@@ -198,12 +234,12 @@ describe('App', () => {
 
     render(<App />);
 
-    fireEvent.click(await screen.findByTestId('pims-vision-migrate-legacy-3d-dashboard'));
+    fireEvent.click(await screen.findByTestId('pims-vision-publish-native-3d-panel'));
     await waitFor(() => expect(mockPostBackendSrv).toHaveBeenCalledWith('/api/dashboards/db', expect.objectContaining({
       folderUid: 'folder-7', overwrite: true,
       dashboard: expect.objectContaining({ uid: 'dashboard-legacy', version: 4, panels: [expect.objectContaining({ type: 'pims-display-preview-panel' })] }),
     })));
-    expect(await screen.findByText('Painel operacional 3D atualizado. O JSON original foi baixado antes da migração.')).toBeInTheDocument();
+    expect(await screen.findByText('Painel operacional 3D publicado. O JSON original foi baixado antes da publicação.')).toBeInTheDocument();
   });
 
   it('usa PlotData para séries numéricas e Recorded para estados no carregamento final do popup', async () => {
@@ -674,8 +710,8 @@ describe('App', () => {
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
 
     render(<App />);
-    fireEvent.click(await screen.findByTestId('pims-vision-3d-tab'));
-    expect(await screen.findByTestId('app-readonly-3d-viewer')).toHaveAttribute('data-readonly', 'true');
+    expect(await screen.findByTestId('pims-vision-dashboard-loading')).toHaveTextContent('Carregando display');
+    expect(screen.queryByTestId('vision3d-editor')).toBeNull();
     resolveDashboard?.({ dashboard: { version: 4, pimsVision: serverDocument }, meta: { folderUid: 'folder-uid', canEdit: true } });
     fireEvent.click(await screen.findByRole('button', { name: 'Editar projeto 3D' }));
     await waitFor(() => expect(screen.getByTestId('pims-vision-save-dashboard')).toHaveTextContent('Salvar*'));
@@ -688,7 +724,7 @@ describe('App', () => {
     expect(mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.vision3dProject.scenes).toHaveLength(1);
   }, 30_000);
 
-  it('mantém cache 3D em somente leitura até o servidor confirmar permissão', async () => {
+  it('não renderiza cache 3D durante a leitura e só habilita edição após a permissão do servidor', async () => {
     const uid = 'conflicting-dashboard-uid';
     globalThis.history.replaceState(null, '', `/a/pims-vision-app?dashboardUid=${uid}`);
     const base = createDisplayDocument({ name: 'Dashboard conflitante' });
@@ -706,9 +742,9 @@ describe('App', () => {
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
 
     render(<App />);
-    fireEvent.click(await screen.findByTestId('pims-vision-3d-tab'));
-    expect(await screen.findByTestId('app-readonly-3d-viewer')).toHaveAttribute('data-readonly', 'true');
-    expect(screen.getByTestId('pims-vision-save-dashboard')).toBeDisabled();
+    expect(await screen.findByTestId('pims-vision-dashboard-loading')).toHaveTextContent('Carregando display');
+    expect(screen.queryByTestId('vision3d-editor')).toBeNull();
+    expect(screen.queryByTestId('app-readonly-3d-viewer')).toBeNull();
     resolveDashboard?.({ dashboard: { version: 5, pimsVision: serverDocument }, meta: { folderUid: 'folder-uid', canEdit: true } });
     expect(await screen.findByRole('button', { name: 'Editar projeto 3D' })).toBeInTheDocument();
     expect(screen.getByTestId('pims-vision-save-dashboard')).toBeEnabled();

@@ -1,30 +1,34 @@
-# Visão operacional 3D em dashboards Grafana
+# Visão 3D em dashboards Grafana
 
-Dashboards salvos com `vision3dProject` recebem o painel `pims-display-preview-panel`, em modo somente leitura. O painel valida e desserializa o projeto salvo no documento do dashboard e reutiliza `SceneEngine` para renderizar equipamentos, modelos declarativos, materiais, ambiente, tubulações e conexões. A cena ativa salva abre primeiro; o seletor troca cenas sem gravar alterações no servidor. A câmera inicial vem da cena, e os pontos de vista salvos podem ser selecionados no painel.
+Os projetos criados pelo Aperam Visualization usam o mesmo fluxo de abertura dos documentos 2D: um painel Text discreto redireciona para `/a/pims-vision-app?dashboardUid=<uid>&module=vision3d`. O app inicia no módulo Visão 3D, aguarda a leitura do dashboard por UID e só então monta o editor com o projeto e a cena ativa do servidor. A tela de carregamento impede exibir a cena de demonstração durante essa leitura. O `meta.canEdit` do Grafana controla edição; cache local nunca concede escrita.
 
-Documentos 2D continuam usando o fluxo de redirecionamento já existente. Em documentos que contêm elementos 2D e um projeto 3D, o dashboard nativo abre o projeto 3D; o documento completo, inclusive os elementos 2D, permanece em `pimsVision` e fica disponível ao abrir o dashboard no app Aperam Visualization. Nenhuma migração automática é feita.
+O painel independente `pims-display-preview-panel` e `OperationalSceneViewer` continuam disponíveis para publicação operacional explícita. O botão **Publicar painel operacional 3D** baixa o JSON original e troca o redirect Text pelo renderer nativo. O painel nativo lê `options.operational3d.project` persistido, usa `SceneEngine` e não depende de `localStorage`. Um dashboard publicado nativamente permanece nativo quando seu projeto é salvo pelo app.
 
-Para atualizar um dashboard 3D antigo que ainda possui painel Text, abra o link **Abrir no Aperam Visualization** existente, confirme que o projeto carregou e escolha **Atualizar painel 3D legado**. O app baixa o JSON original completo antes do POST, confere a tag `pims-vision`, valida o projeto, confirma `canEdit` e compara a versão. A ação substitui apenas o painel Text correspondente ao UID. Mantém UID, título, pasta, tags, links, annotations, intervalo temporal, outros painéis e todo o `pimsVision`. Se outro painel ocupar a área de 24 linhas da cena, a ação para para não sobrepor o layout. Para um dashboard sem painel Text legado, **Salvar** atualiza ou acrescenta o painel 3D preservando os demais campos e painéis.
+Dashboards 2D continuam com o redirect tradicional sem `module=vision3d`. Projetos com conteúdo 2D associado continuam guardando o documento completo em `pimsVision`; abrir o projeto 3D no app seleciona o módulo 3D e preserva os elementos 2D no documento.
 
 ## Migração administrativa individual
 
-Quando não for possível abrir o app com sessão autenticada, use `scripts/dev/migrate-legacy-3d-dashboard.ts` com um token Grafana autorizado. O utilitário não aceita senha, o token só vem de `GRAFANA_API_TOKEN` e não aparece na saída. Sem `--apply` ou `--rollback`, ele executa somente o dry-run. O dry-run consulta o dashboard e suas permissões, valida todas as cenas e componentes com o mesmo validador do app e informa a versão, pasta, painel Text e colisões de layout.
+Para converter um dashboard salvo anteriormente com painel nativo de volta ao fluxo padrão do app, use `scripts/dev/migrate-legacy-3d-dashboard.ts` com um token Grafana autorizado. O utilitário não aceita senha, o token só vem de `GRAFANA_API_TOKEN` e não aparece na saída. Sem `--apply` ou `--rollback`, ele executa somente o dry-run. O dry-run consulta o dashboard e suas permissões, valida todas as cenas e componentes com o mesmo validador do app e informa a versão, pasta e tipo de painel.
 
 ```bash
 cd /home/ana/Projetos/Plugin-Visualization/Plugin-Visualization
 read -rsp 'Token de API Grafana: ' GRAFANA_API_TOKEN; printf '\n'; export GRAFANA_API_TOKEN
 
-# Somente leitura; execute primeiro e confira UID, projeto e versão.
+# Somente leitura; execute primeiro para confirmar que Visualization3dqq está nativo.
+node -r ts-node/register scripts/dev/migrate-legacy-3d-dashboard.ts --uid Visualization3d --dry-run
 node -r ts-node/register scripts/dev/migrate-legacy-3d-dashboard.ts --uid Visualization3dqq --dry-run
 
-# Aplicação individual; escolha um caminho que ainda não exista.
+# Cada chamada afeta somente o UID indicado; use dois arquivos de backup novos.
 node -r ts-node/register scripts/dev/migrate-legacy-3d-dashboard.ts \
-  --uid Visualization3dqq --apply --confirm-uid Visualization3dqq \
+  --uid Visualization3d --apply --to-app --confirm-uid Visualization3d \
+  --backup /home/ana/Backups/Visualization3d-before-migration.json
+node -r ts-node/register scripts/dev/migrate-legacy-3d-dashboard.ts \
+  --uid Visualization3dqq --apply --to-app --confirm-uid Visualization3dqq \
   --backup /home/ana/Backups/Visualization3dqq-before-migration.json
 unset GRAFANA_API_TOKEN
 ```
 
-A aplicação grava o backup integral com modo `0600` antes do POST, mantém UID, pasta, campos do dashboard, painéis restantes e ACL, envia a versão lida e depois faz GET do UID para comparar tipo do painel, projeto, painéis não migrados, pasta e permissões. O terminal pede novamente o UID para confirmar. Se a API negar acesso, pare e use uma sessão/conta de serviço com permissão de leitura, escrita no dashboard e leitura de permissões; não desative a autenticação.
+A aplicação grava o backup integral com modo `0600` antes do POST, mantém UID, pasta, campos do dashboard, projeto, painéis restantes e ACL, envia a versão lida e depois faz GET do UID para confirmar o painel Text com `dashboardUid` e `module=vision3d`. O terminal pede novamente o UID para confirmar. Se a API negar acesso, pare e use uma conta de serviço com permissão de leitura, escrita no dashboard e leitura de permissões; não desative a autenticação.
 
 Para rollback, primeiro execute o dry-run no dashboard atual e anote a versão. Use o JSON original do primeiro backup, mais um novo arquivo para salvar o estado atual antes de restaurar:
 
@@ -35,13 +39,13 @@ node -r ts-node/register scripts/dev/migrate-legacy-3d-dashboard.ts \
   --backup /home/ana/Backups/Visualization3dqq-before-rollback.json
 ```
 
-O rollback só aceita o mesmo UID, exige que a versão continue igual à observada, que o estado atual contenha o painel operacional e que o backup contenha o Text legado. Depois da gravação, compara novamente os painéis, documento, pasta e permissões via API. Não migra outros UIDs.
+O rollback só aceita o mesmo UID, exige que a versão continue igual à observada e que o backup/estado atual sejam lados opostos de uma migração app/nativo. Depois da gravação, compara novamente os painéis, documento, pasta e permissões via API. Não migra outros UIDs.
 
-O botão **Abrir no Aperam Visualization** inclui o UID do dashboard e o módulo `vision3d`. O app carrega o documento e as cenas do servidor. Quando a API do Grafana informa `meta.canEdit: false`, o app mostra a visualização operacional e desabilita salvar, salvar como e compartilhar. A própria visualização nativa não oferece ferramentas de edição.
+O app inicia o módulo diretamente pelo parâmetro `module=vision3d`; o GET de `/api/dashboards/uid/<uid>` restaura o projeto persistido, todas as cenas, componentes, materiais, animações e câmera. Quando o Grafana informa `meta.canEdit: false`, o app mostra o viewer em modo somente leitura e desabilita salvar e salvar como.
 
 Os bindings seguem os leitores existentes de PI, somente leitura. Em modo Histórico, o intervalo do Grafana é reduzido ao instante central para obter uma amostra representativa; a reprodução temporal de toda a faixa continua dependendo da Fase 7. Uma indisponibilidade da fonte é mostrada como diagnóstico, sem substituir os dados por valores fictícios. Dados demonstrativos só são produzidos se a cena salva estiver explicitamente em Simulação.
 
-O renderer operacional recebe `options.operational3d.project` persistido no painel nativo. Não carrega a cena do `localStorage`; esse armazenamento é usado apenas para preferências do editor e rascunhos locais.
+O renderer operacional nativo recebe `options.operational3d.project` persistido no painel. O fluxo do app lê `dashboard.pimsVision.vision3dProject` pelo UID. Nenhum dos dois carrega a cena operacional de `localStorage`; esse armazenamento serve às preferências do editor e aos rascunhos locais.
 
 O conteúdo `programming.javascript` permanece inerte. Só descrições declarativas validadas e animações já suportadas pelo motor são renderizadas. A CSP, os limites do QuickJS e os caminhos de acesso a PI não são alterados. Compartilhamento público de projetos 3D permanece indisponível até a Fase 8.
 

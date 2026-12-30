@@ -601,9 +601,7 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [presentationMode]);
   const [dashboardUid, setDashboardUid] = useState<string | undefined>(getDashboardUidFromLocation);
-  const [dashboardLoadState, setDashboardLoadState] = useState<DashboardLoadState>(() => (
-    cachedDashboardDocument ? 'loaded' : getDashboardUidFromLocation() ? 'loading' : 'idle'
-  ));
+  const [dashboardLoadState, setDashboardLoadState] = useState<DashboardLoadState>(() => getDashboardUidFromLocation() ? 'loading' : 'idle');
   const [folders, setFolders] = useState<GrafanaDashboardFolder[]>([]);
   const [selectedFolderUid, setSelectedFolderUid] = useState('');
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
@@ -613,9 +611,9 @@ export function App() {
   const [expandedFolderUids, setExpandedFolderUids] = useState<string[]>([]);
   const [saveValidationError, setSaveValidationError] = useState('');
   const [sharingDisplay, setSharingDisplay] = useState(false);
-  const [dashboardNeeds3dPanelMigration, setDashboardNeeds3dPanelMigration] = useState(false);
-  const [dashboardMigrationState, setDashboardMigrationState] = useState<'idle' | 'running' | 'success' | 'error' | 'conflict'>('idle');
-  const [dashboardMigrationMessage, setDashboardMigrationMessage] = useState('');
+  const [dashboardCanPublishNative3dPanel, setDashboardCanPublishNative3dPanel] = useState(false);
+  const [nativePanelPublishState, setNativePanelPublishState] = useState<'idle' | 'running' | 'success' | 'error' | 'conflict'>('idle');
+  const [nativePanelPublishMessage, setNativePanelPublishMessage] = useState('');
 
   const handleShareDisplay = useCallback(async () => {
     if (!dashboardUid || sharingDisplay) return;
@@ -631,25 +629,25 @@ export function App() {
     }
   }, [dashboardUid, sharingDisplay]);
 
-  const handleMigrateLegacy3DDashboard = useCallback(async () => {
-    if (!dashboardUid || !dashboardCanEdit || !dashboardNeeds3dPanelMigration || dashboardMigrationState === 'running') {return;}
-    setDashboardMigrationState('running');
-    setDashboardMigrationMessage('');
+  const handlePublishNative3dPanel = useCallback(async () => {
+    if (!dashboardUid || !dashboardCanEdit || !dashboardCanPublishNative3dPanel || nativePanelPublishState === 'running') {return;}
+    setNativePanelPublishState('running');
+    setNativePanelPublishMessage('');
     try {
       const migrated = await migrateLegacy3DDashboard(dashboardUid, dashboardVersion,
         (backup) => downloadLegacyDashboardBackup(dashboardUid, backup));
       setDashboardVersion(migrated.version ?? (dashboardVersion === undefined ? undefined : dashboardVersion + 1));
-      setDashboardNeeds3dPanelMigration(false);
-      setDashboardMigrationState('success');
-      setDashboardMigrationMessage('Painel operacional 3D atualizado. O JSON original foi baixado antes da migração.');
+      setDashboardCanPublishNative3dPanel(false);
+      setNativePanelPublishState('success');
+      setNativePanelPublishMessage('Painel operacional 3D publicado. O JSON original foi baixado antes da publicação.');
     } catch (error) {
       const conflict = error instanceof DashboardWriteConflictError;
-      setDashboardMigrationState(conflict ? 'conflict' : 'error');
-      setDashboardMigrationMessage(conflict
+      setNativePanelPublishState(conflict ? 'conflict' : 'error');
+      setNativePanelPublishMessage(conflict
         ? 'O dashboard mudou no servidor. Recarregue a versão atual antes de migrar.'
         : error instanceof Error ? error.message : 'Não foi possível migrar o dashboard 3D.');
     }
-  }, [dashboardCanEdit, dashboardMigrationState, dashboardNeeds3dPanelMigration, dashboardUid, dashboardVersion]);
+  }, [dashboardCanEdit, dashboardCanPublishNative3dPanel, dashboardUid, dashboardVersion, nativePanelPublishState]);
 
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'saved-dirty' | 'error' | 'conflict'>('idle');
 
@@ -783,11 +781,7 @@ export function App() {
 
     let active = true;
     const cachedDocument = getCachedDashboardDocument(uid);
-    if (cachedDocument) {
-      setDashboardLoadState('loaded');
-    } else {
-      setDashboardLoadState('loading');
-    }
+    setDashboardLoadState('loading');
     const requestDocument = effectiveDocumentRef.current;
     const requestDocumentFingerprint = serializePersistableDocument(requestDocument);
     loadPimsVisionDashboard(uid)
@@ -851,9 +845,9 @@ export function App() {
         setActiveModule(loadedDocument.vision3dProject || savedDocument.document.vision3dProject ? 'vision3d' : 'visualization');
         setDashboardVersion(savedDocument.version);
         setDashboardCanEdit(savedDocument.canEdit === true);
-        setDashboardNeeds3dPanelMigration(savedDocument.needs3dPanelMigration === true);
-        setDashboardMigrationState('idle');
-        setDashboardMigrationMessage('');
+        setDashboardCanPublishNative3dPanel(savedDocument.canPublishNative3dPanel === true);
+        setNativePanelPublishState('idle');
+        setNativePanelPublishMessage('');
         setDashboardLoadRevision((revision) => revision + 1);
         setSelectedFolderUid(savedDocument.folderUid);
         setDashboardLoadState('loaded');
@@ -1152,7 +1146,6 @@ export function App() {
         dashboardUid,
         selectedFolderUid,
         dashboardVersion,
-        (backup) => downloadLegacyDashboardBackup(dashboardUid, backup),
       );
       const changedDuringSave = serializePersistableDocument(documentRef.current) !== capturedDocumentFingerprint;
       setDocument((current) => serializePersistableDocument(current) === capturedDocumentFingerprint ? documentToSave : current);
@@ -1160,7 +1153,7 @@ export function App() {
       setDashboardUid(saved.uid);
       setDashboardVersion(saved.version ?? (dashboardVersion === undefined ? undefined : dashboardVersion + 1));
       setDashboardCanEdit(true);
-      setDashboardNeeds3dPanelMigration(false);
+      setDashboardCanPublishNative3dPanel(false);
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
       setDashboardLoadState('loaded');
@@ -1228,7 +1221,7 @@ export function App() {
       setDashboardUid(saved.uid);
       setDashboardVersion(saved.version);
       setDashboardCanEdit(true);
-      setDashboardNeeds3dPanelMigration(false);
+      setDashboardCanPublishNative3dPanel(false);
       setDashboardLoadConflict(undefined);
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
@@ -1507,14 +1500,14 @@ export function App() {
                 ))}
               </select>
             </div>
-            {dashboardNeeds3dPanelMigration && dashboardCanEdit && <button
+            {dashboardCanPublishNative3dPanel && dashboardCanEdit && <button
               type="button"
               className={styles.saveAsButton}
-              data-testid="pims-vision-migrate-legacy-3d-dashboard"
-              disabled={dashboardMigrationState === 'running' || saveState === 'saving'}
-              onClick={() => void handleMigrateLegacy3DDashboard()}
-              title="Baixa o JSON original e substitui somente o painel Text legado pelo painel operacional 3D."
-            >{dashboardMigrationState === 'running' ? 'Atualizando painel 3D…' : 'Atualizar painel 3D legado'}</button>}
+              data-testid="pims-vision-publish-native-3d-panel"
+              disabled={nativePanelPublishState === 'running' || saveState === 'saving'}
+              onClick={() => void handlePublishNative3dPanel()}
+              title="Baixa o JSON original e publica a cena neste dashboard usando o painel operacional 3D nativo."
+            >{nativePanelPublishState === 'running' ? 'Publicando painel 3D…' : 'Publicar painel operacional 3D'}</button>}
             <button
               type="button"
               className={styles.saveButton}
@@ -1537,7 +1530,7 @@ export function App() {
                 {dashboardLoadConflict ? `Conflito ao recarregar ${dashboardLoadConflict.uid}: edições locais e do servidor divergem em ${dashboardLoadConflict.fields.join(', ')}. Exporte as versões ou salve a local como novo dashboard.` : saveState === 'saved' ? 'Salvo no Grafana' : saveState === 'saved-dirty' ? 'Versão salva; há novas alterações pendentes.' : saveState === 'error' ? 'Não foi possível salvar' : saveState === 'conflict' ? 'Conflito de versão. Recarregue antes de salvar.' : ''}
               </span>
             )}
-            {dashboardMigrationMessage && <span role="status" className={dashboardMigrationState === 'error' || dashboardMigrationState === 'conflict' ? styles.saveError : styles.saveStatus}>{dashboardMigrationMessage}</span>}
+            {nativePanelPublishMessage && <span role="status" className={nativePanelPublishState === 'error' || nativePanelPublishState === 'conflict' ? styles.saveError : styles.saveStatus}>{nativePanelPublishMessage}</span>}
             {dashboardLoadConflict && <div role="group" aria-label="Resolver conflito de carregamento do dashboard" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               <button type="button" className={styles.saveAsButton} onClick={() => downloadDashboardDocument(dashboardLoadConflict.localDocument, 'local')}>Exportar versão local</button>
               <button type="button" className={styles.saveAsButton} onClick={() => downloadDashboardDocument(dashboardLoadConflict.serverDocument, 'servidor')}>Exportar versão do servidor</button>

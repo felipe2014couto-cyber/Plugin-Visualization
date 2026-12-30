@@ -13,6 +13,7 @@ interface Args {
   url: string;
   uid: string;
   action: 'dry-run' | 'apply' | 'rollback';
+  direction?: 'to-app' | 'to-native';
   backup?: string;
   rollback?: string;
   expectedVersion?: number;
@@ -26,7 +27,8 @@ const VISION_TAG = 'pims-vision';
 function usage(): never {
   console.log(`Uso:
   GRAFANA_API_TOKEN=... node -r ts-node/register scripts/dev/migrate-legacy-3d-dashboard.ts --uid UID [--url URL] [--dry-run]
-  GRAFANA_API_TOKEN=... node -r ts-node/register scripts/dev/migrate-legacy-3d-dashboard.ts --uid UID --apply --confirm-uid UID --backup /caminho/backup.json [--url URL]
+  GRAFANA_API_TOKEN=... node -r ts-node/register scripts/dev/migrate-legacy-3d-dashboard.ts --uid UID --apply --to-app --confirm-uid UID --backup /caminho/backup.json [--url URL]
+  GRAFANA_API_TOKEN=... node -r ts-node/register scripts/dev/migrate-legacy-3d-dashboard.ts --uid UID --apply --to-native --confirm-uid UID --backup /caminho/backup.json [--url URL]
   GRAFANA_API_TOKEN=... node -r ts-node/register scripts/dev/migrate-legacy-3d-dashboard.ts --uid UID --rollback /caminho/backup.json --expected-version N --confirm-uid UID --backup /caminho/pre-rollback.json [--url URL]
 
 Sem --apply ou --rollback, o utilitário executa somente dry-run. O token é lido de GRAFANA_API_TOKEN e nunca é mostrado.`);
@@ -39,7 +41,7 @@ function parseArgs(argv: string[]): Args {
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
     if (!key.startsWith('--')) {throw new Error(`Argumento inesperado: ${key}`);}
-    if (key === '--dry-run' || key === '--apply') {
+    if (key === '--dry-run' || key === '--apply' || key === '--to-app' || key === '--to-native') {
       if (values.has(key)) {throw new Error(`Argumento repetido: ${key}`);}
       values.set(key, true);
     } else {
@@ -54,7 +56,12 @@ function parseArgs(argv: string[]): Args {
   const apply = values.has('--apply');
   const rollback = values.get('--rollback');
   const dryRun = values.has('--dry-run');
+  const toApp = values.has('--to-app');
+  const toNative = values.has('--to-native');
   if (Number(apply) + Number(typeof rollback === 'string') + Number(dryRun) > 1) {throw new Error('Escolha apenas dry-run (padrão), --apply ou --rollback.');}
+  if (toApp && toNative) {throw new Error('Escolha somente uma direção: --to-app ou --to-native.');}
+  if ((toApp || toNative) && !apply) {throw new Error('--to-app/--to-native só são válidos com --apply.');}
+  if (apply && toApp === toNative) {throw new Error('--apply exige exatamente uma direção: --to-app ou --to-native.');}
   const backup = values.get('--backup');
   const confirmUid = values.get('--confirm-uid');
   const expectedVersionRaw = values.get('--expected-version');
@@ -70,6 +77,7 @@ function parseArgs(argv: string[]): Args {
     url: (typeof url === 'string' ? url : process.env.GRAFANA_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, ''),
     uid,
     action: apply ? 'apply' : typeof rollback === 'string' ? 'rollback' : 'dry-run',
+    direction: toApp ? 'to-app' : toNative ? 'to-native' : undefined,
     backup: typeof backup === 'string' ? backup : undefined,
     rollback: typeof rollback === 'string' ? rollback : undefined,
     expectedVersion,
@@ -177,26 +185,37 @@ async function main(): Promise<void> {
   if (args.action === 'dry-run') {
     const legacyPanels = panels.filter((panel) => legacyPanelMatches(panel, args.uid));
     const nativePanels = panels.filter((panel) => nativePanelMatches(panel, args.uid));
-    if (legacyPanels.length === 0 && nativePanels.length === 1) {
+    if (legacyPanels.length + nativePanels.length !== 1) {throw new Error(`Dry-run exige exatamente um painel app/native deste UID; Text=${legacyPanels.length}, nativo=${nativePanels.length}.`);}
+    const sourcePanel = legacyPanels[0] ?? nativePanels[0];
+    const grid = gridPos(sourcePanel);
+    const overlapsOtherPanel = panels.some((panel) => panel !== sourcePanel && overlaps({ ...grid, h: 24 }, panel.gridPos));
+    if (nativePanels.length === 1) {
       const options = isRecord(nativePanels[0].options) ? nativePanels[0].options : {};
       const operational = isRecord(options.operational3d) ? options.operational3d : {};
       if (stable(operational.project) !== stable(project)) {throw new Error('O projeto do painel operacional diverge do pimsVision persistido.');}
-      console.log(JSON.stringify({ action: 'dry-run', uid: args.uid, version: dashboard.version, folderUid: original.meta?.folderUid,
-        canEdit: original.meta?.canEdit, projectVersion: project.projectVersion, scenes: Array.isArray(project.scenes) ? project.scenes.length : 0,
-        components: Array.isArray(project.components) ? project.components.length : 0, nativePanelId: nativePanels[0].id,
-        panelType: nativePanels[0].type, permissionsReadable: true, otherPanelsPreserved: panels.length - 1,
-        state: 'already-native' }, null, 2));
-      console.log('Dashboard já usa o painel nativo; nenhum backup ou POST foi realizado.');
-      return;
     }
+    console.log(JSON.stringify({ action: 'dry-run', uid: args.uid, version: dashboard.version, folderUid: original.meta?.folderUid,
+      canEdit: original.meta?.canEdit, projectVersion: project.projectVersion, scenes: Array.isArray(project.scenes) ? project.scenes.length : 0,
+      components: Array.isArray(project.components) ? project.components.length : 0, sourcePanelId: sourcePanel.id,
+      panelType: sourcePanel.type, state: nativePanels.length ? 'native-panel' : 'app-redirect',
+      nativePublishWouldOverlap: legacyPanels.length === 1 ? overlapsOtherPanel : false,
+      permissionsReadable: true, otherPanelsPreserved: panels.length - 1 }, null, 2));
+    console.log('Somente leitura; nenhum backup ou POST foi realizado.');
+    return;
   }
 
   if (args.action === 'rollback') {
     const backup = JSON.parse(readFileSync(args.rollback!, 'utf8')) as DashboardEnvelope;
     if (!backup.dashboard || backup.dashboard.uid !== args.uid || !Array.isArray(backup.dashboard.panels)) {throw new Error('O arquivo de backup não contém este UID e uma lista de painéis.');}
     if (dashboard.version !== args.expectedVersion) {throw new Error(`Conflito: versão atual ${dashboard.version}, esperada ${args.expectedVersion}.`);}
-    if (!panels.some((panel) => nativePanelMatches(panel, args.uid))) {throw new Error('Rollback recusado: o estado atual não contém o painel nativo migrado.');}
-    if (!panelsOf(backup.dashboard).some((panel) => legacyPanelMatches(panel, args.uid))) {throw new Error('O backup não contém o painel Text legado original para este UID.');}
+    const backupPanels = panelsOf(backup.dashboard);
+    const currentIsNative = panels.filter((panel) => nativePanelMatches(panel, args.uid)).length === 1;
+    const currentIsAppRedirect = panels.filter((panel) => legacyPanelMatches(panel, args.uid)).length === 1;
+    const backupIsNative = backupPanels.filter((panel) => nativePanelMatches(panel, args.uid)).length === 1;
+    const backupIsAppRedirect = backupPanels.filter((panel) => legacyPanelMatches(panel, args.uid)).length === 1;
+    if (!((currentIsNative && backupIsAppRedirect) || (currentIsAppRedirect && backupIsNative))) {
+      throw new Error('Rollback recusado: o backup e o estado atual não representam lados opostos de uma migração app/native deste UID.');
+    }
     await confirm(`Confirme rollback do dashboard ${args.uid} para o JSON de ${basename(args.rollback!)}?`, args.uid);
     writeBackup(args.backup!, original);
     const restore = { ...backup.dashboard, version: dashboard.version };
@@ -211,41 +230,50 @@ async function main(): Promise<void> {
     return;
   }
 
-  const oldPanels = panels.filter((panel) => legacyPanelMatches(panel, args.uid));
-  if (oldPanels.length !== 1) {throw new Error(`Esperado exatamente um painel Text legado deste UID; encontrados ${oldPanels.length}.`);}
-  if (panels.some((panel) => nativePanelMatches(panel, args.uid))) {throw new Error('Já existe um painel nativo para este UID junto ao painel legado; migração interrompida para evitar duplicar a cena.');}
-  const oldPanel = oldPanels[0];
-  const grid = gridPos(oldPanel);
-  if (panels.some((panel) => panel !== oldPanel && overlaps(grid, panel.gridPos))) {
-    throw new Error('A área necessária à cena 3D se sobrepõe a outro painel. Reorganize o dashboard antes de migrar.');
+  const legacyPanels = panels.filter((panel) => legacyPanelMatches(panel, args.uid));
+  const nativePanels = panels.filter((panel) => nativePanelMatches(panel, args.uid));
+  const sourcePanels = args.direction === 'to-app' ? nativePanels : legacyPanels;
+  if (sourcePanels.length !== 1 || (args.direction === 'to-app' ? legacyPanels.length !== 0 || nativePanels.length !== 1 : nativePanels.length !== 0 || legacyPanels.length !== 1)) {
+    throw new Error(args.direction === 'to-app'
+      ? `Para abrir no app, esperado um painel nativo e nenhum redirect; encontrados nativo=${nativePanels.length}, Text=${legacyPanels.length}.`
+      : `Para publicar nativo, esperado um redirect Text e nenhum painel nativo; encontrados Text=${legacyPanels.length}, nativo=${nativePanels.length}.`);
   }
-  if (args.action === 'dry-run') {
-    console.log(JSON.stringify({ action: 'dry-run', uid: args.uid, version: dashboard.version, folderUid: original.meta?.folderUid,
-      canEdit: original.meta?.canEdit, projectVersion: project.projectVersion, scenes: Array.isArray(project.scenes) ? project.scenes.length : 0,
-      components: Array.isArray(project.components) ? project.components.length : 0, legacyPanelId: oldPanel.id, gridPos: grid,
-      permissionsReadable: true, otherPanelsPreserved: panels.length - 1 }, null, 2));
-    console.log('Nenhum backup ou POST foi realizado.');
-    return;
+  const oldPanel = sourcePanels[0];
+  const existingGrid = gridPos(oldPanel);
+  const targetGrid = args.direction === 'to-app' ? { ...existingGrid, h: 1 } : existingGrid;
+  if (args.direction === 'to-native' && panels.some((panel) => panel !== oldPanel && overlaps(targetGrid, panel.gridPos))) {
+    throw new Error('A área necessária à cena 3D se sobrepõe a outro painel. Reorganize o dashboard antes de publicar.');
   }
 
   await confirm(`Confirme migração individual do dashboard ${args.uid} na versão ${dashboard.version}?`, args.uid);
   writeBackup(args.backup!, original);
   const savedDocument = isRecord(dashboard.pimsVision) ? dashboard.pimsVision : {};
-  const migratedPanel = {
-    id: oldPanel.id,
-    type: PANEL_ID,
-    title: savedDocument.name ?? dashboard.title,
-    transparent: true,
-    gridPos: grid,
-    datasource: { type: 'datasource', uid: '-- Mixed --' },
-    targets: [],
-    options: {
-      display: dashboard.pimsVision,
-      refIds: {},
-      limitRefIds: [],
-      operational3d: { dashboardUid: args.uid, project },
-    },
-  };
+  const appUrlParams = new URLSearchParams({ dashboardUid: args.uid, module: 'vision3d' });
+  const appUrl = `${APP_URL}?${appUrlParams.toString()}`;
+  const migratedPanel = args.direction === 'to-app'
+    ? {
+      id: oldPanel.id,
+      type: 'text',
+      title: '',
+      transparent: true,
+      gridPos: targetGrid,
+      options: { mode: 'html', content: `<iframe src="about:blank" style="display:none;width:0;height:0;border:0;" onload="try{window.location.replace('${appUrl}')}catch(e){}"></iframe>` },
+    }
+    : {
+      id: oldPanel.id,
+      type: PANEL_ID,
+      title: savedDocument.name ?? dashboard.title,
+      transparent: true,
+      gridPos: targetGrid,
+      datasource: { type: 'datasource', uid: '-- Mixed --' },
+      targets: [],
+      options: {
+        display: dashboard.pimsVision,
+        refIds: {},
+        limitRefIds: [],
+        operational3d: { dashboardUid: args.uid, project },
+      },
+    };
   const nextPanels = panels.map((panel) => panel === oldPanel ? migratedPanel : panel);
   await requestJson(`${args.url}/api/dashboards/db`, token, 'POST', {
     dashboard: { ...dashboard, panels: nextPanels, version: dashboard.version },
@@ -257,23 +285,30 @@ async function main(): Promise<void> {
   const verifiedDashboard = verified.dashboard;
   if (!verifiedDashboard) {throw new Error('A leitura posterior não retornou dashboard. Preserve o backup e investigue o Grafana.');}
   const verifiedPanels = panelsOf(verified.dashboard);
-  const native = verifiedPanels.find((panel) => nativePanelMatches(panel, args.uid));
-  const nativeOptionsValue = native?.options;
-  const nativeOptions = isRecord(nativeOptionsValue) ? nativeOptionsValue : {};
-  const nativeOperational = isRecord(nativeOptions.operational3d) ? nativeOptions.operational3d : {};
+  const verifiedTarget = args.direction === 'to-app'
+    ? verifiedPanels.find((panel) => legacyPanelMatches(panel, args.uid))
+    : verifiedPanels.find((panel) => nativePanelMatches(panel, args.uid));
+  const verifiedTargetOptionsValue: unknown = verifiedTarget?.options;
+  const nativeOptionsValue = isRecord(verifiedTargetOptionsValue) ? verifiedTargetOptionsValue : {};
+  const nativeOperational = isRecord(nativeOptionsValue.operational3d) ? nativeOptionsValue.operational3d : {};
   const verifiedProject = nativeOperational.project;
-  const nonTargetPanels = verifiedPanels.filter((panel) => !nativePanelMatches(panel, args.uid));
+  const nonTargetPanels = verifiedPanels.filter((panel) => panel !== verifiedTarget);
   const previousNonTargetPanels = panels.filter((panel) => panel !== oldPanel);
   const permissionsAfter = await requestJson(permissionUrl, token);
-  if (verifiedDashboard.uid !== args.uid || !native || stable(verifiedProject) !== stable(project)
+  const verifiedTargetOptions = nativeOptionsValue;
+  const verifiedRedirectContent = typeof verifiedTargetOptions.content === 'string' ? verifiedTargetOptions.content : '';
+  const targetIsValid = args.direction === 'to-app'
+    ? verifiedTarget?.type === 'text' && verifiedRedirectContent.includes(`dashboardUid=${encodeURIComponent(args.uid)}&module=vision3d`)
+    : verifiedTarget?.type === PANEL_ID && stable(verifiedProject) === stable(project);
+  if (verifiedDashboard.uid !== args.uid || !targetIsValid
     || stable(verifiedDashboard.pimsVision) !== stable(dashboard.pimsVision)
     || stable(nonTargetPanels) !== stable(previousNonTargetPanels)
     || verified.meta?.folderUid !== original.meta?.folderUid
     || stable(permissionsAfter) !== stable(permissions)) {
     throw new Error('O POST terminou, mas a leitura posterior detectou divergência em UID, projeto, painéis, pasta ou permissões. Preserve o backup e não repita antes de investigar.');
   }
-  console.log(`Migração confirmada por leitura posterior. UID=${args.uid}; versão=${verifiedDashboard.version}; tipo=${native.type}; cenas=${Array.isArray(project.scenes) ? project.scenes.length : 0}.`);
-  console.log('Permissões e pasta permaneceram idênticas; todos os painéis não migrados foram comparados com o JSON original.');
+  console.log(`Migração confirmada por leitura posterior. UID=${args.uid}; versão=${verifiedDashboard.version}; tipo=${verifiedTarget?.type}; direção=${args.direction}; cenas=${Array.isArray(project.scenes) ? project.scenes.length : 0}.`);
+  console.log('Permissões, pasta e painéis não migrados permaneceram idênticos ao JSON original.');
 }
 
 async function confirm(message: string, expectedUid: string): Promise<void> {
