@@ -174,6 +174,23 @@ async function main(): Promise<void> {
   const permissions = await requestJson(permissionUrl, token);
   const panels = panelsOf(dashboard);
 
+  if (args.action === 'dry-run') {
+    const legacyPanels = panels.filter((panel) => legacyPanelMatches(panel, args.uid));
+    const nativePanels = panels.filter((panel) => nativePanelMatches(panel, args.uid));
+    if (legacyPanels.length === 0 && nativePanels.length === 1) {
+      const options = isRecord(nativePanels[0].options) ? nativePanels[0].options : {};
+      const operational = isRecord(options.operational3d) ? options.operational3d : {};
+      if (stable(operational.project) !== stable(project)) {throw new Error('O projeto do painel operacional diverge do pimsVision persistido.');}
+      console.log(JSON.stringify({ action: 'dry-run', uid: args.uid, version: dashboard.version, folderUid: original.meta?.folderUid,
+        canEdit: original.meta?.canEdit, projectVersion: project.projectVersion, scenes: Array.isArray(project.scenes) ? project.scenes.length : 0,
+        components: Array.isArray(project.components) ? project.components.length : 0, nativePanelId: nativePanels[0].id,
+        panelType: nativePanels[0].type, permissionsReadable: true, otherPanelsPreserved: panels.length - 1,
+        state: 'already-native' }, null, 2));
+      console.log('Dashboard já usa o painel nativo; nenhum backup ou POST foi realizado.');
+      return;
+    }
+  }
+
   if (args.action === 'rollback') {
     const backup = JSON.parse(readFileSync(args.rollback!, 'utf8')) as DashboardEnvelope;
     if (!backup.dashboard || backup.dashboard.uid !== args.uid || !Array.isArray(backup.dashboard.panels)) {throw new Error('O arquivo de backup não contém este UID e uma lista de painéis.');}
@@ -196,6 +213,7 @@ async function main(): Promise<void> {
 
   const oldPanels = panels.filter((panel) => legacyPanelMatches(panel, args.uid));
   if (oldPanels.length !== 1) {throw new Error(`Esperado exatamente um painel Text legado deste UID; encontrados ${oldPanels.length}.`);}
+  if (panels.some((panel) => nativePanelMatches(panel, args.uid))) {throw new Error('Já existe um painel nativo para este UID junto ao painel legado; migração interrompida para evitar duplicar a cena.');}
   const oldPanel = oldPanels[0];
   const grid = gridPos(oldPanel);
   if (panels.some((panel) => panel !== oldPanel && overlaps(grid, panel.gridPos))) {
