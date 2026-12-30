@@ -53,7 +53,9 @@ import {
   getPimsVisionStorageContext,
   loadPimsVisionDashboard,
   loadPimsVisionFolders,
+  migrateLegacy3DDashboard,
   savePimsVisionDashboard,
+  type Legacy3DDashboardBackup,
   type GrafanaDashboardFolder,
 } from '../../grafana/dashboardPersistence';
 import { cloneSceneProjectForSaveAs, serializeSceneProject, type SceneProjectDocument } from '../../vision3d/scene/SceneProject';
@@ -266,6 +268,17 @@ function downloadDashboardDocument(document: DisplayDocument, suffix: 'local' | 
   const link = globalThis.document.createElement('a');
   link.href = url; link.download = `dashboard-${suffix}-${Date.now()}.json`; link.click();
   URL.revokeObjectURL(url);
+}
+
+function downloadLegacyDashboardBackup(uid: string, backup: Legacy3DDashboardBackup): void {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = globalThis.document.createElement('a');
+  link.href = url;
+  link.download = `dashboard-${safeUid}-before-3d-migration-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function getProgrammingPiPointKey(point: PiPointSearchResult): string {
@@ -600,6 +613,9 @@ export function App() {
   const [expandedFolderUids, setExpandedFolderUids] = useState<string[]>([]);
   const [saveValidationError, setSaveValidationError] = useState('');
   const [sharingDisplay, setSharingDisplay] = useState(false);
+  const [dashboardNeeds3dPanelMigration, setDashboardNeeds3dPanelMigration] = useState(false);
+  const [dashboardMigrationState, setDashboardMigrationState] = useState<'idle' | 'running' | 'success' | 'error' | 'conflict'>('idle');
+  const [dashboardMigrationMessage, setDashboardMigrationMessage] = useState('');
 
   const handleShareDisplay = useCallback(async () => {
     if (!dashboardUid || sharingDisplay) return;
@@ -614,6 +630,26 @@ export function App() {
       setSharingDisplay(false);
     }
   }, [dashboardUid, sharingDisplay]);
+
+  const handleMigrateLegacy3DDashboard = useCallback(async () => {
+    if (!dashboardUid || !dashboardCanEdit || !dashboardNeeds3dPanelMigration || dashboardMigrationState === 'running') {return;}
+    setDashboardMigrationState('running');
+    setDashboardMigrationMessage('');
+    try {
+      const migrated = await migrateLegacy3DDashboard(dashboardUid, dashboardVersion,
+        (backup) => downloadLegacyDashboardBackup(dashboardUid, backup));
+      setDashboardVersion(migrated.version ?? (dashboardVersion === undefined ? undefined : dashboardVersion + 1));
+      setDashboardNeeds3dPanelMigration(false);
+      setDashboardMigrationState('success');
+      setDashboardMigrationMessage('Painel operacional 3D atualizado. O JSON original foi baixado antes da migração.');
+    } catch (error) {
+      const conflict = error instanceof DashboardWriteConflictError;
+      setDashboardMigrationState(conflict ? 'conflict' : 'error');
+      setDashboardMigrationMessage(conflict
+        ? 'O dashboard mudou no servidor. Recarregue a versão atual antes de migrar.'
+        : error instanceof Error ? error.message : 'Não foi possível migrar o dashboard 3D.');
+    }
+  }, [dashboardCanEdit, dashboardMigrationState, dashboardNeeds3dPanelMigration, dashboardUid, dashboardVersion]);
 
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'saved-dirty' | 'error' | 'conflict'>('idle');
 
@@ -815,6 +851,9 @@ export function App() {
         setActiveModule(loadedDocument.vision3dProject || savedDocument.document.vision3dProject ? 'vision3d' : 'visualization');
         setDashboardVersion(savedDocument.version);
         setDashboardCanEdit(savedDocument.canEdit === true);
+        setDashboardNeeds3dPanelMigration(savedDocument.needs3dPanelMigration === true);
+        setDashboardMigrationState('idle');
+        setDashboardMigrationMessage('');
         setDashboardLoadRevision((revision) => revision + 1);
         setSelectedFolderUid(savedDocument.folderUid);
         setDashboardLoadState('loaded');
@@ -1108,13 +1147,20 @@ export function App() {
         ...getDocumentWithProgrammingDraft(document, editingProgrammingElementId, programmingDraft),
         timeSelection: { startExpression, endExpression },
       };
-      const saved = await savePimsVisionDashboard(documentToSave, dashboardUid, selectedFolderUid, dashboardVersion);
+      const saved = await savePimsVisionDashboard(
+        documentToSave,
+        dashboardUid,
+        selectedFolderUid,
+        dashboardVersion,
+        (backup) => downloadLegacyDashboardBackup(dashboardUid, backup),
+      );
       const changedDuringSave = serializePersistableDocument(documentRef.current) !== capturedDocumentFingerprint;
       setDocument((current) => serializePersistableDocument(current) === capturedDocumentFingerprint ? documentToSave : current);
       setServerProjectBaseline(documentToSave.vision3dProject);
       setDashboardUid(saved.uid);
       setDashboardVersion(saved.version ?? (dashboardVersion === undefined ? undefined : dashboardVersion + 1));
       setDashboardCanEdit(true);
+      setDashboardNeeds3dPanelMigration(false);
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
       setDashboardLoadState('loaded');
@@ -1182,6 +1228,7 @@ export function App() {
       setDashboardUid(saved.uid);
       setDashboardVersion(saved.version);
       setDashboardCanEdit(true);
+      setDashboardNeeds3dPanelMigration(false);
       setDashboardLoadConflict(undefined);
       cacheDashboardDocument(saved.uid, documentToSave);
       baselineDocumentFingerprintRef.current = serializePersistableDocument(documentToSave);
@@ -1460,6 +1507,14 @@ export function App() {
                 ))}
               </select>
             </div>
+            {dashboardNeeds3dPanelMigration && dashboardCanEdit && <button
+              type="button"
+              className={styles.saveAsButton}
+              data-testid="pims-vision-migrate-legacy-3d-dashboard"
+              disabled={dashboardMigrationState === 'running' || saveState === 'saving'}
+              onClick={() => void handleMigrateLegacy3DDashboard()}
+              title="Baixa o JSON original e substitui somente o painel Text legado pelo painel operacional 3D."
+            >{dashboardMigrationState === 'running' ? 'Atualizando painel 3D…' : 'Atualizar painel 3D legado'}</button>}
             <button
               type="button"
               className={styles.saveButton}
@@ -1482,6 +1537,7 @@ export function App() {
                 {dashboardLoadConflict ? `Conflito ao recarregar ${dashboardLoadConflict.uid}: edições locais e do servidor divergem em ${dashboardLoadConflict.fields.join(', ')}. Exporte as versões ou salve a local como novo dashboard.` : saveState === 'saved' ? 'Salvo no Grafana' : saveState === 'saved-dirty' ? 'Versão salva; há novas alterações pendentes.' : saveState === 'error' ? 'Não foi possível salvar' : saveState === 'conflict' ? 'Conflito de versão. Recarregue antes de salvar.' : ''}
               </span>
             )}
+            {dashboardMigrationMessage && <span role="status" className={dashboardMigrationState === 'error' || dashboardMigrationState === 'conflict' ? styles.saveError : styles.saveStatus}>{dashboardMigrationMessage}</span>}
             {dashboardLoadConflict && <div role="group" aria-label="Resolver conflito de carregamento do dashboard" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               <button type="button" className={styles.saveAsButton} onClick={() => downloadDashboardDocument(dashboardLoadConflict.localDocument, 'local')}>Exportar versão local</button>
               <button type="button" className={styles.saveAsButton} onClick={() => downloadDashboardDocument(dashboardLoadConflict.serverDocument, 'servidor')}>Exportar versão do servidor</button>

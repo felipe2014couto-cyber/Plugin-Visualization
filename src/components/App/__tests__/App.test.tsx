@@ -118,7 +118,7 @@ describe('App', () => {
       if (url === '/api/user') {return Promise.resolve({ id: 1, login: 'viewer' });}
       if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
       if (url === '/api/dashboards/uid/dashboard-3d') {
-        return Promise.resolve({ dashboard: { version: 12, pimsVision: { ...createDisplayDocument({ name: 'Projeto 3D' }), vision3dProject: project } }, meta: { folderUid: 'folder-3d' } });
+        return Promise.resolve({ dashboard: { version: 12, pimsVision: { ...createDisplayDocument({ name: 'Projeto 3D' }), vision3dProject: project } }, meta: { folderUid: 'folder-3d', canEdit: true } });
       }
       return Promise.resolve({});
     });
@@ -173,6 +173,37 @@ describe('App', () => {
     expect(await screen.findByTestId('app-readonly-3d-viewer')).toHaveAttribute('data-readonly', 'true');
     expect(screen.getByTestId('pims-vision-save-dashboard')).toBeDisabled();
     expect(screen.getByTestId('pims-vision-save-as-dashboard')).toBeDisabled();
+  });
+
+  it('offers explicit legacy 3D migration only after Grafana confirms edit permission', async () => {
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=dashboard-legacy&module=vision3d');
+    const project = createSceneProject(createEmptyScene());
+    mockGetBackendSrv.mockImplementation((url: string) => {
+      if (url === '/api/user') {return Promise.resolve({ id: 1, login: 'editor' });}
+      if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
+      if (url === '/api/dashboards/uid/dashboard-legacy') {
+        return Promise.resolve({ dashboard: {
+          uid: 'dashboard-legacy', id: 7, title: 'Projeto 3D legado', version: 4, tags: ['pims-vision'],
+          pimsVision: { ...createDisplayDocument({ name: 'Projeto 3D legado' }), vision3dProject: project },
+          panels: [{ id: 1, type: 'text', gridPos: { x: 0, y: 0, w: 24, h: 1 }, options: { mode: 'html', content: '<iframe src="/a/pims-vision-app?dashboardUid=dashboard-legacy"></iframe>' } }],
+        }, meta: { folderUid: 'folder-7', canEdit: true } });
+      }
+      return Promise.resolve({});
+    });
+    mockPostBackendSrv.mockResolvedValue({ uid: 'dashboard-legacy', url: '/d/dashboard-legacy', version: 5 });
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: jest.fn(() => 'blob:backup') });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: jest.fn() });
+    jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+
+    render(<App />);
+
+    fireEvent.click(await screen.findByTestId('pims-vision-migrate-legacy-3d-dashboard'));
+    await waitFor(() => expect(mockPostBackendSrv).toHaveBeenCalledWith('/api/dashboards/db', expect.objectContaining({
+      folderUid: 'folder-7', overwrite: true,
+      dashboard: expect.objectContaining({ uid: 'dashboard-legacy', version: 4, panels: [expect.objectContaining({ type: 'pims-display-preview-panel' })] }),
+    })));
+    expect(await screen.findByText('Painel operacional 3D atualizado. O JSON original foi baixado antes da migração.')).toBeInTheDocument();
   });
 
   it('usa PlotData para séries numéricas e Recorded para estados no carregamento final do popup', async () => {
@@ -539,7 +570,7 @@ describe('App', () => {
         return Promise.resolve([]);
       }
       if (url.startsWith('/api/dashboards/uid/current-dashboard-uid')) {
-        return Promise.resolve({ dashboard: { version: 3, pimsVision: document }, meta: { folderUid: 'folder-uid' } });
+        return Promise.resolve({ dashboard: { version: 3, pimsVision: document }, meta: { folderUid: 'folder-uid', canEdit: true } });
       }
       return Promise.resolve({});
     });
@@ -568,7 +599,7 @@ describe('App', () => {
       if (url === '/api/user') {return Promise.resolve({ id: 1, login: 'admin' });}
       if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
       if (url.startsWith('/api/search?type=dash-folder')) {return Promise.resolve([]);}
-      if (url.startsWith('/api/dashboards/uid/current-dashboard-uid')) {return Promise.resolve({ dashboard: { version: 3, pimsVision: document }, meta: { folderUid: 'folder-uid' } });}
+      if (url.startsWith('/api/dashboards/uid/current-dashboard-uid')) {return Promise.resolve({ dashboard: { version: 3, pimsVision: document }, meta: { folderUid: 'folder-uid', canEdit: true } });}
       return Promise.resolve({});
     });
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
@@ -593,7 +624,7 @@ describe('App', () => {
       if (url === '/api/user') {return Promise.resolve({ id: 1, login: 'admin' });}
       if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
       if (url.startsWith('/api/search?type=dash-folder')) {return Promise.resolve([]);}
-      if (url.startsWith('/api/dashboards/uid/current-dashboard-uid')) {return Promise.resolve({ dashboard: { version: 3, pimsVision: document }, meta: { folderUid: 'folder-uid' } });}
+      if (url.startsWith('/api/dashboards/uid/current-dashboard-uid')) {return Promise.resolve({ dashboard: { version: 3, pimsVision: document }, meta: { folderUid: 'folder-uid', canEdit: true } });}
       return Promise.resolve({});
     });
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
@@ -620,30 +651,36 @@ describe('App', () => {
     expect(mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.vision3dProject.projectId).toBe(submittedProjectId);
   }, 30_000);
 
-  it('mescla edição 3D local com mudança 2D do servidor durante a abertura sem descartar nenhum lado', async () => {
+  it('confirma permissão antes de habilitar edição de um cache e preserva dados do dashboard ao salvar', async () => {
     const uid = 'cached-dashboard-uid';
     globalThis.history.replaceState(null, '', `/a/pims-vision-app?dashboardUid=${uid}`);
     const base = createDisplayDocument({ name: 'Dashboard em cache' });
     base.vision3dProject = createSceneProject(createEmptyScene());
     sessionStorage.setItem(`aperam-visualization-dashboard:${encodeURIComponent(uid)}`, JSON.stringify(base));
     const serverDocument = { ...base, name: 'Nome atualizado no servidor' };
-    let resolveDashboard: ((value: { dashboard: { version: number; pimsVision: typeof serverDocument }; meta: { folderUid: string } }) => void) | undefined;
+    let dashboardReadCount = 0;
+    let resolveDashboard: ((value: { dashboard: { version: number; pimsVision: typeof serverDocument }; meta: { folderUid: string; canEdit: boolean } }) => void) | undefined;
     mockGetBackendSrv.mockImplementation((url: string) => {
       if (url === '/api/user') {return Promise.resolve({ id: 1, login: 'admin' });}
       if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
       if (url.startsWith('/api/search?type=dash-folder')) {return Promise.resolve([]);}
-      if (url.startsWith(`/api/dashboards/uid/${uid}`)) {return new Promise((resolve) => {resolveDashboard = resolve;});}
+      if (url.startsWith(`/api/dashboards/uid/${uid}`)) {
+        dashboardReadCount += 1;
+        if (dashboardReadCount === 1) {return new Promise((resolve) => {resolveDashboard = resolve;});}
+        return Promise.resolve({ dashboard: { version: 4, pimsVision: serverDocument }, meta: { folderUid: 'folder-uid', canEdit: true } });
+      }
       return Promise.resolve({});
     });
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
 
     render(<App />);
     fireEvent.click(await screen.findByTestId('pims-vision-3d-tab'));
+    expect(await screen.findByTestId('app-readonly-3d-viewer')).toHaveAttribute('data-readonly', 'true');
+    resolveDashboard?.({ dashboard: { version: 4, pimsVision: serverDocument }, meta: { folderUid: 'folder-uid', canEdit: true } });
     fireEvent.click(await screen.findByRole('button', { name: 'Editar projeto 3D' }));
     await waitFor(() => expect(screen.getByTestId('pims-vision-save-dashboard')).toHaveTextContent('Salvar*'));
-    resolveDashboard?.({ dashboard: { version: 4, pimsVision: serverDocument }, meta: { folderUid: 'folder-uid' } });
 
-    expect(await screen.findByText('Versão salva; há novas alterações pendentes.')).toBeInTheDocument();
+    expect(screen.getByTestId('pims-vision-save-dashboard')).toHaveTextContent('Salvar*');
     fireEvent.click(screen.getByTestId('pims-vision-save-dashboard'));
     await waitFor(() => expect(mockPostBackendSrv).toHaveBeenCalledTimes(1));
     expect(mockPostBackendSrv.mock.calls[0][1].dashboard.version).toBe(4);
@@ -651,14 +688,14 @@ describe('App', () => {
     expect(mockPostBackendSrv.mock.calls[0][1].dashboard.pimsVision.vision3dProject.scenes).toHaveLength(1);
   }, 30_000);
 
-  it('bloqueia sobrescrita quando as versões local e do servidor mudaram o mesmo projeto', async () => {
+  it('mantém cache 3D em somente leitura até o servidor confirmar permissão', async () => {
     const uid = 'conflicting-dashboard-uid';
     globalThis.history.replaceState(null, '', `/a/pims-vision-app?dashboardUid=${uid}`);
     const base = createDisplayDocument({ name: 'Dashboard conflitante' });
     base.vision3dProject = createSceneProject(createEmptyScene());
     sessionStorage.setItem(`aperam-visualization-dashboard:${encodeURIComponent(uid)}`, JSON.stringify(base));
     const serverDocument = { ...base, vision3dProject: { ...base.vision3dProject!, scenes: [{ ...base.vision3dProject!.scenes[0], name: 'Projeto do servidor' }] } };
-    let resolveDashboard: ((value: { dashboard: { version: number; pimsVision: typeof serverDocument }; meta: { folderUid: string } }) => void) | undefined;
+    let resolveDashboard: ((value: { dashboard: { version: number; pimsVision: typeof serverDocument }; meta: { folderUid: string; canEdit: boolean } }) => void) | undefined;
     mockGetBackendSrv.mockImplementation((url: string) => {
       if (url === '/api/user') {return Promise.resolve({ id: 1, login: 'admin' });}
       if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
@@ -670,13 +707,11 @@ describe('App', () => {
 
     render(<App />);
     fireEvent.click(await screen.findByTestId('pims-vision-3d-tab'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Editar projeto 3D' }));
-    resolveDashboard?.({ dashboard: { version: 5, pimsVision: serverDocument }, meta: { folderUid: 'folder-uid' } });
-
-    expect(await screen.findByText(/Conflito ao recarregar conflicting-dashboard-uid/)).toBeInTheDocument();
+    expect(await screen.findByTestId('app-readonly-3d-viewer')).toHaveAttribute('data-readonly', 'true');
     expect(screen.getByTestId('pims-vision-save-dashboard')).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Exportar versão local' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Exportar versão do servidor' })).toBeInTheDocument();
+    resolveDashboard?.({ dashboard: { version: 5, pimsVision: serverDocument }, meta: { folderUid: 'folder-uid', canEdit: true } });
+    expect(await screen.findByRole('button', { name: 'Editar projeto 3D' })).toBeInTheDocument();
+    expect(screen.getByTestId('pims-vision-save-dashboard')).toBeEnabled();
     expect(mockPostBackendSrv).not.toHaveBeenCalled();
   }, 30_000);
 
@@ -772,7 +807,7 @@ describe('App', () => {
     const dashboard = { ...initial, elements: [existing] };
     const get = mockGetBackendSrv.getMockImplementation()!;
     mockGetBackendSrv.mockImplementation((url: string) => url === '/api/dashboards/uid/programming-remove-tags'
-      ? Promise.resolve({ dashboard: { pimsVision: dashboard, version: 3 } })
+      ? Promise.resolve({ dashboard: { pimsVision: dashboard, version: 3 }, meta: { canEdit: true } })
       : get(url));
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
     globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=programming-remove-tags');
@@ -830,7 +865,7 @@ describe('App', () => {
     const dashboard = { ...initial, elements: [existing] };
     const get = mockGetBackendSrv.getMockImplementation()!;
     mockGetBackendSrv.mockImplementation((url: string) => url === '/api/dashboards/uid/programming-add-existing'
-      ? Promise.resolve({ dashboard: { pimsVision: dashboard } })
+      ? Promise.resolve({ dashboard: { pimsVision: dashboard }, meta: { canEdit: true } })
       : get(url));
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
 
@@ -863,7 +898,7 @@ describe('App', () => {
     const dashboard = { ...initial, elements: [existing] };
     const get = mockGetBackendSrv.getMockImplementation()!;
     mockGetBackendSrv.mockImplementation((url: string) => url === '/api/dashboards/uid/programming-create-after-edit'
-      ? Promise.resolve({ dashboard: { pimsVision: dashboard } })
+      ? Promise.resolve({ dashboard: { pimsVision: dashboard }, meta: { canEdit: true } })
       : get(url));
     checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
 

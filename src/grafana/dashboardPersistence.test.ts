@@ -6,7 +6,7 @@ jest.mock('@grafana/runtime', () => ({ getBackendSrv: () => ({ get: mockGet, pos
 import { createDisplayDocument } from '../display';
 import { createEmptyScene } from '../vision3d/scene/SceneDocument';
 import { createSceneProject } from '../vision3d/scene/SceneProject';
-import { getPimsVisionStorageContext, loadPimsVisionDashboard, savePimsVisionDashboard, DashboardWriteConflictError } from './dashboardPersistence';
+import { getPimsVisionStorageContext, loadPimsVisionDashboard, migrateLegacy3DDashboard, savePimsVisionDashboard, DashboardWriteConflictError } from './dashboardPersistence';
 
 describe('Pims Vision dashboard persistence', () => {
   beforeEach(() => {mockGet.mockReset(); mockPost.mockReset();});
@@ -37,6 +37,7 @@ describe('Pims Vision dashboard persistence', () => {
   it('saves the project atomically with the existing display document and dashboard version', async () => {
     const project = createSceneProject(createEmptyScene());
     const document = { ...createDisplayDocument({ name: 'Projeto 3D' }), vision3dProject: project };
+    mockGet.mockResolvedValue({ dashboard: { uid: 'dashboard-a', title: 'Anterior', version: 6, tags: ['industrial'], panels: [] }, meta: { folderUid: 'folder-a', canEdit: true } });
     mockPost.mockResolvedValue({ uid: 'dashboard-a', url: '/d/dashboard-a', version: 7 });
     await savePimsVisionDashboard(document, 'dashboard-a', 'folder-a', 6);
     expect(mockPost).toHaveBeenCalledWith('/api/dashboards/db', expect.objectContaining({
@@ -59,6 +60,127 @@ describe('Pims Vision dashboard persistence', () => {
     expect(dashboard.panels[0].type).toBe('text');
     expect(dashboard.panels[0].options.mode).toBe('html');
     expect(dashboard.panels[0].options.content).toContain('/a/pims-vision-app?dashboardUid=');
+  });
+
+  it('identifies a tagged 3D dashboard whose single panel is the legacy app redirect', async () => {
+    const project = createSceneProject(createEmptyScene());
+    mockGet.mockResolvedValue({ dashboard: {
+      uid: 'legacy-3d', tags: ['pims-vision'], pimsVision: { ...createDisplayDocument(), vision3dProject: project },
+      panels: [{ id: 1, type: 'text', options: { mode: 'html', content: '<iframe src="/a/pims-vision-app?dashboardUid=legacy-3d"></iframe>' } }],
+    }, meta: { canEdit: true } });
+    await expect(loadPimsVisionDashboard('legacy-3d')).resolves.toMatchObject({ canEdit: true, needs3dPanelMigration: true });
+  });
+
+  it('backs up and replaces only the matching legacy panel with optimistic version control', async () => {
+    const project = createSceneProject(createEmptyScene());
+    const extraPanel = { id: 3, type: 'text', title: 'Preservado', gridPos: { x: 0, y: 30, w: 12, h: 5 }, options: { content: 'keep me' } };
+    const original = {
+      dashboard: {
+        uid: 'legacy-3d', id: 41, title: 'Linha salva', version: 8, tags: ['pims-vision', 'industrial'],
+        pimsVision: { ...createDisplayDocument({ name: 'Projeto salvo' }), vision3dProject: project },
+        panels: [{ id: 1, type: 'text', gridPos: { x: 0, y: 0, w: 24, h: 1 }, options: { mode: 'html', content: '<iframe src="/a/pims-vision-app?dashboardUid=legacy-3d"></iframe>' } }, extraPanel],
+        links: [{ title: 'Mantido', url: '/dashboards' }], annotations: { list: [{ name: 'Mantida' }] },
+      },
+      meta: { folderUid: 'folder-7', canEdit: true, slug: 'linha-salva' },
+    };
+    const operations: string[] = [];
+    mockGet.mockResolvedValue(original);
+    mockPost.mockImplementation(async () => {operations.push('save'); return { uid: 'legacy-3d', url: '/d/legacy-3d', version: 9 };});
+    let backup: unknown;
+    const result = await migrateLegacy3DDashboard('legacy-3d', 8, (value) => {operations.push('backup'); backup = value;});
+
+    expect(operations).toEqual(['backup', 'save']);
+    expect(backup).toEqual(original);
+    expect(result).toMatchObject({ uid: 'legacy-3d', version: 9 });
+    expect(mockPost).toHaveBeenCalledWith('/api/dashboards/db', expect.objectContaining({
+      folderUid: 'folder-7', overwrite: true,
+      dashboard: expect.objectContaining({
+        uid: 'legacy-3d', id: 41, title: 'Linha salva', version: 8, tags: ['pims-vision', 'industrial'],
+        pimsVision: original.dashboard.pimsVision,
+        links: original.dashboard.links,
+        annotations: original.dashboard.annotations,
+        panels: [expect.objectContaining({ type: 'pims-display-preview-panel', gridPos: { x: 0, y: 0, w: 24, h: 24 }, options: expect.objectContaining({ operational3d: { dashboardUid: 'legacy-3d', project } }) }), extraPanel],
+      }),
+    }));
+  });
+
+  it('requires and exports an exact backup before regular Save replaces a legacy redirect panel', async () => {
+    const project = createSceneProject(createEmptyScene());
+    const original = {
+      dashboard: {
+        uid: 'legacy-save', title: 'Projeto legado', version: 3, tags: ['pims-vision'],
+        pimsVision: { ...createDisplayDocument({ name: 'Projeto legado' }), vision3dProject: project },
+        panels: [{ id: 4, type: 'text', gridPos: { x: 0, y: 0, w: 24, h: 1 }, options: { mode: 'html', content: '<iframe src="/a/pims-vision-app?dashboardUid=legacy-save"></iframe>' } }],
+      },
+      meta: { folderUid: 'folder-legacy', canEdit: true },
+    };
+    const operations: string[] = [];
+    mockGet.mockResolvedValue(original);
+    mockPost.mockImplementation(async () => {operations.push('save'); return { uid: 'legacy-save', url: '/d/legacy-save', version: 4 };});
+    const backup = jest.fn(() => {operations.push('backup');});
+
+    await savePimsVisionDashboard({ ...createDisplayDocument({ name: 'Projeto atualizado' }), vision3dProject: project }, 'legacy-save', 'folder-legacy', 3, backup);
+
+    expect(operations).toEqual(['backup', 'save']);
+    expect(backup).toHaveBeenCalledWith(original);
+    expect(mockPost.mock.calls[0][1].dashboard.panels[0]).toMatchObject({ id: 4, type: 'pims-display-preview-panel' });
+  });
+
+  it('does not replace a legacy panel through regular Save unless backup export is available', async () => {
+    const project = createSceneProject(createEmptyScene());
+    mockGet.mockResolvedValue({ dashboard: {
+      uid: 'legacy-save', title: 'Projeto legado', version: 3, tags: ['pims-vision'],
+      pimsVision: { ...createDisplayDocument(), vision3dProject: project },
+      panels: [{ id: 4, type: 'text', options: { mode: 'html', content: '<iframe src="/a/pims-vision-app?dashboardUid=legacy-save"></iframe>' } }],
+    }, meta: { canEdit: true } });
+
+    await expect(savePimsVisionDashboard({ ...createDisplayDocument(), vision3dProject: project }, 'legacy-save', '', 3))
+      .rejects.toThrow('Exporte o JSON original');
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('keeps the native 3D panel and unrelated panels on subsequent project saves', async () => {
+    const project = createSceneProject(createEmptyScene());
+    const native3dPanel = {
+      id: 1, type: 'pims-display-preview-panel', title: 'Projeto', transparent: true,
+      gridPos: { x: 0, y: 0, w: 24, h: 24 }, options: { operational3d: { dashboardUid: 'dashboard-native', project } },
+    };
+    const extraPanel = { id: 2, type: 'text', title: 'Operação', gridPos: { x: 0, y: 30, w: 12, h: 5 }, options: { content: 'preservado' } };
+    mockGet.mockResolvedValue({ dashboard: {
+      uid: 'dashboard-native', title: 'Projeto', version: 10, tags: ['industrial'], editable: false,
+      pimsVision: { ...createDisplayDocument({ name: 'Projeto' }), vision3dProject: project }, panels: [native3dPanel, extraPanel],
+      links: [{ title: 'Ajuda', url: '/help' }], time: { from: 'now-24h', to: 'now' },
+    }, meta: { folderUid: 'folder-b', canEdit: true } });
+    mockPost.mockResolvedValue({ uid: 'dashboard-native', url: '/d/dashboard-native', version: 11 });
+
+    await savePimsVisionDashboard({ ...createDisplayDocument({ name: 'Projeto atualizado' }), vision3dProject: project }, 'dashboard-native', 'stale-folder', 10);
+
+    const dashboard = mockPost.mock.calls[0][1].dashboard as { panels: Array<Record<string, unknown>>; tags: string[]; editable: boolean; time: unknown; links: unknown; title: string };
+    expect(dashboard.panels.map((panel) => panel.type)).toEqual(['pims-display-preview-panel', 'text']);
+    expect(dashboard.panels[1]).toEqual(extraPanel);
+    expect(dashboard.tags).toEqual(['industrial', 'pims-vision']);
+    expect(dashboard.editable).toBe(false);
+    expect(dashboard.time).toEqual({ from: 'now-24h', to: 'now' });
+    expect(dashboard.links).toEqual([{ title: 'Ajuda', url: '/help' }]);
+    expect(mockPost.mock.calls[0][1].folderUid).toBe('folder-b');
+  });
+
+  it('refuses a concurrent dashboard version before exporting or saving a migration', async () => {
+    const project = createSceneProject(createEmptyScene());
+    mockGet.mockResolvedValue({ dashboard: {
+      uid: 'legacy-3d', version: 9, tags: ['pims-vision'], pimsVision: { ...createDisplayDocument(), vision3dProject: project },
+      panels: [{ id: 1, type: 'text', options: { mode: 'html', content: '<iframe src="/a/pims-vision-app?dashboardUid=legacy-3d"></iframe>' } }],
+    }, meta: { canEdit: true } });
+    const backup = jest.fn();
+    await expect(migrateLegacy3DDashboard('legacy-3d', 8, backup)).rejects.toBeInstanceOf(DashboardWriteConflictError);
+    expect(backup).not.toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('refuses to migrate an untagged dashboard or one without confirmed edit permission', async () => {
+    mockGet.mockResolvedValue({ dashboard: { uid: 'legacy-3d', tags: ['pims-vision'] }, meta: { canEdit: false } });
+    await expect(migrateLegacy3DDashboard('legacy-3d', undefined, jest.fn())).rejects.toThrow('não é um projeto 3D válido');
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it('reads the current version before overwriting when a cached dashboard has no version', async () => {
