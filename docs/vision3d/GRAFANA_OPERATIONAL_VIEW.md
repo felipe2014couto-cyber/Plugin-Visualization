@@ -1,10 +1,27 @@
 # Visão 3D em dashboards Grafana
 
-Os projetos criados pelo Aperam Visualization usam o mesmo fluxo de abertura dos documentos 2D: um painel Text discreto redireciona para `/a/pims-vision-app?dashboardUid=<uid>&module=vision3d`. O app inicia no módulo Visão 3D, aguarda a leitura do dashboard por UID e só então monta o editor com o projeto e a cena ativa do servidor. A tela de carregamento impede exibir a cena de demonstração durante essa leitura. O `meta.canEdit` do Grafana controla edição; cache local nunca concede escrita.
+Os dashboards salvos pelo Aperam Visualization, 2D e 3D, usam o roteador SPA global do Grafana. Ao abrir `/d/<uid>`, ele lê o dashboard pela API autenticada do próprio Grafana e encaminha somente registros com a tag `pims-vision` e `pimsVision` para `/a/pims-vision-app?dashboardUid=<uid>`. Quando `pimsVision.vision3dProject` existe, acrescenta `module=vision3d`. Se o dashboard contém um painel `pims-display-preview-panel` publicado explicitamente com `operational3d.dashboardUid` igual ao UID, o roteador deixa o Grafana renderizá-lo nativamente. A origem da cena no app é sempre o JSON retornado pelo servidor; a tela de carregamento impede exibir uma cena de demonstração antes da leitura. `meta.canEdit` controla a edição e o cache local nunca concede escrita.
+
+O roteador é um arquivo de integração do Grafana, separado do bundle do plugin. Uma instalação ou atualização dos plugins não o instala automaticamente. Faça a instalação administrativa uma vez no host Grafana, com backup do `index.html` e do script anterior:
+
+```bash
+cd /home/ana/Projetos/Plugin-Visualization/Plugin-Visualization
+sudo bash scripts/dev/install-dashboard-route.sh
+```
+
+O instalador mantém o roteador atual e inclui a referência no `index.html` apenas se ainda não existir. Ele não muda autenticação, CSP ou configuração de HTML sanitizado. Não exige restart; navegações completas posteriores carregam o arquivo. O diretório de backup padrão é `/var/backups/pims-vision-dashboard-route`. Para Grafana instalado em outro prefixo, passe as variáveis por `sudo env`, por exemplo `sudo env GRAFANA_PUBLIC_DIR=/caminho/public GRAFANA_INDEX_HTML=/caminho/public/views/index.html bash scripts/dev/install-dashboard-route.sh`.
+
+O comando imprime o identificador do backup. Para restaurar os dois arquivos desse backup:
+
+```bash
+sudo bash scripts/dev/install-dashboard-route.sh --rollback /var/backups/pims-vision-dashboard-route/ID-IMPRESSO
+```
+
+O painel Text ainda é salvo como fallback do dashboard, com URL compatível com o UID; seu `onload` inline não é o mecanismo de abertura, porque o Grafana sanitiza HTML de painel por padrão. O roteador não depende desse handler nem de `disable_sanitize_html`.
 
 O painel independente `pims-display-preview-panel` e `OperationalSceneViewer` continuam disponíveis para publicação operacional explícita. O botão **Publicar painel operacional 3D** baixa o JSON original e troca o redirect Text pelo renderer nativo. O painel nativo lê `options.operational3d.project` persistido, usa `SceneEngine` e não depende de `localStorage`. Um dashboard publicado nativamente permanece nativo quando seu projeto é salvo pelo app.
 
-Dashboards 2D continuam com o redirect tradicional sem `module=vision3d`. Projetos com conteúdo 2D associado continuam guardando o documento completo em `pimsVision`; abrir o projeto 3D no app seleciona o módulo 3D e preserva os elementos 2D no documento.
+Dashboards 2D são encaminhados sem `module=vision3d`. Projetos com conteúdo 2D associado continuam guardando o documento completo em `pimsVision`; abrir um projeto 3D seleciona o módulo 3D e preserva os elementos 2D no documento.
 
 ## Migração administrativa individual
 
