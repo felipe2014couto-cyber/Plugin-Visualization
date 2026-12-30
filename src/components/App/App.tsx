@@ -335,7 +335,8 @@ export function App() {
   const [serverProjectBaseline, setServerProjectBaseline] = useState<SceneProjectDocument | undefined>(() => cachedDashboardDocument?.vision3dProject);
   const [storageContext, setStorageContext] = useState('context-unavailable');
   const [dashboardVersion, setDashboardVersion] = useState<number | undefined>();
-  const [dashboardCanEdit, setDashboardCanEdit] = useState(true);
+  // A cached dashboard is untrusted until Grafana confirms its permissions.
+  const [dashboardCanEdit, setDashboardCanEdit] = useState(() => !cachedDashboardDocument);
   const [dashboardLoadRevision, setDashboardLoadRevision] = useState(0);
   const [dashboardLoadConflict, setDashboardLoadConflict] = useState<{ uid: string; localDocument: DisplayDocument; serverDocument: DisplayDocument; serverVersion?: number; fields: string[] }>();
   const [vision3DDraftStatus, setVision3DDraftStatus] = useState<'none' | 'local' | 'conflict' | 'recovery' | 'error'>('none');
@@ -813,7 +814,7 @@ export function App() {
         setDashboardUid(uid);
         setActiveModule(loadedDocument.vision3dProject || savedDocument.document.vision3dProject ? 'vision3d' : 'visualization');
         setDashboardVersion(savedDocument.version);
-        setDashboardCanEdit(savedDocument.canEdit !== false);
+        setDashboardCanEdit(savedDocument.canEdit === true);
         setDashboardLoadRevision((revision) => revision + 1);
         setSelectedFolderUid(savedDocument.folderUid);
         setDashboardLoadState('loaded');

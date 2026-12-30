@@ -154,6 +154,27 @@ describe('App', () => {
     expect(screen.getByTestId('pims-vision-save-as-dashboard')).toBeDisabled();
   });
 
+  it('mantém um cache local em somente leitura quando o Grafana nega acesso ao dashboard', async () => {
+    globalThis.history.replaceState(null, '', '/a/pims-vision-app?dashboardUid=dashboard-forbidden&module=vision3d');
+    const project = createSceneProject(createEmptyScene());
+    sessionStorage.setItem('aperam-visualization-dashboard:dashboard-forbidden', JSON.stringify({
+      ...createDisplayDocument({ name: 'Cache local' }), vision3dProject: project,
+    }));
+    mockGetBackendSrv.mockImplementation((url: string) => {
+      if (url === '/api/user') {return Promise.resolve({ id: 2, login: 'viewer' });}
+      if (url === '/api/org') {return Promise.resolve({ id: 1, orgId: 1 });}
+      if (url === '/api/dashboards/uid/dashboard-forbidden') {return Promise.reject(Object.assign(new Error('Forbidden'), { status: 403 }));}
+      return Promise.resolve({});
+    });
+    checkPiConnectionMock.mockReturnValue(new Promise(() => undefined));
+
+    render(<App />);
+
+    expect(await screen.findByTestId('app-readonly-3d-viewer')).toHaveAttribute('data-readonly', 'true');
+    expect(screen.getByTestId('pims-vision-save-dashboard')).toBeDisabled();
+    expect(screen.getByTestId('pims-vision-save-as-dashboard')).toBeDisabled();
+  });
+
   it('usa PlotData para séries numéricas e Recorded para estados no carregamento final do popup', async () => {
     const numeric = { dataSourceUid: 'ds', serverPath: 'pims', pointName: 'SINUSOID', webId: 'numeric-webid' };
     const state = { dataSourceUid: 'ds', serverPath: 'pims', pointName: 'STATUS', webId: 'state-webid', pointType: 'Digital' };
