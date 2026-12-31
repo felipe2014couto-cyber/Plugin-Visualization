@@ -24,6 +24,13 @@ function createEngineHarness(groups: HarnessGroup[] = []): SceneEngine {
   Object.assign(engine as unknown as Record<string, unknown>, {
     scene,
     objects,
+    scenePipes: [],
+    motionObjects: new Map(),
+    motionPool: [],
+    motionGeometry: new Map(),
+    motionMaterials: new Map(),
+    motionRuntimeStates: {},
+    motionDiagnostics: { activeMotionPaths: 0, transportAnimations: 0, flowAnimations: 0, transientProducts: 0, flowMarkers: 0, invalidMotionReferences: 0, motionLimitsReached: 0, pausedMotions: 0 },
     runtimeOverrides: new Map(),
     behaviorOverrides: new Map(),
     behaviorPatches: new Map(),

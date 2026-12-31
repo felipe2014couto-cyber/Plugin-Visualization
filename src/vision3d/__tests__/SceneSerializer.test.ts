@@ -26,7 +26,7 @@ describe('vision3d scene documents', () => {
     const current = createDefaultScene();
     const { dataMode: _dataMode, pollingIntervalMs: _polling, showLabels: _labels, historicalAt: _historicalAt, ...phaseOne } = current;
     const migrated = deserializeScene(JSON.stringify({ ...phaseOne, schemaVersion: 1 }));
-    expect(migrated.schemaVersion).toBe(12);
+    expect(migrated.schemaVersion).toBe(13);
     expect(migrated.dataMode).toBe('simulation');
     expect(migrated.objects).toEqual(current.objects);
   });
@@ -40,7 +40,7 @@ describe('vision3d scene documents', () => {
     current.connections = [{ id: 'connection-v2', from: { objectId: pump.id, portId: 'outlet' }, to: { objectId: pipe.id, portId: 'inlet' } }];
     const legacy = { ...current, schemaVersion: 2, groups: undefined, layers: undefined, objects: current.objects.map(({ layerId: _layer, ...object }) => object) };
     const migrated = deserializeScene(JSON.stringify(legacy));
-    expect(migrated.schemaVersion).toBe(12);
+    expect(migrated.schemaVersion).toBe(13);
     expect(migrated.connections).toEqual(current.connections);
     expect(migrated.layers).toEqual([{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }]);
     expect(migrated.objects.every((object) => object.layerId === 'layer-equipment')).toBe(true);
@@ -50,7 +50,7 @@ describe('vision3d scene documents', () => {
     const current = createEmptyScene();
     const { pipes: _pipes, workPlane: _plane, environment: _environment, cameraViews: _views, ...legacy } = current;
     const migrated = deserializeScene(JSON.stringify({ ...legacy, schemaVersion: 3 }));
-    expect(migrated.schemaVersion).toBe(12);
+    expect(migrated.schemaVersion).toBe(13);
     expect(migrated.objects).toEqual(current.objects);
     expect(migrated.pipes).toEqual([]);
     expect(migrated.workPlane).toEqual({ kind: 'horizontal', height: 0 });
@@ -77,7 +77,7 @@ describe('vision3d scene documents', () => {
     const current = createEmptyScene();
     const { programming: _programming, ...v4 } = current;
     const migrated = deserializeScene(JSON.stringify({ ...v4, schemaVersion: 4 }));
-    expect(migrated.schemaVersion).toBe(12);
+    expect(migrated.schemaVersion).toBe(13);
     expect(migrated.programming).toBeUndefined();
     const draft = { version: 1 as const, apiVersion: 1 as const, mode: 'javascript' as const, html: '', css: '', javascript: 'while (true) {}', declarative: '{"version":1,"commands":[]}' };
     const withDraft = { ...migrated, programming: draft };
@@ -91,7 +91,7 @@ describe('vision3d scene documents', () => {
     const right = createSceneObject('motor', 2); right.id = 'motor-right';
     const legacy = { ...scene, schemaVersion: 6, objects: [left, right] };
     const migrated = deserializeScene(JSON.stringify(legacy));
-    expect(migrated.schemaVersion).toBe(12);
+    expect(migrated.schemaVersion).toBe(13);
     expect(migrated.objects.every((object) => object.operationalProperties?.length === 0)).toBe(true);
 
     left.operationalProperties = [
@@ -166,7 +166,7 @@ describe('vision3d scene documents', () => {
     expect(() => deserializeScene(' '.repeat(5_000_001))).toThrow('5 MB');
   });
 
-  it('round-trips native animation target IDs and custom pivots through schema v12', () => {
+  it('round-trips native animation target IDs and custom pivots through schema v13', () => {
     const scene = createEmptyScene();
     const motor = createSceneObject('motor', 1); motor.id = 'pivot-native-motor';
     motor.animations = [{ id: 'shaft', name: 'Eixo', enabled: true, type: 'continuous-rotation', target: 'native-part', targetId: 'shaft', axis: 'x', source: 'fixed', fixedValue: 1200, unit: 'rpm', inputMinimum: 0, inputMaximum: 3000, outputMinimum: 0, outputMaximum: 1, direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 1, qualityPolicy: 'restore' }];
@@ -175,7 +175,7 @@ describe('vision3d scene documents', () => {
     scene.objects = [motor];
     expect(validateSceneDocument(scene)).toBe(true);
     const restored = deserializeScene(serializeScene(scene));
-    expect(restored.schemaVersion).toBe(12);
+    expect(restored.schemaVersion).toBe(13);
     expect(restored.objects[0].animations?.[0].targetId).toBe('shaft');
     expect(restored.objects[0].animations?.[1].colorStops).toEqual(motor.animations[1].colorStops);
     expect(restored.objects[0].customModel?.nodes[0].pivot).toEqual({ x: 0.5, y: 0, z: 0 });
@@ -187,8 +187,26 @@ describe('vision3d scene documents', () => {
     const motor = createSceneObject('motor', 2);
     motor.animations = [{ id: 'motor-v11', name: 'Motor original', enabled: true, type: 'continuous-rotation', target: 'equipment', axis: 'y', source: 'fixed', fixedValue: 120, unit: 'rpm', inputMinimum: 0, inputMaximum: 3000, outputMinimum: 0, outputMaximum: 1, direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 2, qualityPolicy: 'restore' }];
     const migrated = deserializeScene(JSON.stringify({ ...scene, schemaVersion: 11, objects: [motor] }));
-    expect(migrated.schemaVersion).toBe(12);
+    expect(migrated.schemaVersion).toBe(13);
     expect(migrated.objects[0].animations).toEqual(motor.animations);
+  });
+
+  it('migrates schema v12 and persists bounded transport and curved pipe flow configuration', () => {
+    const scene = createEmptyScene();
+    const conveyor = createSceneObject('conveyor', 1); conveyor.id = 'belt-v13';
+    const pump = createSceneObject('centrifugalPump', 2); pump.id = 'pump-v13';
+    scene.objects = [conveyor, pump];
+    scene.pipes = [{ id: 'route-v13', name: 'Linha curva', points: [{ x: 0, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }, { x: 2, y: 0, z: 2 }], diameter: 0.2, color: '#238aa0', opacity: 0.9, material: 'steel', routing: 'manual' }];
+    conveyor.animations = [{ id: 'transport-v13', name: 'Placas', enabled: true, type: 'transport', target: 'equipment', axis: 'y', source: 'fixed', fixedValue: 2, unit: 'number', inputMinimum: 0, inputMaximum: 10, outputMinimum: 0, outputMaximum: 5, direction: 1, frequencyHz: 0, smoothingSeconds: 0, priority: 1, qualityPolicy: 'suspend', productKind: 'plate', quantity: 5, spacing: 1.25, visualSize: 0.5, repeat: true, pathPoints: [{ x: -3.25, y: 1.05, z: 0 }, { x: 0, y: 1.15, z: 0.25 }, { x: 3.25, y: 1.05, z: 0 }] }, { id: 'roller-speed-v13', name: 'Rolete m/s', enabled: true, type: 'continuous-rotation', target: 'native-part', targetId: 'roller-01', axis: 'z', source: 'fixed', fixedValue: 2, unit: 'meters-per-second', rollerRadiusMeters: 0.15, visualSpeedFactor: 0.8, inputMinimum: 0, inputMaximum: 10, outputMinimum: 0, outputMaximum: 1, direction: 1, frequencyHz: 0, smoothingSeconds: 0, priority: 2, qualityPolicy: 'suspend' }];
+    pump.animations = [{ id: 'flow-v13', name: 'Fluxo', enabled: true, type: 'flow', target: 'equipment', axis: 'y', source: 'fixed', fixedValue: 1, unit: 'number', inputMinimum: 0, inputMaximum: 10, outputMinimum: 0, outputMaximum: 2, direction: -1, frequencyHz: 0, smoothingSeconds: 0, priority: 2, qualityPolicy: 'restore', routeId: 'route-v13', productKind: 'arrow', quantity: 4, spacing: 0.7, visualSize: 0.2, repeat: true }];
+    const migrated = deserializeScene(JSON.stringify({ ...scene, schemaVersion: 12 }));
+    expect(migrated.schemaVersion).toBe(VISION3D_SCHEMA_VERSION);
+    expect(migrated.objects[0].animations?.[0]).toMatchObject({ type: 'transport', spacing: 1.25, quantity: 5, pathPoints: [{ x: -3.25, y: 1.05, z: 0 }, { x: 0, y: 1.15, z: 0.25 }, { x: 3.25, y: 1.05, z: 0 }] });
+    expect(migrated.objects[0].animations?.[1]).toMatchObject({ unit: 'meters-per-second', rollerRadiusMeters: 0.15, visualSpeedFactor: 0.8 });
+    expect(migrated.objects[1].animations?.[0]).toMatchObject({ type: 'flow', routeId: 'route-v13', direction: -1 });
+    expect(deserializeScene(serializeScene(migrated))).toEqual(migrated);
+    expect(validateSceneDocument({ ...migrated, objects: [{ ...migrated.objects[1], animations: [{ ...migrated.objects[1].animations![0], routeId: 'missing' }] }, migrated.objects[0]] })).toBe(false);
+    expect(validateSceneDocument({ ...migrated, objects: [{ ...migrated.objects[0], animations: [{ ...migrated.objects[0].animations![0], quantity: 1000 }] }, migrated.objects[1]] })).toBe(false);
   });
 
   it('persists compatible equipment connections and validates endpoint references', () => {

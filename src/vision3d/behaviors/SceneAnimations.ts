@@ -3,10 +3,10 @@ import { operationalPropertyRuntimeKey, type OperationalPropertyRuntimeState, ty
 import { behaviorConditionPropertyIds, evaluateBehaviorCondition, validateBehaviorCondition, type BehaviorCondition } from './BehaviorRules';
 import { EQUIPMENT_ANIMATION_SUBPARTS } from '../equipment/EquipmentRegistry';
 
-export type SceneAnimationType = 'continuous-rotation' | 'angular' | 'translation' | 'oscillation' | 'scale' | 'color' | 'emission' | 'opacity' | 'visibility';
+export type SceneAnimationType = 'continuous-rotation' | 'angular' | 'translation' | 'oscillation' | 'scale' | 'color' | 'emission' | 'opacity' | 'visibility' | 'transport' | 'flow';
 export type SceneAnimationTarget = 'equipment' | 'subpart' | 'native-part';
 export type SceneAnimationSource = 'fixed' | 'property' | 'elapsed';
-export type SceneAnimationUnit = 'rpm' | 'degrees-per-second' | 'radians-per-second' | 'degrees' | 'radians' | 'percent' | 'number';
+export type SceneAnimationUnit = 'rpm' | 'degrees-per-second' | 'radians-per-second' | 'meters-per-second' | 'degrees' | 'radians' | 'percent' | 'number';
 export type SceneAnimationQualityPolicy = 'suspend' | 'hold' | 'restore';
 
 export interface SceneAnimationDefinition {
@@ -31,10 +31,26 @@ export interface SceneAnimationDefinition {
   /** Full-scale ramp duration in seconds; zero means immediate response. */
   accelerationSeconds?: number;
   decelerationSeconds?: number;
+  /** Rolling radius and visual multiplier when a linear speed is converted to angular speed. */
+  rollerRadiusMeters?: number;
+  visualSpeedFactor?: number;
   /** Persisted gradient knots in source-value units; used by color animations. */
   colorStops?: Array<{ value: number; color: string }>;
   /** Emissive hue for intensity animations. */
   emissiveColor?: string;
+  /** Bounded local path for conveyor transport; omitted uses the native conveyor surface. */
+  pathPoints?: Vector3Value[];
+  /** Existing persisted pipe route used by visual flow markers. */
+  routeId?: string;
+  productKind?: 'box' | 'metal-block' | 'plate' | 'coil' | 'cylinder' | 'marker' | 'arrow';
+  quantity?: number;
+  spacing?: number;
+  visualSize?: number;
+  heightOffset?: number;
+  lateralOffset?: number;
+  repeat?: boolean;
+  motionColor?: string;
+  motionOpacity?: number;
   priority: number;
   qualityPolicy: SceneAnimationQualityPolicy;
   condition?: BehaviorCondition;
@@ -69,8 +85,8 @@ export interface SceneAnimationFrame {
   errors: number;
 }
 
-const ANIMATION_TYPES: SceneAnimationType[] = ['continuous-rotation', 'angular', 'translation', 'oscillation', 'scale', 'color', 'emission', 'opacity', 'visibility'];
-const UNITS: SceneAnimationUnit[] = ['rpm', 'degrees-per-second', 'radians-per-second', 'degrees', 'radians', 'percent', 'number'];
+const ANIMATION_TYPES: SceneAnimationType[] = ['continuous-rotation', 'angular', 'translation', 'oscillation', 'scale', 'color', 'emission', 'opacity', 'visibility', 'transport', 'flow'];
+const UNITS: SceneAnimationUnit[] = ['rpm', 'degrees-per-second', 'radians-per-second', 'meters-per-second', 'degrees', 'radians', 'percent', 'number'];
 const POLICIES: SceneAnimationQualityPolicy[] = ['suspend', 'hold', 'restore'];
 const validatedAnimationArrays = new WeakMap<object, { type: SceneObjectDocument['type']; properties: SceneObjectDocument['operationalProperties']; customModel: SceneObjectDocument['customModel']; valid: boolean }>();
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -102,12 +118,32 @@ export function validateSceneAnimation(value: unknown): value is SceneAnimationD
     || !finite(value.smoothingSeconds) || value.smoothingSeconds < 0 || value.smoothingSeconds > 30
     || (value.accelerationSeconds !== undefined && (!finite(value.accelerationSeconds) || value.accelerationSeconds < 0 || value.accelerationSeconds > 60))
     || (value.decelerationSeconds !== undefined && (!finite(value.decelerationSeconds) || value.decelerationSeconds < 0 || value.decelerationSeconds > 60))
+    || (value.rollerRadiusMeters !== undefined && (!finite(value.rollerRadiusMeters) || value.rollerRadiusMeters < 0.005 || value.rollerRadiusMeters > 10))
+    || (value.visualSpeedFactor !== undefined && (!finite(value.visualSpeedFactor) || value.visualSpeedFactor < 0 || value.visualSpeedFactor > 10))
+    || (value.type === 'continuous-rotation' && value.unit === 'meters-per-second' && (!finite(value.rollerRadiusMeters) || value.rollerRadiusMeters <= 0 || !finite(value.visualSpeedFactor ?? 1)))
     || !finite(value.priority) || Math.abs(value.priority) > 1_000_000 || !POLICIES.includes(value.qualityPolicy as SceneAnimationQualityPolicy)) {return false;}
   if (value.type === 'scale' && (value.outputMinimum <= 0 || value.outputMaximum <= 0)) {return false;}
   if (value.type === 'opacity' && (value.outputMinimum < 0 || value.outputMaximum > 1)) {return false;}
   if (value.type === 'emission' && (value.outputMinimum < 0 || value.outputMaximum > 10)) {return false;}
   if (value.type === 'color' && !validateColorStops(value.colorStops, value.inputMinimum, value.inputMaximum)) {return false;}
   if (value.type === 'emission' && (typeof value.emissiveColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.emissiveColor))) {return false;}
+  if (value.type === 'transport' || value.type === 'flow') {
+    if (value.target !== 'equipment'
+      || value.source === 'elapsed'
+      || (value.type === 'flow' && (typeof value.routeId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(value.routeId)))
+      || (value.type === 'transport' && value.routeId !== undefined)
+      || (value.pathPoints !== undefined && (!Array.isArray(value.pathPoints) || value.pathPoints.length < 2 || value.pathPoints.length > 100
+        || !value.pathPoints.every((point) => record(point) && finite(point.x) && finite(point.y) && finite(point.z))))
+      || !['box', 'metal-block', 'plate', 'coil', 'cylinder', 'marker', 'arrow'].includes(String(value.productKind ?? (value.type === 'flow' ? 'marker' : 'box')))
+      || !finite(value.quantity ?? 5) || Number(value.quantity ?? 5) < 1 || Number(value.quantity ?? 5) > 32
+      || !finite(value.spacing ?? 1) || Number(value.spacing ?? 1) < 0.05 || Number(value.spacing ?? 1) > 100
+      || !finite(value.visualSize ?? 0.3) || Number(value.visualSize ?? 0.3) < 0.05 || Number(value.visualSize ?? 0.3) > 5
+      || !finite(value.heightOffset ?? 0) || Math.abs(Number(value.heightOffset ?? 0)) > 10
+      || !finite(value.lateralOffset ?? 0) || Math.abs(Number(value.lateralOffset ?? 0)) > 10
+      || (value.repeat !== undefined && typeof value.repeat !== 'boolean')
+      || (value.motionColor !== undefined && (typeof value.motionColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.motionColor)))
+      || !finite(value.motionOpacity ?? 1) || Number(value.motionOpacity ?? 1) < 0 || Number(value.motionOpacity ?? 1) > 1) {return false;}
+  }
   if (value.condition !== undefined && !validateBehaviorCondition(value.condition)) {return false;}
   return true;
 }
@@ -122,10 +158,11 @@ export function sceneAnimationReferencesAreValid(animations: readonly SceneAnima
   const nodeIds = new Set(object.customModel?.nodes.map((node) => node.id) ?? []);
   const nativeParts = EQUIPMENT_ANIMATION_SUBPARTS[object.type] ?? [];
   return animations.every((animation) => (!animation.sourcePropertyId || propertyIds.has(animation.sourcePropertyId))
+    && (animation.type !== 'transport' || ['conveyor', 'beltConveyor'].includes(object.type))
     && (!animation.condition || behaviorConditionPropertyIds(animation.condition).every((id) => propertyIds.has(id)))
     && (animation.target !== 'subpart' || nodeIds.has(animation.targetId ?? ''))
     && (animation.target !== 'native-part' || nativeParts.some((part) => part.id === animation.targetId
-      && (['color', 'emission', 'opacity', 'visibility'].includes(animation.type)
+      && (['color', 'emission', 'opacity', 'visibility', 'transport', 'flow'].includes(animation.type)
         || (part.axis === animation.axis
           && (part.capability === 'rotation' ? ['continuous-rotation', 'angular'].includes(animation.type)
             : part.capability === 'translation' ? ['translation', 'oscillation'].includes(animation.type) : animation.type === 'scale'))))));
@@ -161,6 +198,7 @@ function outputValue(animation: SceneAnimationDefinition, input: number): number
     const limited = Math.min(animation.inputMaximum, Math.max(animation.inputMinimum, input));
     if (animation.unit === 'rpm') {return limited * Math.PI * 2 / 60;}
     if (animation.unit === 'degrees-per-second') {return limited * Math.PI / 180;}
+    if (animation.unit === 'meters-per-second') {return limited / (animation.rollerRadiusMeters ?? 0.15) * (animation.visualSpeedFactor ?? 1);}
     return limited;
   }
   const clamped = Math.min(animation.inputMaximum, Math.max(animation.inputMinimum, input));
@@ -240,6 +278,13 @@ export function stepSceneAnimations(objects: readonly SceneObjectDocument[], val
           else {candidates.push({ object, animation, attribute: animation.type === 'continuous-rotation' || animation.type === 'angular' ? 'rotation' : animation.type === 'translation' || animation.type === 'oscillation' ? 'position' : 'scale', value: animation.type === 'continuous-rotation' ? old.angleRadians : old.lastValidValue, state: states[key] });}
           paused += 1;
         } else {states[key] = { ...old, status: animation.qualityPolicy === 'restore' ? 'disabled' : 'paused', reason: `Dado indisponível (${status})` }; if (animation.qualityPolicy === 'restore') {disabled += 1;} else {paused += 1;}}
+        continue;
+      }
+      if (animation.type === 'transport' || animation.type === 'flow') {
+        const elapsedSeconds = old.elapsedSeconds + delta;
+        const smoothedValue = old.smoothedValue === undefined || animation.smoothingSeconds === 0 ? input.value : old.smoothedValue + (input.value - old.smoothedValue) * (1 - Math.exp(-delta / animation.smoothingSeconds));
+        states[key] = { elapsedSeconds, angleRadians: old.angleRadians, smoothedValue, lastValidValue: smoothedValue, status: delta > 0 ? 'active' : 'paused' };
+        if (delta > 0) {active += 1;} else {paused += 1;}
         continue;
       }
       if (animation.qualityPolicy === 'suspend' && !usableStatus(input.status, Boolean(animation.allowStaleOrFallback))) {states[key] = { ...old, status: 'paused', reason: `Dado indisponível (${input.status})` }; paused += 1; continue;}

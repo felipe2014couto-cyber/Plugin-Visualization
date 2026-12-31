@@ -65,6 +65,20 @@ describe('vision3d procedural equipment', () => {
     [tank, valve, cylinder, crane].forEach(disposeSceneResources);
   });
 
+  it('exposes independent stable roller targets without moving the conveyor frame', () => {
+    const conveyor = createEquipmentMesh(createSceneObject('conveyor', 1));
+    const frame = conveyor.getObjectByName('conveyor-frame')!;
+    const framePosition = frame.position.clone();
+    const rollers = Array.from({ length: 13 }, (_, index) => conveyor.getObjectByName(`conveyor-roller-${String(index + 1).padStart(2, '0')}`)!);
+    expect(rollers.every((roller) => roller.userData.nativeAnimationPartId)).toBe(true);
+    const firstPosition = rollers[0].position.clone();
+    updateEquipmentAnimation(conveyor, 'conveyor', 0.05, 1);
+    expect(rollers[0].rotation.z).toBeCloseTo(0.1);
+    expect(rollers[0].position).toEqual(firstPosition);
+    expect(frame.position).toEqual(framePosition);
+    disposeSceneResources(conveyor);
+  });
+
   it('shares static resources safely until both equipment instances are removed', () => {
     const first = createEquipmentMesh(createSceneObject('centrifugalPump', 1));
     const second = createEquipmentMesh(createSceneObject('centrifugalPump', 2));

@@ -11,11 +11,6 @@ const thermalColdColor = new THREE.Color('#268fbf');
 const thermalHotColor = new THREE.Color('#e85434');
 const exchangerColdColor = new THREE.Color('#9ba9ae');
 const exchangerHotColor = new THREE.Color('#d96b35');
-const conveyorEuler = new THREE.Euler(Math.PI / 2, 0, 0);
-const conveyorQuaternion = new THREE.Quaternion();
-const conveyorScale = new THREE.Vector3(1, 1, 1);
-const conveyorPosition = new THREE.Vector3();
-const conveyorMatrix = new THREE.Matrix4();
 
 function geometry<T extends THREE.BufferGeometry>(type: string, parameters: unknown[], create: () => T): T {
   return acquireSharedGeometry(`${type}:${JSON.stringify(parameters)}`, create);
@@ -202,18 +197,13 @@ function buildConveyor(group: THREE.Group, color: string): void {
   for (const x of [-3.25, 3.25]) {
     for (const z of [-0.85, 0.85]) {box(group, '#344551', [0.18, 0.95, 0.18], [x, 0, z], 'conveyor-leg');}
   }
-  const rollers = new THREE.InstancedMesh(cylinderGeometry(0.15, 0.15, 2.15, 24), material('#aeb9c0'), 13);
-  rollers.name = 'conveyor-roller';
-  rollers.userData.basePositions = [] as THREE.Vector3[];
+  const rollers = new THREE.Group();
+  rollers.name = 'conveyor-rollers';
   for (let i = 0; i < 13; i += 1) {
-    const position = new THREE.Vector3(-3.2 + i * 0.53, 0.76, 0);
-    rollers.userData.basePositions.push(position);
-    const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
-    rollers.setMatrixAt(i, new THREE.Matrix4().compose(position, rotation, new THREE.Vector3(1, 1, 1)));
+    const index = String(i + 1).padStart(2, '0');
+    const drum = cylinder(rollers, '#aeb9c0', 0.15, 2.15, [-3.2 + i * 0.53, 0.76, 0], 'z', `conveyor-roller-${index}`);
+    drum.userData.nativeAnimationPartId = `roller-${index}`;
   }
-  rollers.instanceMatrix.needsUpdate = true;
-  rollers.castShadow = true;
-  rollers.receiveShadow = true;
   group.add(rollers);
   for (const z of [-1.05, 1.05]) {box(group, '#263844', [7.2, 0.18, 0.12], [0, 0.77, z], 'conveyor-rail');}
 }
@@ -645,21 +635,7 @@ export function updateEquipmentAnimation(group: THREE.Group, type: EquipmentType
     if (drum) {drum.rotation.z += delta * speed * 2;}
   }
   if (type === 'conveyor') {
-    const rollers = getEquipmentPart(group, 'conveyor-roller');
-    if (rollers instanceof THREE.InstancedMesh) {
-      const spinDelta = delta * speed * 2;
-      if (spinDelta !== 0) {
-        rollers.userData.spinAngle = Number(rollers.userData.spinAngle ?? 0) + spinDelta;
-        conveyorEuler.y = Number(rollers.userData.spinAngle);
-        conveyorQuaternion.setFromEuler(conveyorEuler);
-        const bases = rollers.userData.basePositions as THREE.Vector3[];
-        bases.forEach((position, index) => {
-          conveyorPosition.copy(position);
-          rollers.setMatrixAt(index, conveyorMatrix.compose(conveyorPosition, conveyorQuaternion, conveyorScale));
-        });
-        rollers.instanceMatrix.needsUpdate = true;
-      }
-    }
+    group.traverse((part) => {if (part.userData.nativeAnimationPartId && part.name.startsWith('conveyor-roller-')) {part.rotation.z += delta * speed * 2;}});
   }
   if (type === 'beltConveyor') {
     const drum = getEquipmentPart(group, 'belt-drum');

@@ -13,6 +13,7 @@ import { GRAPHICS_QUALITY_PROFILES, type GraphicsQualityProfile } from './Graphi
 import type { RuntimePatch } from '../programming/ProgrammingRuntime';
 import type { CustomModelDescription } from '../programming/CustomModel';
 import { stepSceneAnimations, type SceneAnimationRuntimeStates } from '../behaviors/SceneAnimations';
+import { stepSceneMotions, type SceneMotionStates } from '../behaviors/SceneMotions';
 import type { OperationalPropertyRuntimeState } from '../data/OperationalPropertyRuntime';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
@@ -31,6 +32,14 @@ export interface EngineMetrics {
   visibleObjectCount?: number;
   renderer?: string;
   qualityProfile?: GraphicsQualityProfile;
+  activeMotionPaths?: number;
+  transportAnimations?: number;
+  flowAnimations?: number;
+  transientProducts?: number;
+  flowMarkers?: number;
+  invalidMotionReferences?: number;
+  motionLimitsReached?: number;
+  pausedMotions?: number;
 }
 
 export interface SceneEngineCallbacks {
@@ -90,6 +99,7 @@ export class SceneEngine {
   private portSnapRadius = 0.35;
   private previousPortSnapKey?: string;
   private structure: Pick<SceneDocument, 'groups' | 'layers'>;
+  private scenePipes: ScenePipeRoute[] = [];
   private readonly bindingValues = new Map<string, Map<SceneObjectDocument['bindings'][number]['property'], number | boolean | string>>();
   private readonly runtimeOverrides = new Map<string, RuntimePatch>();
   private behaviorOverrides = new Map<string, string>();
@@ -99,6 +109,12 @@ export class SceneEngine {
   private behaviorTargetPatches = new Map<string, Record<string, RuntimePatch>>();
   private operationalRuntime: OperationalPropertyRuntimeState = {};
   private animationRuntimeStates: SceneAnimationRuntimeStates = {};
+  private motionRuntimeStates: SceneMotionStates = {};
+  private readonly motionObjects = new Map<string, THREE.Group>();
+  private readonly motionPool: THREE.Group[] = [];
+  private readonly motionGeometry = new Map<string, THREE.BufferGeometry>();
+  private readonly motionMaterials = new Map<string, THREE.MeshStandardMaterial>();
+  private motionDiagnostics: Pick<EngineMetrics, 'activeMotionPaths' | 'transportAnimations' | 'flowAnimations' | 'transientProducts' | 'flowMarkers' | 'invalidMotionReferences' | 'motionLimitsReached' | 'pausedMotions'> = {};
   private animationTransformSnapshots = new Map<string, AnimationTransformSnapshot>();
   private animationMaterialScopes = new Map<string, RuntimeMaterialScope>();
   private animationVisibilitySnapshots = new Map<string, { target: THREE.Object3D; visible: boolean }>();
@@ -346,6 +362,7 @@ export class SceneEngine {
         visibleObjectCount: Array.from(this.objects.values()).filter(({ group }) => group.visible).length,
         renderer: this.getRendererName(),
         qualityProfile: this.qualityProfile,
+        ...this.motionDiagnostics,
         ...(memory ? { heapBytes: memory.usedJSHeapSize } : {}),
         ...(this.firstRenderMs !== undefined ? { firstRenderMs: this.firstRenderMs } : {}),
       });
@@ -373,10 +390,13 @@ export class SceneEngine {
     this.restoreAnimationMaterials(true);
     this.restoreAnimationVisibility();
     this.animationRuntimeStates = {};
+    this.motionRuntimeStates = {};
+    this.clearMotionObjects();
     this.animationPreviewMode = 'running';
     this.cancelPlacement();
     this.cancelAreaSelection();
     this.structure = { groups: document.groups ?? [], layers: document.layers ?? [] };
+    this.scenePipes = document.pipes ?? [];
     this.select(undefined);
     this.objects.forEach(({ group }) => {
       this.scene.remove(group);
@@ -691,6 +711,8 @@ export class SceneEngine {
       this.restoreAnimationMaterials(true);
       this.restoreAnimationVisibility();
       this.animationRuntimeStates = {};
+      this.motionRuntimeStates = {};
+      this.motionObjects.forEach((group) => {group.visible = false;});
     } else if (mode === 'running' && this.animationPreviewMode === 'stopped') {
       this.animationRuntimeStates = {};
     }
@@ -795,6 +817,92 @@ export class SceneEngine {
       for (const attribute of ['position', 'rotation', 'scale'] as const) {const value = patch[attribute]; if (value) {apply(objectId, targetId, attribute, value, staticPatch);}}
       applyVisual(objectId, targetId, patch, staticPatch);
     }));
+    this.applySceneMotions(deltaSeconds);
+  }
+
+  private motionMesh(kind: string, size: number, color: string, opacity: number): THREE.Group {
+    const key = `${kind}:${size}:${color}:${opacity}`;
+    let geometry = this.motionGeometry.get(`${kind}:${size}`);
+    if (!geometry) {
+      if (kind === 'coil') {geometry = new THREE.TorusGeometry(size * 0.55, size * 0.22, 8, 20); geometry.rotateY(Math.PI / 2);}
+      else if (kind === 'cylinder') {geometry = new THREE.CylinderGeometry(size * 0.5, size * 0.5, size, 12);}
+      else if (kind === 'marker') {geometry = new THREE.SphereGeometry(size * 0.45, 10, 8);}
+      else if (kind === 'arrow') {geometry = new THREE.ConeGeometry(size * 0.45, size, 8);}
+      else if (kind === 'plate') {geometry = new THREE.BoxGeometry(size * 2, size * 0.16, size);}
+      else {geometry = new THREE.BoxGeometry(size, size * (kind === 'metal-block' ? 0.65 : 0.8), size * 0.75);}
+      this.motionGeometry.set(`${kind}:${size}`, geometry);
+    }
+    let material = this.motionMaterials.get(key);
+    if (!material) {material = new THREE.MeshStandardMaterial({ color, roughness: 0.52, metalness: kind === 'metal-block' || kind === 'plate' ? 0.72 : 0.15, transparent: opacity < 1, opacity, depthWrite: opacity >= 1 }); this.motionMaterials.set(key, material);}
+    const group = new THREE.Group(); const mesh = new THREE.Mesh(geometry, material);
+    mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); group.name = 'scene-motion-item';
+    return group;
+  }
+
+  private applySceneMotions(deltaSeconds: number): void {
+    const frame = stepSceneMotions(Array.from(this.objects.values(), ({ document }) => document), this.scenePipes, this.operationalRuntime, this.simulationPlaying ? deltaSeconds : 0, this.motionRuntimeStates);
+    this.motionRuntimeStates = frame.states;
+    this.motionDiagnostics = { activeMotionPaths: frame.activePaths, transportAnimations: frame.transportAnimations, flowAnimations: frame.flowAnimations, transientProducts: frame.products, flowMarkers: frame.markers, invalidMotionReferences: frame.invalid, motionLimitsReached: frame.limited, pausedMotions: frame.paused };
+    const visible = new Set<string>();
+    for (const item of frame.items) {
+      const key = item.key; visible.add(key);
+      let group = this.motionObjects.get(key);
+      const color = ['valid', 'fixed', 'simulated', 'initial'].includes(item.quality) ? item.color : '#ffc857';
+      const opacity = ['valid', 'fixed', 'simulated', 'initial'].includes(item.quality) ? item.opacity : Math.min(0.55, item.opacity);
+      if (!group || group.userData.resourceKey !== `${item.productKind}:${item.size}:${color}:${opacity}`) {
+        if (group) {this.retireMotionObject(key, group);}
+        group = this.motionPool.pop();
+        if (group) {group.clear();}
+        else {group = new THREE.Group();}
+        const meshGroup = this.motionMesh(item.productKind, item.size, color, opacity);
+        const mesh = meshGroup.children[0];
+        if (mesh) {meshGroup.remove(mesh); group.add(mesh);}
+        group.name = 'scene-motion-item';
+        group.userData.resourceKey = `${item.productKind}:${item.size}:${color}:${opacity}`;
+        this.motionObjects.set(key, group); this.scene.add(group);
+      }
+      let position = new THREE.Vector3(item.position.x, item.position.y, item.position.z);
+      let tangent = new THREE.Vector3(item.tangent.x, item.tangent.y, item.tangent.z);
+      if (item.type === 'transport') {
+        const owner = this.objects.get(item.objectId)?.group;
+        if (!owner || !owner.visible) {group.visible = false; continue;}
+        owner.updateMatrixWorld(true); position = owner.localToWorld(position); tangent.transformDirection(owner.matrixWorld);
+      }
+      group.position.copy(position);
+      group.quaternion.setFromUnitVectors(item.productKind === 'arrow' ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0), tangent.normalize());
+      group.visible = true;
+      group.userData.motionQuality = item.quality;
+      group.userData.motionSpeed = item.speed;
+      group.userData.motionDirection = item.direction;
+    }
+    this.motionObjects.forEach((group, key) => {if (!visible.has(key)) {this.retireMotionObject(key, group);}});
+    this.pruneMotionResources();
+  }
+
+  private retireMotionObject(key: string, group: THREE.Group): void {
+    this.scene.remove(group); group.visible = false; this.motionObjects.delete(key); this.motionPool.push(group);
+    while (this.motionPool.length > 128) {this.motionPool.shift()?.clear();}
+  }
+
+  private pruneMotionResources(): void {
+    const geometries = new Set<THREE.BufferGeometry>(); const materials = new Set<THREE.Material>();
+    [...this.motionPool, ...this.motionObjects.values()].forEach((group) => group.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) {geometries.add(mesh.geometry); (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => materials.add(material));}
+    }));
+    this.motionGeometry.forEach((geometry, key) => {if (!geometries.has(geometry)) {geometry.dispose(); this.motionGeometry.delete(key);}});
+    this.motionMaterials.forEach((material, key) => {if (!materials.has(material)) {material.dispose(); this.motionMaterials.delete(key);}});
+  }
+
+  private clearMotionObjects(): void {
+    this.motionObjects.forEach((group) => this.scene.remove(group));
+    this.motionPool.forEach((group) => this.scene.remove(group));
+    this.motionObjects.clear();
+    this.motionPool.length = 0;
+    this.motionGeometry.forEach((geometry) => geometry.dispose());
+    this.motionGeometry.clear();
+    this.motionMaterials.forEach((material) => material.dispose());
+    this.motionMaterials.clear();
   }
 
   private applyRuntimeOverrides(): void {
@@ -836,6 +944,7 @@ export class SceneEngine {
   }
 
   setPipes(routes: ScenePipeRoute[]): void {
+    this.scenePipes = routes;
     const routeIds = new Set(routes.map((route) => route.id));
     this.pipeMeshes.forEach((mesh, id) => {if (!routeIds.has(id)) {this.disposePipeMesh(id, mesh);}});
     routes.forEach((route) => {
@@ -1270,7 +1379,7 @@ export class SceneEngine {
     this.lastFrame = 0;
   }
 
-  getDiagnostics(): Pick<EngineMetrics, 'renderer' | 'qualityProfile' | 'objectCount' | 'visibleObjectCount' | 'drawCalls' | 'triangles' | 'geometries' | 'materials' | 'heapBytes' | 'firstRenderMs' | 'fps' | 'frameTimeMs'> {
+  getDiagnostics(): Pick<EngineMetrics, 'renderer' | 'qualityProfile' | 'objectCount' | 'visibleObjectCount' | 'drawCalls' | 'triangles' | 'geometries' | 'materials' | 'heapBytes' | 'firstRenderMs' | 'fps' | 'frameTimeMs' | 'activeMotionPaths' | 'transportAnimations' | 'flowAnimations' | 'transientProducts' | 'flowMarkers' | 'invalidMotionReferences' | 'motionLimitsReached' | 'pausedMotions'> {
     const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
     const materials = new Set<THREE.Material>();
     this.scene.traverse((object) => {
@@ -1279,6 +1388,7 @@ export class SceneEngine {
     });
     return {
       renderer: this.getRendererName(), qualityProfile: this.qualityProfile,
+      ...this.motionDiagnostics,
       objectCount: this.objects.size,
       visibleObjectCount: Array.from(this.objects.values()).filter(({ group }) => group.visible).length,
       drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
@@ -1533,6 +1643,7 @@ export class SceneEngine {
     this.transform.dispose();
     this.orbit.dispose();
     this.objects.clear();
+    this.clearMotionObjects();
     const resourceDisposeStarted = performance.now();
     disposeSceneResources(this.scene);
     const resourceDisposeMs = performance.now() - resourceDisposeStarted;

@@ -22,6 +22,15 @@ describe('declarative scene animations', () => {
     expect(run(60)).toBeCloseTo(0, 5);
   });
 
+  it('converts linear conveyor speed to roller angular speed by radius and visual factor', () => {
+    const conveyor = createSceneObject('conveyor', 1);
+    conveyor.animations = [animation({ id: 'roller-01-speed', target: 'native-part', targetId: 'roller-01', axis: 'z', unit: 'meters-per-second', fixedValue: 1, inputMaximum: 10, rollerRadiusMeters: 0.15, visualSpeedFactor: 0.5 })];
+    const frame = stepSceneAnimations([conveyor], {}, 0.05);
+    expect(frame.byTarget[conveyor.id]?.['roller-01']?.rotation?.z).toBeCloseTo((1 / 0.15) * 0.5 * 0.05, 7);
+    expect(validateSceneAnimation(animation({ unit: 'meters-per-second', rollerRadiusMeters: 0, visualSpeedFactor: 1 }))).toBe(false);
+    expect(validateSceneAnimation(animation({ unit: 'meters-per-second', rollerRadiusMeters: 0.2, visualSpeedFactor: 11 }))).toBe(false);
+  });
+
   it('maps operational values to angular, translation, and scale transforms without changing the document', () => {
     const object = createSceneObject('verticalTank', 1);
     object.position.y = 2; object.scale.y = 2;

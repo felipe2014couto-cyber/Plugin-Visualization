@@ -207,6 +207,8 @@ function hasValidSceneExtensions(value: Record<string, unknown>, objects: SceneO
   const pipes = value.pipes ?? [];
   if (!Array.isArray(pipes) || pipes.length > 200 || objects.length + pipes.length > MAX_OBJECTS || !pipes.every((pipe) => isPipe(pipe, objects))) {return false;}
   if (pipes.reduce((sum, pipe) => sum + (isRecord(pipe) && Array.isArray(pipe.points) ? pipe.points.length : 0), 0) > 2000) {return false;}
+  const pipeIds = new Set((pipes as ScenePipeRoute[]).map((pipe) => pipe.id));
+  if (objects.some((object) => (object.animations ?? []).some((animation) => animation.type === 'flow' && !pipeIds.has(animation.routeId ?? '')))) {return false;}
   if (value.workPlane !== undefined) {
     const plane = value.workPlane;
     if (!isRecord(plane) || !['horizontal', 'vertical-xy', 'vertical-yz', 'object'].includes(String(plane.kind))
@@ -359,7 +361,7 @@ export function deserializeScene(json: string): SceneDocument {
     if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
     return migrated;
   }
-  if (isRecord(parsed) && [4, 5, 6, 7, 8, 9, 10, 11, VISION3D_SCHEMA_VERSION].includes(Number(parsed.schemaVersion))) {
+  if (isRecord(parsed) && [4, 5, 6, 7, 8, 9, 10, 11, 12, VISION3D_SCHEMA_VERSION].includes(Number(parsed.schemaVersion))) {
     const migrated = {
       ...parsed,
       schemaVersion: VISION3D_SCHEMA_VERSION,

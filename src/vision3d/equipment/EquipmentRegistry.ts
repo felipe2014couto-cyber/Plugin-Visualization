@@ -70,6 +70,10 @@ export const EQUIPMENT_ANIMATION_SUBPARTS: Partial<Record<EquipmentType, Equipme
   motor: [{ id: 'shaft', label: 'Eixo', objectName: 'shaft', axis: 'x', capability: 'rotation' }],
   coil: [{ id: 'winding', label: 'Espiras', objectName: 'coil-winding', axis: 'y', capability: 'rotation' }],
   roller: [{ id: 'drum', label: 'Rolo', objectName: 'roller-drum', axis: 'z', capability: 'rotation' }],
+  conveyor: Array.from({ length: 13 }, (_, index) => {
+    const id = String(index + 1).padStart(2, '0');
+    return { id: `roller-${id}`, label: `Rolete ${Number(id)}`, objectName: `conveyor-roller-${id}`, axis: 'z' as const, capability: 'rotation' as const };
+  }),
   butterflyValve: [{ id: 'disc', label: 'Disco', objectName: 'valve-disc', axis: 'y', capability: 'rotation' }],
   hydraulicCylinder: [{ id: 'rod', label: 'Haste', objectName: 'piston-rod', axis: 'x', capability: 'translation' }],
   industrialFan: [{ id: 'blades', label: 'Hélice', objectName: 'fan-blades', axis: 'z', capability: 'rotation' }],

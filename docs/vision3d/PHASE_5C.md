@@ -76,7 +76,7 @@ O campo `origin` também reconhece `pi`, `expression` e `runtime` para evoluçã
 
 ### Próximas fatias
 
-## Entrega 5C.4.3 — incremento A: efeitos visuais declarativos
+## Entrega 5C.4.3A — efeitos visuais declarativos
 
 - Schema v12 mantém migração dos documentos v11 e anteriores. As animações existentes agora aceitam cor, emissão, opacidade e visibilidade, com origem fixa, tempo ou propriedade operacional, faixa numérica, suavização, condição, prioridade e política de qualidade.
 - Cor usa interpolação linear por canal RGB com 2 a 8 pontos persistidos em valores de origem crescentes. Emissão configura cor e intensidade limitada a 0–10; opacidade fica entre 0 e 1; visibilidade usa saída limitada e limiar de 0,5. O runtime não grava materiais ou visibilidade transitórios no documento.
@@ -85,14 +85,32 @@ O campo `origin` também reconhece `pi`, `expression` e `runtime` para evoluçã
 - Testes de harness cobrem interpolação multi-stop, composição de cor/emissão/opacidade, conflito por prioridade, qualidade, validação, isolamento e restauração. Não há homologação visual autenticada nesta fatia.
 - Um benchmark de avaliação de saída (não aplica mutações a materiais Three.js) executou 40/200/400/1000 efeitos em 10/50/100/250 objetos, 120 passos por cena: uma execução da suíte mediu 67,89/279,44/556,24/3421,21 ms. A medição de 250 objetos variou bastante sob carga concorrente; não é FPS nem comparação equivalente ao benchmark de movimento anterior.
 
+## Entrega 5C.4.3B — trajetos, transporte e fluxo (incremento integrado)
+
+- Schema v13 aceita configurações persistidas de transporte e fluxo, migrando v12 e versões anteriores sem alterar propriedades/animações existentes. Transporte só valida em esteira/mesa de roletes; fluxo referencia um UID de rota persistida e rotas ausentes são rejeitadas pelo validador de cena.
+- `ScenePath` cria tabelas acumuladas de distância, ignora segmentos degenerados, valida valores finitos/limites, interpola por comprimento e oferece tangente e sentido reversível. Rotas de fluxo usam amostragem Catmull–Rom centripetal densificada em 12 trechos por segmento, igual à representação visual do tubo. O cache é fraco por objeto de configuração/rota.
+- A esteira de roletes nativa passou de uma única malha instanciada para 13 meshes com geometria/material compartilhados e IDs semânticos `roller-01`…`roller-13`. Cada rolete pode receber rotação declarativa própria sem girar a estrutura; o editor adiciona as 13 animações sincronizadas em uma ação. A rotação aceita RPM, graus/s, rad/s ou m/s convertidos por `ω = velocidade / raio × fator visual`; o raio precisa ser positivo e o fator é limitado/configurável. A conversão é visual e não controla equipamento.
+- O editor aceita `transport` e `flow`, seleção de rota, forma visual, quantidade (máx. 32 por animação), espaçamento, velocidade fixa ou conversão da propriedade operacional para m/s, sentido, posição lateral/altura, repetição, cor e opacidade. Presets reutilizáveis inserem configurações simuladas de placas, bobinas e fluxo. Condições são avaliadas com `evaluateBehaviorCondition`; o runtime lê apenas `OperationalPropertyRuntime`, sem leitor PI próprio. Velocidade negativa inverte a progressão mantendo a posição contínua no momento da inversão.
+- O mesmo loop `SceneEngine` do editor e do painel operacional cria e atualiza meshes transitórios, aplica transformações da esteira e usa as coordenadas/tangentes da rota para marcadores de tubo. Não há escrita no documento durante o movimento. Pausar congela a distância; parar restaura/esconde o conteúdo transitório; trocar cena/desmontar libera grupos e recursos de geometria/material. Limites: 32 itens por animação e 256 itens visíveis por cena; o diagnóstico de cena informa trajetos, animações, produtos/marcadores, referências inválidas, limites e pausas.
+- Qualidade inválida não é tratada como vazão zero válida. `suspend` congela a posição com indicação âmbar; `hold` continua com a última velocidade aprovada e indicação âmbar; `restore` esconde os itens. `valid`, `fixed`, `simulated` e `initial` são diferenciados no estado de runtime; stale/fallback só entram se a política permitir. Exemplo PI continua sendo somente leitura e não consulta por frame.
+- Exemplos configuráveis no editor: esteira de placas (`transport`, placa, property `lineSpeed`, 5 itens, repetição); esteira de bobinas (trocar forma para bobina e ajustar espaçamento/altura); tubo curvo (`flow`, escolher rota, setas/pontos, velocidade propriedade `flowRate`, sentido por valor negativo). São configurações simuladas; não foram inseridas em cenas de trabalho.
+- Harness cobre segmentos de comprimentos diferentes, curva, sentido/tangente, ciclo, pausa, qualidade, limites, referências de rota, independência de instâncias, persistência e migração. O benchmark Node registra 10/50/100/250 instâncias, itens ativos e tempo de avaliação; não mede renderização, FPS real, memória GPU nem prova integração visual autenticada. O teste de runtime no Grafana ainda é necessário.
+
 ### Pendências restantes da 5C.4.3
 
-- Produtos temporários e roletes individuais em transportadores, trajetos com sentido reversível e aceleração; marcadores de fluxo acompanhando segmentos/curvas; conteúdo ancorado e nível configurável em tanques.
+- A calibração operacional de raio/fator para cada modelo e a amarração opcional de velocidades e sentido de produtos diretamente ao mesmo sinal de roletes; propriedades discretas dedicadas (`ligado`, falha) além das condições gerais; teste visual real de esteiras/produtos/fluxo no Grafana autenticado.
+- Produtos personalizados, mapeamento abrangente de bindings no painel, diagnóstico de qualidade por produto/rota e teste de descarte com ciclos reais repetidos de troca de cena no Chromium.
+- A conversão m/s de roletes é opt-in; fatores e raios usam valores configurados pela usuária, sem calibração industrial presumida. Os 13 meshes separados elevam draw calls comparados à antiga malha instanciada; a medição Node não quantifica esse custo de GPU.
+- Conteúdo ancorado e nível configurável em tanques.
 - Separação e hierarquia de articulações para robôs, pivôs nativos editáveis por instância, limites visuais por alvo e sliders simulados individuais.
 - Diagnóstico consolidado de alvos, qualidade, conflitos e limites; cenários sintéticos de esteiras/fluxo/tanques/robôs e homologação visual no Grafana.
 - O painel independente usa o mesmo runtime e schema; ainda faltam as configurações de processo acima. Sem escrita PI, controle físico, CFD ou execução automática de código.
 
-**5C.4.4 (futura):** cena demonstrativa industrial importável, consolidação dos exemplos, otimização e homologação final autenticada. Não iniciada nesta entrega. A Fase 5C.5 e a Fase 6 continuam fora de escopo.
+**5C.4.3C (futura):** conteúdo de tanques com nível ancorado e animação de válvulas esfera/gaveta.
+
+**5C.4.3D (futura):** robôs articulados, pivôs nativos por instância, limites e controles simulados. O catálogo nativo atual não contém um modelo de robô; essa lacuna deve ser resolvida antes de prometer articulação nativa.
+
+**5C.4.4 (futura):** cena demonstrativa industrial importável, consolidação, otimização e homologação final autenticada. Não iniciada nesta entrega. A Fase 5C.5 e a Fase 6 continuam fora de escopo.
 
 ## Segurança e API
 
