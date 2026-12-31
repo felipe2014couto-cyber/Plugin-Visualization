@@ -70,6 +70,12 @@ export function validateBehaviorRule(rule: unknown): rule is SceneBehaviorRule {
 
 export function validateBehaviorRules(rules: unknown): rules is SceneBehaviorRule[] {return Array.isArray(rules) && rules.length <= MAX_RULES && rules.every(validateBehaviorRule) && new Set(rules.map((rule) => (rule as SceneBehaviorRule).id)).size === rules.length;}
 
+export function behaviorConditionPropertyIds(condition: BehaviorCondition): string[] {
+  if (condition.kind === 'comparison' || condition.kind === 'quality') {return [condition.propertyId];}
+  if (condition.kind === 'not') {return behaviorConditionPropertyIds(condition.condition);}
+  return condition.conditions.flatMap(behaviorConditionPropertyIds);
+}
+
 export function behaviorRuleReferencesAreValid(rules: readonly SceneBehaviorRule[], properties: readonly OperationalPropertyDocument[], customNodes: ReadonlyArray<{ id: string; kind: string }> = []): boolean {
   const byId = new Map(properties.map((property) => [property.id, property]));
   const conditionMatches = (condition: BehaviorCondition): boolean => {
@@ -156,6 +162,13 @@ function evaluateCondition(condition: BehaviorCondition, objectId: string, prope
   if (!usable) {return { truth: 'indeterminate', reason: `Dado ${property.name}: ${value.status}`, used };}
   const result = compare(value.value, condition);
   return result === undefined ? { truth: 'indeterminate', reason: `Tipo incompatível em ${property.name}`, used } : { truth: result ? 'true' : 'false', used };
+}
+
+/** Reuses the rule evaluator for animation gates; no second condition interpreter is created. */
+export function evaluateBehaviorCondition(object: SceneObjectDocument, condition: BehaviorCondition, values: OperationalPropertyRuntimeState, allowStaleOrFallback = false): BehaviorTruth {
+  if (!validateBehaviorCondition(condition)) {return 'indeterminate';}
+  const properties = new Map((object.operationalProperties ?? []).map((property) => [property.id, property]));
+  return evaluateCondition(condition, object.id, properties, values, allowStaleOrFallback).truth;
 }
 
 function transformValue(action: BehaviorAction, objectId: string, properties: Map<string, OperationalPropertyDocument>, values: OperationalPropertyRuntimeState, allowStale: boolean): string | number | boolean | Vector3Value | undefined {

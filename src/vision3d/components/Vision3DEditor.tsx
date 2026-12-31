@@ -27,6 +27,7 @@ import { createSceneProject, deserializeSceneProject, SCENE_PROJECT_LIMITS, seri
 import { getSceneObjectPorts } from '../scene/ScenePorts';
 import { getProjectDraftKey, resolveProjectDraft, serializeProjectDraftEnvelope, type BrowserProjectDraft, type ProjectDraftStatus } from '../scene/ProjectDraftPersistence';
 import { behaviorOutputToRuntimePatch, evaluateBehaviorRules, type BehaviorCondition, type BehaviorOperator, type SceneBehaviorRule } from '../behaviors/BehaviorRules';
+import type { SceneAnimationDefinition } from '../behaviors/SceneAnimations';
 
 const Programming3DPanel = React.lazy(() => import('../programming/Programming3DPanel').then((module) => ({ default: module.Programming3DPanel })));
 
@@ -572,9 +573,10 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     const targetPatches = Object.fromEntries(Object.entries(behaviorState.byTarget).map(([id, targets]) => [id, Object.fromEntries(Object.entries(targets).map(([nodeId, state]) => [nodeId, behaviorOutputToRuntimePatch(state)]))]));
     behaviorOverridePatchesRef.current = patches;
     behaviorTargetPatchesRef.current = targetPatches;
+    engineRef.current?.setOperationalRuntime?.(operationalRuntime);
     engineRef.current?.setBehaviorOverrides(patches);
     engineRef.current?.setBehaviorTargetOverrides(targetPatches);
-  }, [behaviorState]);
+  }, [behaviorState, operationalRuntime]);
   useEffect(() => {
     if (lastProjectLoadKeyRef.current === projectLoadKey) {return;}
     lastProjectLoadKeyRef.current = projectLoadKey;
@@ -988,6 +990,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
         });
         engineRef.current = engine;
         engine.setActive(active);
+        engine.setOperationalRuntime?.(operationalRuntime);
         engine.setQualityProfile(initialQuality());
         engine.setTransformMode(mode);
         engine.setEditMode(editMode);
@@ -1191,7 +1194,7 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
   const removeOperationalProperty = (id: string) => {
     if (!selected) {return;}
     const references = (condition: BehaviorCondition): boolean => condition.kind === 'comparison' || condition.kind === 'quality' ? condition.propertyId === id : condition.kind === 'not' ? references(condition.condition) : condition.conditions.some(references);
-    if ((selected.behaviorRules ?? []).some((rule) => references(rule.condition) || rule.actions.some((action) => action.sourcePropertyId === id))) {setMessage('Esta propriedade é usada por uma regra. Edite ou remova a regra antes de excluir a propriedade.'); return;}
+    if ((selected.behaviorRules ?? []).some((rule) => references(rule.condition) || rule.actions.some((action) => action.sourcePropertyId === id)) || (selected.animations ?? []).some((animation) => animation.sourcePropertyId === id || (animation.condition && references(animation.condition)))) {setMessage('Esta propriedade é usada por uma regra ou animação. Edite ou remova a referência antes de excluir a propriedade.'); return;}
     updateSelected({ operationalProperties: (selected.operationalProperties ?? []).filter((property) => property.id !== id) });
   };
   const addBehaviorRule = () => {
@@ -1221,6 +1224,31 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
     if (compatible.length !== targets.length) {setMessage('Alguns equipamentos não têm as mesmas propriedades; as regras foram copiadas somente para instâncias compatíveis.');}
     compatible.forEach((target) => patchSceneObject(target.id, { behaviorRules: sourceRules.map((rule) => ({ ...rule, id: `${rule.id.slice(0, 60)}-${target.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16)}` })) }));
     if (compatible.length) {setMessage(`Regras copiadas para ${compatible.length} equipamento(s) compatível(is).`);}
+  };
+  const addSceneAnimation = () => {
+    if (!selected || (selected.animations?.length ?? 0) >= 64) {setMessage('O limite é de 64 animações por equipamento.'); return;}
+    const firstNumeric = selected.operationalProperties?.find((property) => property.type === 'number');
+    const animation: SceneAnimationDefinition = {
+      id: `animation-${Date.now().toString(36)}-${idSequenceRef.current++}`, name: 'Nova animação', enabled: true,
+      type: 'continuous-rotation', target: 'equipment', axis: 'y', source: firstNumeric ? 'property' : 'fixed',
+      ...(firstNumeric ? { sourcePropertyId: firstNumeric.id } : {}), fixedValue: 60, unit: 'rpm',
+      inputMinimum: 0, inputMaximum: 3000, outputMinimum: 0, outputMaximum: Math.PI * 2,
+      direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 10, qualityPolicy: 'restore',
+    };
+    updateSelected({ animations: [...(selected.animations ?? []), animation] });
+  };
+  const updateSceneAnimation = (id: string, transform: (current: SceneAnimationDefinition) => SceneAnimationDefinition) => {
+    if (!selected) {return;}
+    updateSelected({ animations: (selected.animations ?? []).map((animation) => animation.id === id ? transform(animation) : animation) });
+  };
+  const copySceneAnimationsToSelection = () => {
+    if (!selected) {return;}
+    const source = selected.animations ?? [];
+    const targets = scene.objects.filter((object) => selectedIds.includes(object.id) && object.id !== selected.id);
+    const compatible = targets.filter((target) => source.every((animation) => (!animation.sourcePropertyId || target.operationalProperties?.some((property) => property.id === animation.sourcePropertyId && property.type === 'number')) && (!animation.targetId || target.customModel?.nodes.some((node) => node.id === animation.targetId))));
+    if (compatible.length !== targets.length) {setMessage('Alguns equipamentos não têm as mesmas propriedades ou subpartes; animações copiadas somente para os compatíveis.');}
+    compatible.forEach((target) => patchSceneObject(target.id, { animations: source.map((animation) => ({ ...animation, id: `${animation.id.slice(0, 58)}-${target.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16)}` })) }));
+    if (compatible.length) {setMessage(`Animações copiadas para ${compatible.length} equipamento(s) compatível(is).`);}
   };
   const saveOperationalBindingOptions = () => {
     if (!selectedOperationalProperty || !selectedOperationalBinding) {return;}
@@ -2261,6 +2289,41 @@ export function Vision3DEditor({ theme, active = true, initialProject: serverPro
           </section> : selected ? <>
             <label style={ui.field}>Nome<input style={ui.input} value={selected.name} maxLength={120} onChange={(event) => updateSelected({ name: event.currentTarget.value })} /></label>
             <div style={{ ...ui.field, marginBottom: 12 }}><strong>{definitionFor(selected.type).label}</strong><span>{definitionFor(selected.type).description}</span></div>
+            <details style={{ ...ui.inspectorSection, borderColor: '#42a5f5' }}>
+              <summary>Animações · {selected.animations?.length ?? 0}/64</summary>
+              <p style={{ fontSize: 11, color: dark ? '#aebdca' : '#586a75' }}>Animações são visuais e transitórias no runtime. Usam propriedades operacionais existentes, compartilham o relógio do SceneEngine e não gravam transformações por frame. Regras estáticas têm precedência no mesmo atributo.</p>
+              {(selected.animations ?? []).map((animation) => {
+                const property = selected.operationalProperties?.find((item) => item.id === animation.sourcePropertyId);
+                const current = property ? operationalRuntime[operationalPropertyRuntimeKey(selected.id, property.id)] : undefined;
+                const propertyValue = current?.value ?? property?.initialValue;
+                const propertyStatus = current?.status ?? (property?.origin === 'simulation' ? 'simulated' : property?.origin === 'fixed' ? 'fixed' : 'waiting');
+                const update = (patch: Partial<SceneAnimationDefinition>) => updateSceneAnimation(animation.id, (value) => ({ ...value, ...patch }));
+                const numberField = (label: string, key: 'fixedValue' | 'inputMinimum' | 'inputMaximum' | 'outputMinimum' | 'outputMaximum' | 'frequencyHz' | 'smoothingSeconds' | 'priority', min?: number, max?: number, step = 'any') => <label style={ui.field}>{label}<input aria-label={`${label} ${animation.name}`} type="number" min={min} max={max} step={step} style={ui.input} value={animation[key]} onChange={(event) => {const value = Number(event.currentTarget.value); if (Number.isFinite(value)) {update({ [key]: value });}}} /></label>;
+                return <fieldset key={animation.id} style={{ margin: '8px 0', padding: 8, border: `1px solid ${dark ? '#354754' : '#d4dee4'}`, borderRadius: 5 }}>
+                  <legend>{animation.name}</legend>
+                  <label style={ui.rowButton}><input aria-label={`Habilitar animação ${animation.name}`} type="checkbox" checked={animation.enabled} onChange={(event) => update({ enabled: event.currentTarget.checked })} /> Habilitada</label>
+                  <label style={ui.field}>Nome<input style={ui.input} maxLength={120} value={animation.name} onChange={(event) => update({ name: event.currentTarget.value.slice(0, 120) || 'Animação' })} /></label>
+                  <label style={ui.field}>Tipo<select style={ui.input} value={animation.type} onChange={(event) => {const type = event.currentTarget.value as SceneAnimationDefinition['type']; update({ type, unit: type === 'continuous-rotation' ? 'rpm' : type === 'angular' ? 'degrees' : type === 'scale' ? 'number' : 'number', ...(type === 'oscillation' ? { source: 'elapsed' } : {}) });}}><option value="continuous-rotation">Rotação contínua</option><option value="angular">Posição angular</option><option value="translation">Translação</option><option value="oscillation">Movimento alternado</option><option value="scale">Escala dinâmica</option></select></label>
+                  <label style={ui.field}>Alvo<select style={ui.input} value={animation.target === 'subpart' ? `subpart:${animation.targetId ?? ''}` : 'equipment'} onChange={(event) => {const [target, targetId] = event.currentTarget.value.split(':'); update({ target: target as SceneAnimationDefinition['target'], targetId: targetId || undefined });}}><option value="equipment">Equipamento inteiro</option>{(selected.customModel?.nodes ?? []).map((node) => <option key={node.id} value={`subpart:${node.id}`}>Subparte · {node.name}</option>)}</select></label>
+                  <label style={ui.field}>Eixo<select style={ui.input} value={animation.axis} onChange={(event) => update({ axis: event.currentTarget.value as SceneAnimationDefinition['axis'] })}>{['x','y','z'].map((axis) => <option key={axis} value={axis}>{axis.toUpperCase()}</option>)}</select></label>
+                  {animation.type !== 'oscillation' && <label style={ui.field}>Origem do valor<select style={ui.input} value={animation.source} onChange={(event) => update({ source: event.currentTarget.value as SceneAnimationDefinition['source'] })}><option value="fixed">Valor fixo</option><option value="property" disabled={!(selected.operationalProperties ?? []).some((item) => item.type === 'number')}>Propriedade operacional</option><option value="elapsed">Tempo da animação</option></select></label>}
+                  {animation.source === 'property' && <label style={ui.field}>Propriedade<select style={ui.input} value={animation.sourcePropertyId ?? ''} onChange={(event) => update({ sourcePropertyId: event.currentTarget.value })}>{(selected.operationalProperties ?? []).filter((item) => item.type === 'number').map((item) => <option key={item.id} value={item.id}>{item.name}{item.unit ? ` · ${item.unit}` : ''}</option>)}</select></label>}
+                  {animation.source === 'fixed' && numberField('Valor fixo', 'fixedValue')}
+                  {animation.type === 'continuous-rotation' && <label style={ui.field}>Unidade da velocidade<select style={ui.input} value={animation.unit} onChange={(event) => update({ unit: event.currentTarget.value as SceneAnimationDefinition['unit'] })}><option value="rpm">RPM</option><option value="degrees-per-second">Graus/s</option><option value="radians-per-second">Radianos/s</option></select></label>}
+                  {animation.type !== 'continuous-rotation' && <><div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>{numberField('Entrada mínima', 'inputMinimum')}{numberField('Entrada máxima', 'inputMaximum')}</div>{animation.type === 'angular' && <label style={ui.field}>Unidade angular<select style={ui.input} value={animation.unit} onChange={(event) => update({ unit: event.currentTarget.value as SceneAnimationDefinition['unit'] })}><option value="degrees">Graus</option><option value="radians">Radianos</option><option value="percent">Percentual convertido em graus</option></select></label>}<div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>{numberField(animation.type === 'translation' ? 'Deslocamento mínimo (m)' : animation.type === 'scale' ? 'Escala mínima' : animation.type === 'angular' ? 'Ângulo mínimo' : 'Posição mínima', 'outputMinimum', animation.type === 'scale' ? 0.05 : undefined)}{numberField(animation.type === 'translation' ? 'Deslocamento máximo (m)' : animation.type === 'scale' ? 'Escala máxima' : animation.type === 'angular' ? 'Ângulo máximo' : 'Posição máxima', 'outputMaximum', animation.type === 'scale' ? 0.05 : undefined)}</div></>}
+                  {animation.type === 'oscillation' && <><div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>{numberField('Frequência (Hz)', 'frequencyHz', 0, 10, '0.1')}{numberField('Suavização (s)', 'smoothingSeconds', 0, 30, '0.1')}</div><div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>{numberField('Posição mínima', 'outputMinimum')}{numberField('Posição máxima', 'outputMaximum')}</div></>}
+                  {animation.type === 'continuous-rotation' && <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>{numberField('Velocidade mínima', 'inputMinimum')}{numberField('Limite de velocidade', 'inputMaximum', 0)}</div>}
+                  {animation.type !== 'continuous-rotation' && animation.type !== 'oscillation' && numberField('Suavização (s)', 'smoothingSeconds', 0, 30, '0.1')}
+                  <label style={ui.field}>Direção<select style={ui.input} value={animation.direction} onChange={(event) => update({ direction: Number(event.currentTarget.value) as 1 | -1 })}><option value={1}>Positiva</option><option value={-1}>Negativa</option></select></label>
+                  <label style={ui.field}>Condição de ativação<select style={ui.input} value={(selected.behaviorRules ?? []).find((rule) => JSON.stringify(rule.condition) === JSON.stringify(animation.condition))?.id ?? ''} onChange={(event) => {const rule = selected.behaviorRules?.find((item) => item.id === event.currentTarget.value); update({ condition: rule ? rule.condition : undefined, allowStaleOrFallback: rule?.allowStaleOrFallback });}}><option value="">Sempre ativa</option>{(selected.behaviorRules ?? []).map((rule) => <option key={rule.id} value={rule.id}>{rule.name}</option>)}</select></label>
+                  <label style={ui.field}>Qualidade indisponível<select style={ui.input} value={animation.qualityPolicy} onChange={(event) => update({ qualityPolicy: event.currentTarget.value as SceneAnimationDefinition['qualityPolicy'] })}><option value="suspend">Suspender e manter a última pose</option><option value="hold">Manter último valor válido</option><option value="restore">Restaurar estado base</option></select></label>
+                  {numberField('Prioridade', 'priority', -1000000, 1000000, '1')}
+                  <div role="status" style={{ fontSize: 11, margin: '5px 0' }}>Runtime: {animation.source === 'property' ? `${property?.name ?? 'Propriedade ausente'} = ${typeof propertyValue === 'object' ? 'vetor' : String(propertyValue ?? 'indisponível')} · qualidade ${propertyStatus}` : animation.enabled ? 'aguardando próximo frame' : 'desabilitada'} · movimento somente visual</div>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}><button type="button" style={ui.button} onClick={() => updateSelected({ animations: [...(selected.animations ?? []), { ...animation, id: `${animation.id}-copy-${idSequenceRef.current++}`, name: `${animation.name} cópia` }] })}>Duplicar</button><button type="button" style={ui.button} onClick={() => updateSelected({ animations: (selected.animations ?? []).filter((item) => item.id !== animation.id) })}>Excluir</button></div>
+                </fieldset>;
+              })}
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}><button type="button" style={ui.button} disabled={(selected.animations?.length ?? 0) >= 64} onClick={addSceneAnimation}>＋ Nova animação</button><button type="button" style={ui.button} disabled={selectedIds.length < 2 || !(selected.animations?.length)} onClick={copySceneAnimationsToSelection}>Copiar para seleção compatível</button></div>
+            </details>
             <details style={{ ...ui.inspectorSection, borderColor: '#d82b91' }}>
               <summary>Comportamentos · {selected.behaviorRules?.length ?? 0}/64</summary>
               <p style={{ fontSize: 11, color: dark ? '#aebdca' : '#586a75' }}>Regras declarativas transitórias no runtime. Prioridade maior vence por atributo; em empate, o ID da regra em ordem alfabética vence. Valores ausentes ficam indeterminados; leituras PI desatualizadas e fallback exigem permissão explícita na regra.</p>

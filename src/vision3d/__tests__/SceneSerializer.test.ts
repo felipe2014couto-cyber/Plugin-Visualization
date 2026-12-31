@@ -26,7 +26,7 @@ describe('vision3d scene documents', () => {
     const current = createDefaultScene();
     const { dataMode: _dataMode, pollingIntervalMs: _polling, showLabels: _labels, historicalAt: _historicalAt, ...phaseOne } = current;
     const migrated = deserializeScene(JSON.stringify({ ...phaseOne, schemaVersion: 1 }));
-    expect(migrated.schemaVersion).toBe(9);
+    expect(migrated.schemaVersion).toBe(10);
     expect(migrated.dataMode).toBe('simulation');
     expect(migrated.objects).toEqual(current.objects);
   });
@@ -40,7 +40,7 @@ describe('vision3d scene documents', () => {
     current.connections = [{ id: 'connection-v2', from: { objectId: pump.id, portId: 'outlet' }, to: { objectId: pipe.id, portId: 'inlet' } }];
     const legacy = { ...current, schemaVersion: 2, groups: undefined, layers: undefined, objects: current.objects.map(({ layerId: _layer, ...object }) => object) };
     const migrated = deserializeScene(JSON.stringify(legacy));
-    expect(migrated.schemaVersion).toBe(9);
+    expect(migrated.schemaVersion).toBe(10);
     expect(migrated.connections).toEqual(current.connections);
     expect(migrated.layers).toEqual([{ id: 'layer-equipment', name: 'Equipamentos', visible: true, locked: false }]);
     expect(migrated.objects.every((object) => object.layerId === 'layer-equipment')).toBe(true);
@@ -50,7 +50,7 @@ describe('vision3d scene documents', () => {
     const current = createEmptyScene();
     const { pipes: _pipes, workPlane: _plane, environment: _environment, cameraViews: _views, ...legacy } = current;
     const migrated = deserializeScene(JSON.stringify({ ...legacy, schemaVersion: 3 }));
-    expect(migrated.schemaVersion).toBe(9);
+    expect(migrated.schemaVersion).toBe(10);
     expect(migrated.objects).toEqual(current.objects);
     expect(migrated.pipes).toEqual([]);
     expect(migrated.workPlane).toEqual({ kind: 'horizontal', height: 0 });
@@ -77,7 +77,7 @@ describe('vision3d scene documents', () => {
     const current = createEmptyScene();
     const { programming: _programming, ...v4 } = current;
     const migrated = deserializeScene(JSON.stringify({ ...v4, schemaVersion: 4 }));
-    expect(migrated.schemaVersion).toBe(9);
+    expect(migrated.schemaVersion).toBe(10);
     expect(migrated.programming).toBeUndefined();
     const draft = { version: 1 as const, apiVersion: 1 as const, mode: 'javascript' as const, html: '', css: '', javascript: 'while (true) {}', declarative: '{"version":1,"commands":[]}' };
     const withDraft = { ...migrated, programming: draft };
@@ -91,7 +91,7 @@ describe('vision3d scene documents', () => {
     const right = createSceneObject('motor', 2); right.id = 'motor-right';
     const legacy = { ...scene, schemaVersion: 6, objects: [left, right] };
     const migrated = deserializeScene(JSON.stringify(legacy));
-    expect(migrated.schemaVersion).toBe(9);
+    expect(migrated.schemaVersion).toBe(10);
     expect(migrated.objects.every((object) => object.operationalProperties?.length === 0)).toBe(true);
 
     left.operationalProperties = [
@@ -142,6 +142,22 @@ describe('vision3d scene documents', () => {
     const customMotor = { ...motor, customModel: { version: 1 as const, name: 'Motor personalizado', nodes: [{ id: 'housing', kind: 'mesh' as const, name: 'Carcaça', parentId: 'root', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, visible: true, geometry: { kind: 'box' as const, width: 1, height: 1, depth: 1 }, material: { color: '#718797', metalness: 0.4, roughness: 0.5, opacity: 1 } }] }, behaviorRules: [{ ...motor.behaviorRules![0], actions: [{ target: 'subpart' as const, targetId: 'housing', attribute: 'color' as const, value: '#ff0000' }] }] };
     expect(validateSceneDocument({ ...scene, objects: [customMotor] })).toBe(true);
     expect(validateSceneDocument({ ...scene, objects: [{ ...customMotor, behaviorRules: [{ ...customMotor.behaviorRules[0], actions: [{ ...customMotor.behaviorRules[0].actions[0], targetId: 'missing' }] }] }] })).toBe(false);
+  });
+
+  it('migrates schema v9 documents with empty transient animation definitions and persists declarative animation config', () => {
+    const scene = createEmptyScene();
+    const motor = createSceneObject('motor', 1);
+    const { animations: _animations, ...legacyMotor } = motor;
+    const migrated = deserializeScene(JSON.stringify({ ...scene, schemaVersion: 9, objects: [legacyMotor] }));
+    expect(migrated.schemaVersion).toBe(VISION3D_SCHEMA_VERSION);
+    expect(migrated.objects[0].animations).toEqual([]);
+    const object = createSceneObject('motor', 2);
+    object.operationalProperties = [{ id: 'rpm', name: 'Velocidade', description: '', type: 'number', initialValue: 0, unit: 'rpm', origin: 'simulation' }];
+    object.animations = [{ id: 'shaft', name: 'Eixo', enabled: true, type: 'continuous-rotation', target: 'equipment', axis: 'y', source: 'property', sourcePropertyId: 'rpm', fixedValue: 0, unit: 'rpm', inputMinimum: 0, inputMaximum: 3000, outputMinimum: 0, outputMaximum: 1, direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 10, qualityPolicy: 'restore' }];
+    const saved = { ...scene, objects: [object] };
+    expect(deserializeScene(serializeScene(saved))).toEqual(saved);
+    expect(validateSceneDocument({ ...saved, objects: [{ ...object, animations: [{ ...object.animations[0], inputMaximum: 0 }] }] })).toBe(false);
+    expect(validateSceneDocument({ ...saved, objects: [{ ...object, animations: [{ ...object.animations[0], sourcePropertyId: 'missing' }] }] })).toBe(false);
   });
 
   it('rejects unsafe or malformed imported documents and oversized files', () => {

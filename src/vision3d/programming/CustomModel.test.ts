@@ -90,6 +90,6 @@ describe('bounded declarative custom models', () => {
     expect(restored.objects[0].customModel).toEqual(baseModel());
     expect(restored.programming?.constructionMode).toBe('scene');
     expect(restored.programming?.javascript).toContain('não executar');
-    expect(restored.schemaVersion).toBe(9);
+    expect(restored.schemaVersion).toBe(10);
   });
 });

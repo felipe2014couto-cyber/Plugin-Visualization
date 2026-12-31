@@ -25,6 +25,12 @@ function createEngineHarness(groups: HarnessGroup[] = []): SceneEngine {
     objects,
     runtimeOverrides: new Map(),
     behaviorOverrides: new Map(),
+    behaviorPatches: new Map(),
+    behaviorTargetPatches: new Map(),
+    animationRuntimeStates: {},
+    animationTransformSnapshots: new Map(),
+    operationalRuntime: {},
+    simulationPlaying: true,
     runtimeScaleFactors: new Map(),
     runtimeMaterialScopes: new Map(),
     runtimeLabelSnapshots: new Map(),
@@ -172,6 +178,31 @@ describe('SceneEngine runtime material restoration', () => {
     (engine as unknown as { setBehaviorTargetOverrides: (overrides: Record<string, Record<string, TestPatch>>) => void }).setBehaviorTargetOverrides({});
     expect((node.material as THREE.MeshStandardMaterial).color.getHexString()).toBe('173b59');
     expect(node.rotation.z).toBe(0);
+  });
+
+  it('applies data-driven motion in the shared engine frame and restores the base pose without mutating the document', () => {
+    const document = createSceneObject('motor', 1);
+    document.id = 'animated-motor';
+    document.animations = [{ id: 'shaft', name: 'Eixo', enabled: true, type: 'continuous-rotation', target: 'equipment', axis: 'y', source: 'fixed', fixedValue: 60, unit: 'rpm', inputMinimum: 0, inputMaximum: 3000, outputMinimum: 0, outputMaximum: 1, direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 10, qualityPolicy: 'restore' }];
+    const group = new THREE.Group();
+    const engine = createEngineHarness([{ id: document.id, group, document }]);
+    const applyFrame = (engine as unknown as { applyDeclarativeAnimations: (delta: number) => void }).applyDeclarativeAnimations;
+    const before = JSON.stringify(document);
+    applyFrame.call(engine, 0.05);
+    expect(group.rotation.y).toBeCloseTo(Math.PI * 0.1, 7);
+    applyFrame.call(engine, 0.05);
+    expect(group.rotation.y).toBeCloseTo(Math.PI * 0.2, 7);
+    (engine as unknown as { behaviorPatches: Map<string, unknown> }).behaviorPatches.set(document.id, { rotation: { x: 0, y: 1, z: 0 } });
+    applyFrame.call(engine, 0.05);
+    expect(group.rotation.y).toBe(1);
+    (engine as unknown as { behaviorPatches: Map<string, unknown> }).behaviorPatches.clear();
+    group.rotation.y = 0;
+    applyFrame.call(engine, 0.05);
+    document.animations[0].enabled = false;
+    applyFrame.call(engine, 0.05);
+    expect(group.rotation.y).toBe(0);
+    expect(JSON.stringify(document)).not.toContain('elapsedSeconds');
+    expect(JSON.parse(before).position).toEqual(document.position);
   });
 
   it('captures the latest dynamic emissive state between successive runtime frames', () => {

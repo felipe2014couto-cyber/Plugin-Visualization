@@ -12,6 +12,8 @@ import { collectExternalMaterials, RuntimeMaterialScope } from './RuntimeMateria
 import { GRAPHICS_QUALITY_PROFILES, type GraphicsQualityProfile } from './GraphicsQuality';
 import type { RuntimePatch } from '../programming/ProgrammingRuntime';
 import type { CustomModelDescription } from '../programming/CustomModel';
+import { stepSceneAnimations, type SceneAnimationRuntimeStates } from '../behaviors/SceneAnimations';
+import type { OperationalPropertyRuntimeState } from '../data/OperationalPropertyRuntime';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 const clampScale = (value: number): number => Math.max(0.05, Math.min(100, value));
@@ -67,6 +69,12 @@ interface BehaviorTargetSnapshot {
   materialScope?: RuntimeMaterialScope;
 }
 
+interface AnimationTransformSnapshot {
+  target: THREE.Object3D;
+  attribute: 'rotation' | 'position' | 'scale';
+  value: THREE.Vector3;
+}
+
 export class SceneEngine {
   readonly scene = new THREE.Scene();
   camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
@@ -87,6 +95,11 @@ export class SceneEngine {
   private behaviorOverrides = new Map<string, string>();
   private behaviorTargetSignatures = new Map<string, string>();
   private behaviorTargetSnapshots = new Map<string, BehaviorTargetSnapshot>();
+  private behaviorPatches = new Map<string, RuntimePatch>();
+  private behaviorTargetPatches = new Map<string, Record<string, RuntimePatch>>();
+  private operationalRuntime: OperationalPropertyRuntimeState = {};
+  private animationRuntimeStates: SceneAnimationRuntimeStates = {};
+  private animationTransformSnapshots = new Map<string, AnimationTransformSnapshot>();
   private readonly runtimeScaleFactors = new Map<string, THREE.Vector3>();
   private readonly runtimeMaterialScopes = new Map<string, RuntimeMaterialScope>();
   private readonly runtimeLabelSnapshots = new Map<string, unknown>();
@@ -295,6 +308,7 @@ export class SceneEngine {
       this.bindingValues.set(objectDocument.id, lastValues);
     }
     this.applyRuntimeOverrides();
+    this.applyDeclarativeAnimations(delta);
     if (this.selectionOutline && this.selectedId) {
       const selected = this.objects.get(this.selectedId)?.group;
       if (selected) {this.selectionOutline.update(selected);}
@@ -351,6 +365,8 @@ export class SceneEngine {
     this.clearCustomNodeHighlight();
     this.setCustomModelPreview(undefined);
     this.clearRuntimeOverrides();
+    this.restoreAnimationTransforms();
+    this.animationRuntimeStates = {};
     this.cancelPlacement();
     this.cancelAreaSelection();
     this.structure = { groups: document.groups ?? [], layers: document.layers ?? [] };
@@ -484,6 +500,7 @@ export class SceneEngine {
   }
 
   update(document: SceneObjectDocument): void {
+    this.resetAnimationsForObject(document.id);
     this.clearRuntimeOverride(document.id);
     const current = this.objects.get(document.id);
     if (!current || current.document.type !== document.type || current.document.color !== document.color
@@ -511,6 +528,7 @@ export class SceneEngine {
   }
 
   remove(id: string): void {
+    this.resetAnimationsForObject(id);
     this.clearRuntimeOverride(id);
     const current = this.objects.get(id);
     if (!current) {return;}
@@ -542,6 +560,7 @@ export class SceneEngine {
 
   /** Applies declarative visual state only when the resolved state changes. */
   setBehaviorOverrides(overrides: Record<string, RuntimePatch>): void {
+    this.behaviorPatches = new Map(Object.entries(overrides));
     const behaviorOverrides = this.behaviorOverrides ?? new Map<string, string>();
     this.behaviorOverrides = behaviorOverrides;
     const ids = new Set([...behaviorOverrides.keys(), ...Object.keys(overrides)]);
@@ -557,6 +576,7 @@ export class SceneEngine {
   }
 
   setBehaviorTargetOverrides(overrides: Record<string, Record<string, RuntimePatch>>): void {
+    this.behaviorTargetPatches = new Map(Object.entries(overrides));
     const signatures = this.behaviorTargetSignatures ?? new Map<string, string>();
     const snapshots = this.behaviorTargetSnapshots ?? new Map<string, BehaviorTargetSnapshot>();
     this.behaviorTargetSignatures = signatures;
@@ -650,6 +670,65 @@ export class SceneEngine {
     this.behaviorOverrides?.clear();
     for (const key of this.behaviorTargetSignatures?.keys() ?? []) {this.restoreBehaviorTarget(key);}
     this.behaviorTargetSignatures?.clear();
+    this.behaviorPatches?.clear();
+    this.behaviorTargetPatches?.clear();
+  }
+
+  setOperationalRuntime(values: OperationalPropertyRuntimeState): void {this.operationalRuntime = values;}
+
+  private restoreAnimationTransforms(): void {
+    this.animationTransformSnapshots.forEach(({ target, attribute, value }) => {
+      if (attribute === 'position') {target.position.copy(value);}
+      else if (attribute === 'rotation') {target.rotation.set(value.x, value.y, value.z);}
+      else {target.scale.copy(value);}
+    });
+    this.animationTransformSnapshots.clear();
+  }
+
+  private resetAnimationsForObject(objectId: string): void {
+    const prefix = `${objectId}\u0000`;
+    this.animationTransformSnapshots.forEach((snapshot, key) => {
+      if (!key.startsWith(prefix)) {return;}
+      if (snapshot.attribute === 'position') {snapshot.target.position.copy(snapshot.value);}
+      else if (snapshot.attribute === 'rotation') {snapshot.target.rotation.set(snapshot.value.x, snapshot.value.y, snapshot.value.z);}
+      else {snapshot.target.scale.copy(snapshot.value);}
+      this.animationTransformSnapshots.delete(key);
+    });
+    this.animationRuntimeStates = Object.fromEntries(Object.entries(this.animationRuntimeStates).filter(([key]) => !key.startsWith(prefix)));
+  }
+
+  private applyDeclarativeAnimations(deltaSeconds: number): void {
+    this.restoreAnimationTransforms();
+    const frame = stepSceneAnimations(Array.from(this.objects.values(), ({ document }) => document), this.operationalRuntime, this.simulationPlaying ? deltaSeconds : 0, this.animationRuntimeStates);
+    this.animationRuntimeStates = frame.states;
+    const apply = (objectId: string, targetId: string | undefined, attribute: 'rotation' | 'position' | 'scale', value: { x: number; y: number; z: number }, staticPatch?: RuntimePatch) => {
+      const entry = this.objects.get(objectId);
+      let target: THREE.Object3D | undefined = targetId ? undefined : entry?.group;
+      if (targetId) {entry?.group.traverse((item) => {if (item.userData.customNodeId === targetId) {target = item;}});}
+      if (!target) {return;}
+      const staticValue = staticPatch?.[attribute];
+      if (staticValue && typeof staticValue === 'object' && 'x' in staticValue && 'y' in staticValue && 'z' in staticValue) {
+        if (attribute === 'position') {target.position.set(staticValue.x, staticValue.y, staticValue.z);}
+        else if (attribute === 'rotation') {target.rotation.set(staticValue.x, staticValue.y, staticValue.z);}
+        else {target.scale.set(staticValue.x, staticValue.y, staticValue.z);}
+        return;
+      }
+      const key = `${objectId}\u0000${targetId ?? ''}\u0000${attribute}`;
+      const snapshot = target as THREE.Object3D;
+      const vector = attribute === 'position' ? snapshot.position : attribute === 'scale' ? snapshot.scale : new THREE.Vector3(snapshot.rotation.x, snapshot.rotation.y, snapshot.rotation.z);
+      this.animationTransformSnapshots.set(key, { target: snapshot, attribute, value: vector.clone() });
+      if (attribute === 'position') {snapshot.position.set(value.x, value.y, value.z);}
+      else if (attribute === 'rotation') {snapshot.rotation.set(value.x, value.y, value.z);}
+      else {snapshot.scale.set(value.x, value.y, value.z);}
+    };
+    Object.entries(frame.byObject).forEach(([objectId, patch]) => {
+      const staticPatch = this.behaviorPatches.get(objectId) ?? this.runtimeOverrides.get(objectId);
+      for (const attribute of ['position', 'rotation', 'scale'] as const) {const value = patch[attribute]; if (value) {apply(objectId, undefined, attribute, value, staticPatch);}}
+    });
+    Object.entries(frame.byTarget).forEach(([objectId, targets]) => Object.entries(targets).forEach(([targetId, patch]) => {
+      const staticPatch = this.behaviorTargetPatches.get(objectId)?.[targetId];
+      for (const attribute of ['position', 'rotation', 'scale'] as const) {const value = patch[attribute]; if (value) {apply(objectId, targetId, attribute, value, staticPatch);}}
+    }));
   }
 
   private applyRuntimeOverrides(): void {
@@ -954,6 +1033,7 @@ export class SceneEngine {
     this.active = active;
     cancelAnimationFrame(this.frameId);
     this.lastFrame = 0;
+    if (!active) {this.restoreAnimationTransforms();}
     if (active) {this.resize();}
   }
 
@@ -1362,6 +1442,8 @@ export class SceneEngine {
   dispose(): void {
     if (!this.running) {return;}
     this.clearRuntimeOverrides();
+    this.restoreAnimationTransforms();
+    this.animationRuntimeStates = {};
     this.setCustomModelPreview(undefined);
     this.clearCustomNodeHighlight();
     const disposeStarted = performance.now();

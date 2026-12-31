@@ -78,6 +78,7 @@ export function OperationalSceneViewer({ project: untrustedProject, dashboardUid
         engine.setOperationalSelectionEnabled(true);
         engine.setSimulation(1, 840, dataMode === 'online', createMockSceneSamples(latestScene.objects, { timeSeconds: 0, lineSpeed: 42, temperature: 840, failed: false }));
         engineRef.current = engine;
+        engine.setOperationalRuntime?.(operationalRuntime);
         engineSceneIdRef.current = latestScene.id;
       } catch {
         if (!disposed) {setEngineError('Não foi possível iniciar o WebGL. Verifique o suporte do navegador e a aceleração gráfica.');}
@@ -141,9 +142,10 @@ export function OperationalSceneViewer({ project: untrustedProject, dashboardUid
   useEffect(() => {
     const patches = Object.fromEntries(Object.entries(behaviorState.byObject).map(([id, state]) => [id, behaviorOutputToRuntimePatch(state)]));
     const targetPatches = Object.fromEntries(Object.entries(behaviorState.byTarget).map(([id, targets]) => [id, Object.fromEntries(Object.entries(targets).map(([nodeId, state]) => [nodeId, behaviorOutputToRuntimePatch(state)]))]));
+    engineRef.current?.setOperationalRuntime?.(operationalRuntime);
     engineRef.current?.setBehaviorOverrides(patches);
     engineRef.current?.setBehaviorTargetOverrides(targetPatches);
-  }, [behaviorState]);
+  }, [behaviorState, operationalRuntime]);
 
   if (!untrustedProject) {
     return <div className={styles.alert} role="alert">Projeto 3D indisponível neste dashboard.</div>;

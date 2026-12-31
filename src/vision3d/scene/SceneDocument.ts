@@ -1,7 +1,7 @@
 import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import type { EquipmentMaterialId } from '../equipment/MaterialLibrary';
 
-export const VISION3D_SCHEMA_VERSION = 9 as const;
+export const VISION3D_SCHEMA_VERSION = 10 as const;
 
 export interface SceneProgrammingDraft {
   version: 1;
@@ -124,6 +124,8 @@ export interface SceneObjectDocument {
   operationalProperties?: OperationalPropertyDocument[];
   /** Persisted declarative rules; runtime values and visual overrides remain transient. */
   behaviorRules?: Array<import('../behaviors/BehaviorRules').SceneBehaviorRule>;
+  /** Data-driven visual animation definitions; clock and transforms remain transient. */
+  animations?: Array<import('../behaviors/SceneAnimations').SceneAnimationDefinition>;
   /** Inert declarative geometry. It is validated before Three.js builds it. */
   customModel?: import('../programming/CustomModel').CustomModelDescription;
   groupId?: string;
@@ -287,6 +289,7 @@ export function createSceneObject(type: EquipmentType, index: number): SceneObje
     bindings,
     parameters,
     operationalProperties: [],
+    animations: [],
   };
 }
 

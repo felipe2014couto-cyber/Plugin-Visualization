@@ -52,6 +52,21 @@ O campo `origin` também reconhece `pi`, `expression` e `runtime` para evoluçã
 - Transformações declarativas direta, linear limitada e mapa de estados ficam no schema e runtime. O formulário edita comparações e ações comuns; a árvore composta persistida e transformações completas não têm ainda um editor de cada folha. Alvos `subpart`/`material` apontam para nós de modelos personalizados (o alvo `material` atua no material da malha); o alvo `indicator` atualiza o texto de estado do equipamento.
 - As ações implementadas no runtime do equipamento são cor, emissiva/intensidade, opacidade, visibilidade, escala, posição, rotação e texto de estado. Não há temporização nem controle industrial. Indicadores visuais não são alarmes certificados.
 
+## Entrega 5C.4.1 — núcleo de animações declarativas
+
+- Schema v10 acrescenta definições declarativas por instância. Migrações anteriores criam uma coleção vazia; a configuração persiste, mas o relógio, ângulo acumulado, pose transitória e estado de qualidade não são serializados.
+- O `SceneEngine` executa `stepSceneAnimations` dentro do seu RAF já existente. O passo recebe delta limitado a 50 ms, usa o estado operacional recebido pelos leitores atuais e nunca inicia uma consulta PI. Ao suspender a aba, o loop atual é cancelado e o relógio recomeça sem delta acumulado.
+- Tipos desta fatia: rotação contínua (RPM, graus/s ou radianos/s), posição angular, translação, movimento alternado senoidal e escala por eixo. Origem aceita valor fixo, propriedade operacional ou tempo; as condições reutilizam `evaluateBehaviorCondition` de 5C.3. Há mapeamento limitado, direção, prioridade, suavização e política de qualidade.
+- Resolução entre animações é determinística: prioridade maior vence e empate usa ID alfabético; animações em eixos diferentes se compõem. A ação estática de regra prevalece sobre animação no mesmo atributo do equipamento. Transformações de raiz e nós de modelos personalizados são aplicadas como override transitório e restauradas antes de reavaliar o frame. Alterações de configuração continuam passando pelo documento/histórico normal, sem commit por frame.
+- Leituras válidas incluem `valid`, `fixed`, `simulated` e `initial`. Stale, fallback, incerto e qualidade desconhecida exigem permissão da configuração. `suspend` preserva a última pose, `hold` usa o último valor válido e `restore` deixa o objeto voltar à pose base. Condição falsa também restaura a pose base.
+- O inspetor permite criar, editar, habilitar/desabilitar, duplicar, excluir e copiar animações para equipamentos compatíveis. A UI configura tipo, alvo de raiz/nó personalizado, eixo, origem, faixa, unidade, limites, suavização, frequência, prioridade, qualidade e uma condição já definida no editor de regras.
+- Limites desta entrega: não há pivô configurável, aceleração/desaceleração, cor/emissão/transparência animadas, partículas/fluxo, ciclo de produtos de esteira, hierarquia de juntas de robô, indicadores temporais, cena demonstrativa importável, pausa individual da prévia ou painel de diagnóstico completo das animações. Nós selecionáveis de subparte dependem de modelo personalizado com IDs estáveis; não se presume eixo/subparte nos modelos nativos. Não considerar a 5C.4 inteira homologada até concluir esses módulos e testar no Grafana.
+- Testes da fatia cobrem integração RPM independente de 30/60/120 FPS, clamp de delta, mapeamento, oscilação, escala, prioridade, condição compartilhada, qualidade inválida, restauração, validação e ausência de mutação no documento. Esses testes são harness; não medem FPS de GPU ou rede PI real.
+
+### Próxima fatia 5C.4.2
+
+Adicionar prévia pausável individual, pivô/âncora, aceleração e desaceleração; ações de cor/emissão/opacidade; diagnóstico em tempo real; configurações reutilizáveis para motor, ventilador, tanque, válvula, esteira, tubulação e articulações. Só então fazer homologação visual autenticada e benchmarks de navegador. A 5C.5 continua fora de escopo.
+
 ## Segurança e API
 
 O código JavaScript salvo permanece inerte. Execução requer ação explícita da usuária na sessão, no runtime QuickJS/Worker atual com API allowlisted e limites já existentes. A Fase 5C.1 não amplia a API. Nenhuma referência a `window`, `document`, filesystem, credenciais, rede arbitrária, Three.js irrestrito ou escrita industrial deve ser adicionada.
