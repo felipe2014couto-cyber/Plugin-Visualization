@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { EquipmentType, SceneObjectDocument } from '../scene/SceneDocument';
-import { EQUIPMENT_REGISTRY } from './EquipmentRegistry';
+import { EQUIPMENT_ANIMATION_SUBPARTS, EQUIPMENT_REGISTRY } from './EquipmentRegistry';
 import { EQUIPMENT_MATERIALS } from './MaterialLibrary';
 import { acquireSharedGeometry, acquireSharedMaterial, acquireSharedMaterialVariant, isolateMaterial, releaseSharedMaterial } from './SharedResourceCache';
 import type { CustomModelDescription, CustomModelNode, ModelAnimation, ModelGeometry } from '../programming/CustomModel';
@@ -104,6 +104,21 @@ function indexEquipmentParts(group: THREE.Group): void {
   const parts = new Map<string, THREE.Object3D>();
   group.traverse((object) => { if (object.name && !parts.has(object.name)) {parts.set(object.name, object);} });
   group.userData.partsByName = parts;
+}
+
+function indexAnimatableNativeSubparts(group: THREE.Group, type: SceneObjectDocument['type']): void {
+  const definitions = EQUIPMENT_ANIMATION_SUBPARTS[type] ?? [];
+  const byName = new Map<string, THREE.Object3D[]>();
+  group.traverse((object) => {
+    if (!object.name) {return;}
+    const targets = byName.get(object.name) ?? [];
+    targets.push(object);
+    byName.set(object.name, targets);
+  });
+  definitions.forEach((definition) => {
+    const object = byName.get(definition.objectName)?.[0];
+    if (object) {object.userData.nativeAnimationPartId = definition.id; object.userData.nativeAnimationCapability = definition.capability;}
+  });
 }
 
 function box(group: THREE.Group, color: string, size: [number, number, number], at: [number, number, number], name: string): THREE.Mesh {
@@ -492,7 +507,7 @@ function createCustomGeometry(input: ModelGeometry): THREE.BufferGeometry {
 }
 
 function createCustomModelChild(node: CustomModelNode): THREE.Object3D {
-  const object: THREE.Object3D = node.kind === 'group'
+  const content: THREE.Object3D = node.kind === 'group'
     ? new THREE.Group()
     : (() => {
       const material = node.material!;
@@ -508,12 +523,21 @@ function createCustomModelChild(node: CustomModelNode): THREE.Object3D {
       const cachedMaterial = standardMaterial(options);
       return new THREE.Mesh(geometry, cachedMaterial);
     })();
+  content.name = `${node.name} · conteúdo`;
+  content.userData.customNodeId = node.id;
+  content.userData.customNodeContainerChild = true;
+  if (content instanceof THREE.Mesh || content instanceof THREE.Line) {content.castShadow = true; content.receiveShadow = true;}
+  const pivot = node.pivot ?? { x: 0, y: 0, z: 0 };
+  content.position.set(-pivot.x, -pivot.y, -pivot.z);
+  const object = new THREE.Group();
   object.name = node.name;
   object.userData.customNodeId = node.id;
-  object.position.set(node.position.x, node.position.y, node.position.z);
+  object.userData.customNodeContainer = content;
+  object.position.set(node.position.x + pivot.x, node.position.y + pivot.y, node.position.z + pivot.z);
   object.rotation.set(node.rotation.x, node.rotation.y, node.rotation.z);
   object.scale.set(node.scale.x, node.scale.y, node.scale.z);
   object.visible = node.visible;
+  object.add(content);
   if (node.animation) {
     object.userData.modelAnimation = { ...node.animation, elapsedMs: 0 } as ModelAnimation & { elapsedMs: number };
     object[node.animation.property][node.animation.axis] = node.animation.from;
@@ -544,7 +568,8 @@ export function createCustomModelGroup(description: CustomModelDescription): THR
   const groups = new Map<string, THREE.Object3D>([['root', root]]);
   description.nodes.forEach((node) => {
     const object = createCustomModelChild(node);
-    groups.get(node.parentId)!.add(object);
+    const parent = groups.get(node.parentId)!;
+    ((parent.userData.customNodeContainer as THREE.Object3D | undefined) ?? parent).add(object);
     groups.set(node.id, object);
     if (object instanceof THREE.Mesh || object instanceof THREE.Line) {object.castShadow = true; object.receiveShadow = true;}
   });
@@ -555,7 +580,7 @@ export function createCustomModelGroup(description: CustomModelDescription): THR
     marker.position.set(port.position.x, port.position.y, port.position.z);
     marker.name = `connection-port:${port.id}`;
     marker.userData.connectionPort = { id: port.id, label: port.name, kind: port.kind, diameter: port.diameter };
-    target.add(marker);
+    ((target.userData.customNodeContainer as THREE.Object3D | undefined) ?? target).add(marker);
   });
   root.userData.customModelV1 = true;
   return root;
@@ -598,6 +623,7 @@ export function createEquipmentMesh(document: SceneObjectDocument): THREE.Group 
   group.position.set(document.position.x, document.position.y, document.position.z);
   group.rotation.set(document.rotation.x, document.rotation.y, document.rotation.z);
   indexEquipmentParts(group);
+  if (!document.customModel) {indexAnimatableNativeSubparts(group, document.type);}
   updateEquipmentParameters(group, document);
   if (!document.customModel) {isolateDynamicMaterials(group);}
   group.visible = document.visible;

@@ -100,6 +100,7 @@ export class SceneEngine {
   private operationalRuntime: OperationalPropertyRuntimeState = {};
   private animationRuntimeStates: SceneAnimationRuntimeStates = {};
   private animationTransformSnapshots = new Map<string, AnimationTransformSnapshot>();
+  private animationPreviewMode: 'running' | 'paused' | 'stopped' = 'running';
   private readonly runtimeScaleFactors = new Map<string, THREE.Vector3>();
   private readonly runtimeMaterialScopes = new Map<string, RuntimeMaterialScope>();
   private readonly runtimeLabelSnapshots = new Map<string, unknown>();
@@ -304,7 +305,8 @@ export class SceneEngine {
       if (['stopped','stop','off','parado','desligado','0'].includes(operatingState)) {speed = 0;}
       if (!this.simulationPlaying) {speed = 0;}
       updateEquipmentAlarm(group, alarm);
-      updateEquipmentAnimation(group, objectDocument.type, delta * (this.simulationPlaying ? 1 : 0), speed, temperature);
+      const hasNativeDeclarativeAnimation = objectDocument.animations?.some((animation) => animation.enabled && animation.target === 'native-part');
+      updateEquipmentAnimation(group, objectDocument.type, delta * (this.simulationPlaying ? 1 : 0), hasNativeDeclarativeAnimation ? 0 : speed, temperature);
       this.bindingValues.set(objectDocument.id, lastValues);
     }
     this.applyRuntimeOverrides();
@@ -367,6 +369,7 @@ export class SceneEngine {
     this.clearRuntimeOverrides();
     this.restoreAnimationTransforms();
     this.animationRuntimeStates = {};
+    this.animationPreviewMode = 'running';
     this.cancelPlacement();
     this.cancelAreaSelection();
     this.structure = { groups: document.groups ?? [], layers: document.layers ?? [] };
@@ -435,7 +438,7 @@ export class SceneEngine {
     const entry = this.objects.get(objectId);
     if (!entry?.document.customModel) {return;}
     let target: THREE.Object3D | undefined;
-    entry.group.traverse((object) => {if (object.userData.customNodeId === nodeId) {target = object;}});
+    entry.group.traverse((object) => {if (object.userData.customNodeId === nodeId && !object.userData.customNodeContainerChild) {target = object;}});
     if (!target) {return;}
     this.customNodeOutline = new THREE.BoxHelper(target, 0xd82b91);
     this.customNodeOutline.userData.customNodeHighlight = true;
@@ -449,7 +452,7 @@ export class SceneEngine {
     const nodeDocument = entry?.document.customModel?.nodes.find((node) => node.id === nodeId);
     if (!entry || !nodeDocument || nodeDocument.locked || isObjectLocked({ ...this.structure, objects: [entry.document] } as SceneDocument, entry.document)) {return;}
     let target: THREE.Object3D | undefined;
-    entry.group.traverse((object) => {if (object.userData.customNodeId === nodeId) {target = object;}});
+    entry.group.traverse((object) => {if (object.userData.customNodeId === nodeId && !object.userData.customNodeContainerChild) {target = object;}});
     if (target) {
       this.customTransformTarget = { objectId, nodeId, target };
       this.transform.attach(target);
@@ -460,8 +463,9 @@ export class SceneEngine {
     const selected = this.customTransformTarget;
     if (!selected) {return;}
     const { position, rotation, scale } = selected.target;
+    const pivot = this.objects.get(selected.objectId)?.document.customModel?.nodes.find((node) => node.id === selected.nodeId)?.pivot ?? { x: 0, y: 0, z: 0 };
     this.callbacks.onCustomNodeTransform?.(selected.objectId, selected.nodeId,
-      { x: position.x, y: position.y, z: position.z },
+      { x: position.x - pivot.x, y: position.y - pivot.y, z: position.z - pivot.z },
       { x: rotation.x, y: rotation.y, z: rotation.z },
       { x: scale.x, y: scale.y, z: scale.z }, commit);
   }
@@ -593,7 +597,7 @@ export class SceneEngine {
       if (!next) {signatures.delete(key); return;}
       const entry = this.objects.get(next.objectId);
       let target: THREE.Object3D | undefined;
-      entry?.group.traverse((item) => {if (item.userData.customNodeId === next.nodeId) {target = item;}});
+      entry?.group.traverse((item) => {if (item.userData.customNodeId === next.nodeId && !item.userData.customNodeContainerChild) {target = item;}});
       if (!entry || !target) {signatures.delete(key); return;}
       const selectedTarget = target;
       const snapshot: BehaviorTargetSnapshot = { target: selectedTarget, position: selectedTarget.position.clone(), rotation: selectedTarget.rotation.clone(), scale: selectedTarget.scale.clone(), visible: selectedTarget.visible };
@@ -676,6 +680,17 @@ export class SceneEngine {
 
   setOperationalRuntime(values: OperationalPropertyRuntimeState): void {this.operationalRuntime = values;}
 
+  setDeclarativeAnimationPreview(mode: 'running' | 'paused' | 'stopped'): void {
+    if (mode === this.animationPreviewMode) {return;}
+    if (mode === 'stopped') {
+      this.restoreAnimationTransforms();
+      this.animationRuntimeStates = {};
+    } else if (mode === 'running' && this.animationPreviewMode === 'stopped') {
+      this.animationRuntimeStates = {};
+    }
+    this.animationPreviewMode = mode;
+  }
+
   private restoreAnimationTransforms(): void {
     this.animationTransformSnapshots.forEach(({ target, attribute, value }) => {
       if (attribute === 'position') {target.position.copy(value);}
@@ -698,13 +713,14 @@ export class SceneEngine {
   }
 
   private applyDeclarativeAnimations(deltaSeconds: number): void {
+    if (this.animationPreviewMode !== 'running') {return;}
     this.restoreAnimationTransforms();
     const frame = stepSceneAnimations(Array.from(this.objects.values(), ({ document }) => document), this.operationalRuntime, this.simulationPlaying ? deltaSeconds : 0, this.animationRuntimeStates);
     this.animationRuntimeStates = frame.states;
     const apply = (objectId: string, targetId: string | undefined, attribute: 'rotation' | 'position' | 'scale', value: { x: number; y: number; z: number }, staticPatch?: RuntimePatch) => {
       const entry = this.objects.get(objectId);
       let target: THREE.Object3D | undefined = targetId ? undefined : entry?.group;
-      if (targetId) {entry?.group.traverse((item) => {if (item.userData.customNodeId === targetId) {target = item;}});}
+      if (targetId) {entry?.group.traverse((item) => {if ((item.userData.customNodeId === targetId && !item.userData.customNodeContainerChild) || item.userData.nativeAnimationPartId === targetId) {target = item;}});}
       if (!target) {return;}
       const staticValue = staticPatch?.[attribute];
       if (staticValue && typeof staticValue === 'object' && 'x' in staticValue && 'y' in staticValue && 'z' in staticValue) {
@@ -717,9 +733,10 @@ export class SceneEngine {
       const snapshot = target as THREE.Object3D;
       const vector = attribute === 'position' ? snapshot.position : attribute === 'scale' ? snapshot.scale : new THREE.Vector3(snapshot.rotation.x, snapshot.rotation.y, snapshot.rotation.z);
       this.animationTransformSnapshots.set(key, { target: snapshot, attribute, value: vector.clone() });
-      if (attribute === 'position') {snapshot.position.set(value.x, value.y, value.z);}
-      else if (attribute === 'rotation') {snapshot.rotation.set(value.x, value.y, value.z);}
-      else {snapshot.scale.set(value.x, value.y, value.z);}
+      const nativePart = Boolean(targetId && snapshot.userData.nativeAnimationPartId === targetId);
+      if (attribute === 'position') {snapshot.position.set(nativePart ? vector.x + value.x : value.x, nativePart ? vector.y + value.y : value.y, nativePart ? vector.z + value.z : value.z);}
+      else if (attribute === 'rotation') {snapshot.rotation.set(nativePart ? vector.x + value.x : value.x, nativePart ? vector.y + value.y : value.y, nativePart ? vector.z + value.z : value.z);}
+      else {snapshot.scale.set(nativePart ? vector.x * value.x : value.x, nativePart ? vector.y * value.y : value.y, nativePart ? vector.z * value.z : value.z);}
     };
     Object.entries(frame.byObject).forEach(([objectId, patch]) => {
       const staticPatch = this.behaviorPatches.get(objectId) ?? this.runtimeOverrides.get(objectId);

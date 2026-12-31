@@ -14,7 +14,8 @@ export function getSceneObjectPorts(object: SceneObjectDocument): EquipmentPort[
       const scale = new THREE.Vector3(node.scale.x, node.scale.y, node.scale.z);
       const rotation = new THREE.Euler(node.rotation.x, node.rotation.y, node.rotation.z, 'XYZ');
       const translation = new THREE.Vector3(node.position.x, node.position.y, node.position.z);
-      position.multiply(scale).applyEuler(rotation).add(translation);
+      const pivot = node.pivot ? new THREE.Vector3(node.pivot.x, node.pivot.y, node.pivot.z) : new THREE.Vector3();
+      position.sub(pivot).multiply(scale).applyEuler(rotation).add(translation).add(pivot);
       direction.multiply(scale).applyEuler(rotation);
       node = node.parentId === 'root' ? undefined : nodes.get(node.parentId);
     }

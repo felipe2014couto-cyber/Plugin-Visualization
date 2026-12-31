@@ -63,9 +63,22 @@ O campo `origin` também reconhece `pi`, `expression` e `runtime` para evoluçã
 - Limites desta entrega: não há pivô configurável, aceleração/desaceleração, cor/emissão/transparência animadas, partículas/fluxo, ciclo de produtos de esteira, hierarquia de juntas de robô, indicadores temporais, cena demonstrativa importável, pausa individual da prévia ou painel de diagnóstico completo das animações. Nós selecionáveis de subparte dependem de modelo personalizado com IDs estáveis; não se presume eixo/subparte nos modelos nativos. Não considerar a 5C.4 inteira homologada até concluir esses módulos e testar no Grafana.
 - Testes da fatia cobrem integração RPM independente de 30/60/120 FPS, clamp de delta, mapeamento, oscilação, escala, prioridade, condição compartilhada, qualidade inválida, restauração, validação e ausência de mutação no documento. Esses testes são harness; não medem FPS de GPU ou rede PI real.
 
-### Próxima fatia 5C.4.2
+## Entrega 5C.4.2 — subpartes, pivôs e movimento gradual
 
-Adicionar prévia pausável individual, pivô/âncora, aceleração e desaceleração; ações de cor/emissão/opacidade; diagnóstico em tempo real; configurações reutilizáveis para motor, ventilador, tanque, válvula, esteira, tubulação e articulações. Só então fazer homologação visual autenticada e benchmarks de navegador. A 5C.5 continua fora de escopo.
+- Schema v11 aceita pivô local em nó de modelo personalizado. O runtime compõe `T(posição + pivô) · R · S · T(-pivô)`, mantendo a geometria na mesma posição quando o pivô é criado/alterado e fazendo a rotação ao redor do ponto configurado. Portas personalizadas usam a mesma composição ao calcular posição/direção.
+- O modelador já persistia `parentId` com limite de profundidade 12 e validação topológica sem ciclos; os nós continuam hierárquicos. Cada instância do modelo cria seus próprios wrappers/transforms Three.js; geometria e material compartilhados permanecem sem estado mutável de animação.
+- O catálogo agora expõe IDs semânticos estáveis onde a geometria nativa já é separada: eixo do motor, espiras da bobina, rolo industrial, disco da válvula borboleta, haste do cilindro hidráulico, hélice/ventilador e eixo de bombas, além do carro/cabos de ponte rolante e talha. A UI cria animação no alvo nativo; o runtime aplica o delta somente naquele objeto. Alvos nativos aceitam o tipo/capacidade e eixo definidos pelo modelo. Configurar movimento nativo desativa a animação legada concorrente da instância para impedir rotação dupla.
+- Rotação contínua ganhou rampas visuais de aceleração/desaceleração em segundos, integradas ao delta já limitado. Zero mantém resposta imediata. Valores da propriedade continuam sendo referência visual; não são medição nem controle de velocidade física. Comando de parada por condição falsa restaura a pose de imediato; a desaceleração gradual deve ser dirigida por uma propriedade numérica que cai até zero.
+- A prévia da cena tem Testar, Pausar, Retomar, Parar/restaurar e Reiniciar. Pausar congela a pose transitória; parar restaura a pose original e limpa o relógio. A prévia ainda não pausa uma animação isolada nem cria controles simulados por articulação.
+- Pivôs editáveis pelo inspetor estão disponíveis em modelos personalizados; gizmo usa a origem do wrapper como pivô. Em modelos nativos, os pivôs atuais são as origens locais existentes da geometria e não são editáveis nesta fatia. Hierarquia articulada configurável está disponível no modelador personalizado existente, mas não foi criada uma hierarquia de juntas para cada modelo nativo.
+- Não adaptados nesta fatia: esferas/haste das válvulas esfera/gaveta, roletes individuais e correia, pivôs do tanque/conteúdo, atuadores adicionais e articulações de robô (não há modelo nativo de robô no catálogo atual). Não há presets industriais importáveis, limites mecânicos editáveis por subparte, diagnóstico consolidado nem FPS autenticado.
+- Painel nativo independente reutiliza `SceneEngine` e schema compartilhados; não acrescenta consulta nem escrita PI. Os testes são harness e não substituem validação visual autenticada.
+
+### Próximas fatias
+
+**5C.4.3:** produtos visuais em esteiras, fluxo em tubulações, preenchimento de tanques, cor/emissão/transparência animadas, limites visuais por subparte e diagnóstico de movimento.
+
+**5C.4.4:** cena demonstrativa industrial importável, presets seguros, integração consolidada, otimização e homologação final autenticada. A Fase 5C.5 e a Fase 6 continuam fora de escopo.
 
 ## Segurança e API
 

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 jest.mock('three/examples/jsm/controls/OrbitControls.js', () => ({ OrbitControls: class OrbitControls {} }));
 jest.mock('three/examples/jsm/controls/TransformControls.js', () => ({ TransformControls: class TransformControls {} }));
 import { createEquipmentMesh, updateEquipmentAlarm, updateEquipmentAnimation } from '../equipment/EquipmentFactory';
+import { stepSceneAnimations } from '../behaviors/SceneAnimations';
 import { acquireSharedMaterial, getSharedResourceCounts, releaseSharedMaterial } from '../equipment/SharedResourceCache';
 import { createSceneObject } from '../scene/SceneDocument';
 import { disposeSceneResources } from './ResourceManager';
@@ -29,6 +30,7 @@ function createEngineHarness(groups: HarnessGroup[] = []): SceneEngine {
     behaviorTargetPatches: new Map(),
     animationRuntimeStates: {},
     animationTransformSnapshots: new Map(),
+    animationPreviewMode: 'running',
     operationalRuntime: {},
     simulationPlaying: true,
     runtimeScaleFactors: new Map(),
@@ -187,6 +189,7 @@ describe('SceneEngine runtime material restoration', () => {
     const group = new THREE.Group();
     const engine = createEngineHarness([{ id: document.id, group, document }]);
     const applyFrame = (engine as unknown as { applyDeclarativeAnimations: (delta: number) => void }).applyDeclarativeAnimations;
+    expect(stepSceneAnimations([document], {}, 0.05).byObject[document.id]?.rotation?.y).toBeCloseTo(Math.PI * 0.1, 7);
     const before = JSON.stringify(document);
     applyFrame.call(engine, 0.05);
     expect(group.rotation.y).toBeCloseTo(Math.PI * 0.1, 7);
@@ -203,6 +206,42 @@ describe('SceneEngine runtime material restoration', () => {
     expect(group.rotation.y).toBe(0);
     expect(JSON.stringify(document)).not.toContain('elapsedSeconds');
     expect(JSON.parse(before).position).toEqual(document.position);
+  });
+
+  it('animates a native motor shaft independently and pauses or restores the preview', () => {
+    const document = createSceneObject('motor', 14); document.id = 'motor-native-parts';
+    document.animations = [{ id: 'shaft-spin', name: 'Eixo', enabled: true, type: 'continuous-rotation', target: 'native-part', targetId: 'shaft', axis: 'x', source: 'fixed', fixedValue: 60, unit: 'rpm', inputMinimum: 0, inputMaximum: 3000, outputMinimum: 0, outputMaximum: 1, direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 1, qualityPolicy: 'restore' }];
+    const group = createEquipmentMesh(document);
+    const shaft = group.getObjectByName('shaft')!;
+    const housing = group.getObjectByName('motor-housing')!;
+    const engine = createEngineHarness([{ id: document.id, group, document }]);
+    const applyFrame = (engine as unknown as { applyDeclarativeAnimations: (delta: number) => void }).applyDeclarativeAnimations;
+    applyFrame.call(engine, 0.05);
+    expect(shaft.rotation.x).toBeCloseTo(Math.PI * 0.1, 7);
+    expect(housing.rotation.x).toBe(0);
+    const pausedAngle = shaft.rotation.x;
+    engine.setDeclarativeAnimationPreview('paused');
+    applyFrame.call(engine, 0.05);
+    expect(shaft.rotation.x).toBe(pausedAngle);
+    engine.setDeclarativeAnimationPreview('stopped');
+    expect(shaft.rotation.x).toBe(0);
+    disposeSceneResources(group);
+  });
+
+  it('composes a custom subpart pivot with its animated local translation and restores it', () => {
+    const document = createSceneObject('motor', 15); document.id = 'pivoted-model';
+    document.customModel = { version: 1, name: 'Modelo articulado', nodes: [{ id: 'joint', kind: 'group', name: 'Junta', parentId: 'root', position: { x: 1, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, pivot: { x: 0.5, y: 0, z: 0 }, visible: true }] };
+    document.animations = [{ id: 'slider', name: 'Deslizamento', enabled: true, type: 'translation', target: 'subpart', targetId: 'joint', axis: 'x', source: 'fixed', fixedValue: 50, unit: 'number', inputMinimum: 0, inputMaximum: 100, outputMinimum: 0, outputMaximum: 1, direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 1, qualityPolicy: 'restore' }];
+    const group = createEquipmentMesh(document);
+    const joint = group.getObjectByName('Junta')!;
+    const engine = createEngineHarness([{ id: document.id, group, document }]);
+    const applyFrame = (engine as unknown as { applyDeclarativeAnimations: (delta: number) => void }).applyDeclarativeAnimations;
+    expect(joint.position.x).toBe(1.5);
+    applyFrame.call(engine, 0.05);
+    expect(joint.position.x).toBeCloseTo(2, 7);
+    engine.setDeclarativeAnimationPreview('stopped');
+    expect(joint.position.x).toBe(1.5);
+    disposeSceneResources(group);
   });
 
   it('captures the latest dynamic emissive state between successive runtime frames', () => {

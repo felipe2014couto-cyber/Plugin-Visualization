@@ -1,9 +1,10 @@
 import type { SceneObjectDocument, Vector3Value } from '../scene/SceneDocument';
 import { operationalPropertyRuntimeKey, type OperationalPropertyRuntimeState, type OperationalPropertyRuntimeStatus } from '../data/OperationalPropertyRuntime';
 import { behaviorConditionPropertyIds, evaluateBehaviorCondition, validateBehaviorCondition, type BehaviorCondition } from './BehaviorRules';
+import { EQUIPMENT_ANIMATION_SUBPARTS } from '../equipment/EquipmentRegistry';
 
 export type SceneAnimationType = 'continuous-rotation' | 'angular' | 'translation' | 'oscillation' | 'scale';
-export type SceneAnimationTarget = 'equipment' | 'subpart';
+export type SceneAnimationTarget = 'equipment' | 'subpart' | 'native-part';
 export type SceneAnimationSource = 'fixed' | 'property' | 'elapsed';
 export type SceneAnimationUnit = 'rpm' | 'degrees-per-second' | 'radians-per-second' | 'degrees' | 'radians' | 'percent' | 'number';
 export type SceneAnimationQualityPolicy = 'suspend' | 'hold' | 'restore';
@@ -27,6 +28,9 @@ export interface SceneAnimationDefinition {
   direction: 1 | -1;
   frequencyHz: number;
   smoothingSeconds: number;
+  /** Full-scale ramp duration in seconds; zero means immediate response. */
+  accelerationSeconds?: number;
+  decelerationSeconds?: number;
   priority: number;
   qualityPolicy: SceneAnimationQualityPolicy;
   condition?: BehaviorCondition;
@@ -56,7 +60,7 @@ export interface SceneAnimationFrame {
 const ANIMATION_TYPES: SceneAnimationType[] = ['continuous-rotation', 'angular', 'translation', 'oscillation', 'scale'];
 const UNITS: SceneAnimationUnit[] = ['rpm', 'degrees-per-second', 'radians-per-second', 'degrees', 'radians', 'percent', 'number'];
 const POLICIES: SceneAnimationQualityPolicy[] = ['suspend', 'hold', 'restore'];
-const validatedAnimationArrays = new WeakMap<object, { properties: SceneObjectDocument['operationalProperties']; customModel: SceneObjectDocument['customModel']; valid: boolean }>();
+const validatedAnimationArrays = new WeakMap<object, { type: SceneObjectDocument['type']; properties: SceneObjectDocument['operationalProperties']; customModel: SceneObjectDocument['customModel']; valid: boolean }>();
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -64,8 +68,8 @@ export function validateSceneAnimation(value: unknown): value is SceneAnimationD
   if (!record(value) || typeof value.id !== 'string' || value.id.length < 1 || value.id.length > 100
     || typeof value.name !== 'string' || value.name.length < 1 || value.name.length > 120
     || typeof value.enabled !== 'boolean' || !ANIMATION_TYPES.includes(value.type as SceneAnimationType)
-    || (value.target !== 'equipment' && value.target !== 'subpart')
-    || (value.target === 'subpart' && (typeof value.targetId !== 'string' || value.targetId.length > 100))
+    || !['equipment', 'subpart', 'native-part'].includes(String(value.target))
+    || (value.target !== 'equipment' && (typeof value.targetId !== 'string' || value.targetId.length > 100))
     || !['x', 'y', 'z'].includes(String(value.axis)) || !['fixed', 'property', 'elapsed'].includes(String(value.source))
     || (value.source === 'property' && (typeof value.sourcePropertyId !== 'string' || value.sourcePropertyId.length > 100))
     || !finite(value.fixedValue) || !UNITS.includes(value.unit as SceneAnimationUnit)
@@ -73,6 +77,8 @@ export function validateSceneAnimation(value: unknown): value is SceneAnimationD
     || !finite(value.outputMinimum) || !finite(value.outputMaximum) || Math.abs(value.outputMinimum) > 10_000 || Math.abs(value.outputMaximum) > 10_000
     || (value.direction !== 1 && value.direction !== -1) || !finite(value.frequencyHz) || value.frequencyHz < 0 || value.frequencyHz > 10
     || !finite(value.smoothingSeconds) || value.smoothingSeconds < 0 || value.smoothingSeconds > 30
+    || (value.accelerationSeconds !== undefined && (!finite(value.accelerationSeconds) || value.accelerationSeconds < 0 || value.accelerationSeconds > 60))
+    || (value.decelerationSeconds !== undefined && (!finite(value.decelerationSeconds) || value.decelerationSeconds < 0 || value.decelerationSeconds > 60))
     || !finite(value.priority) || Math.abs(value.priority) > 1_000_000 || !POLICIES.includes(value.qualityPolicy as SceneAnimationQualityPolicy)) {return false;}
   if (value.type === 'scale' && (value.outputMinimum <= 0 || value.outputMaximum <= 0)) {return false;}
   if (value.condition !== undefined && !validateBehaviorCondition(value.condition)) {return false;}
@@ -84,12 +90,16 @@ export function validateSceneAnimations(value: unknown): value is SceneAnimation
     && new Set(value.map((item) => (item as SceneAnimationDefinition).id)).size === value.length;
 }
 
-export function sceneAnimationReferencesAreValid(animations: readonly SceneAnimationDefinition[], object: Pick<SceneObjectDocument, 'operationalProperties' | 'customModel'>): boolean {
+export function sceneAnimationReferencesAreValid(animations: readonly SceneAnimationDefinition[], object: Pick<SceneObjectDocument, 'type' | 'operationalProperties' | 'customModel'>): boolean {
   const propertyIds = new Set((object.operationalProperties ?? []).map((property) => property.id));
   const nodeIds = new Set(object.customModel?.nodes.map((node) => node.id) ?? []);
+  const nativeParts = EQUIPMENT_ANIMATION_SUBPARTS[object.type] ?? [];
   return animations.every((animation) => (!animation.sourcePropertyId || propertyIds.has(animation.sourcePropertyId))
     && (!animation.condition || behaviorConditionPropertyIds(animation.condition).every((id) => propertyIds.has(id)))
-    && (animation.target !== 'subpart' || nodeIds.has(animation.targetId ?? '')));
+    && (animation.target !== 'subpart' || nodeIds.has(animation.targetId ?? ''))
+    && (animation.target !== 'native-part' || nativeParts.some((part) => part.id === animation.targetId && part.axis === animation.axis
+      && (part.capability === 'rotation' ? ['continuous-rotation', 'angular'].includes(animation.type)
+        : part.capability === 'translation' ? ['translation', 'oscillation'].includes(animation.type) : animation.type === 'scale'))));
 }
 
 const usableStatus = (status: OperationalPropertyRuntimeStatus, allowStale: boolean): boolean => ['fixed', 'simulated', 'initial', 'valid'].includes(status) || (allowStale && ['stale', 'fallback', 'uncertain', 'unknown-quality'].includes(status));
@@ -97,8 +107,11 @@ const mapRange = (value: number, inputMinimum: number, inputMaximum: number, out
 const wrapAngle = (value: number): number => ((value + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
 
 function baseTransform(object: SceneObjectDocument, animation: SceneAnimationDefinition): Vector3Value {
-  const base = animation.target === 'equipment' ? object[animation.type === 'angular' || animation.type === 'continuous-rotation' ? 'rotation' : animation.type === 'translation' || animation.type === 'oscillation' ? 'position' : 'scale'] : object.customModel?.nodes.find((node) => node.id === animation.targetId)?.[animation.type === 'angular' || animation.type === 'continuous-rotation' ? 'rotation' : animation.type === 'translation' || animation.type === 'oscillation' ? 'position' : 'scale'];
-  return { x: base?.x ?? 0, y: base?.y ?? 0, z: base?.z ?? 0 };
+  if (animation.target === 'native-part') {return animation.type === 'scale' ? { x: 1, y: 1, z: 1 } : { x: 0, y: 0, z: 0 };}
+  const node = animation.target === 'subpart' ? object.customModel?.nodes.find((item) => item.id === animation.targetId) : undefined;
+  const base = animation.target === 'equipment' ? object[animation.type === 'angular' || animation.type === 'continuous-rotation' ? 'rotation' : animation.type === 'translation' || animation.type === 'oscillation' ? 'position' : 'scale'] : node?.[animation.type === 'angular' || animation.type === 'continuous-rotation' ? 'rotation' : animation.type === 'translation' || animation.type === 'oscillation' ? 'position' : 'scale'];
+  const pivot = animation.target === 'subpart' && (animation.type === 'translation' || animation.type === 'oscillation') ? node?.pivot : undefined;
+  return { x: (base?.x ?? 0) + (pivot?.x ?? 0), y: (base?.y ?? 0) + (pivot?.y ?? 0), z: (base?.z ?? 0) + (pivot?.z ?? 0) };
 }
 
 function runtimeInput(object: SceneObjectDocument, animation: SceneAnimationDefinition, values: OperationalPropertyRuntimeState, state: SceneAnimationRuntimeState): { value: number; status: OperationalPropertyRuntimeStatus } | undefined {
@@ -143,9 +156,9 @@ export function stepSceneAnimations(objects: readonly SceneObjectDocument[], val
     if (!Array.isArray(animations)) {errors += 1; continue;}
     if (object.animations) {
       const cached = validatedAnimationArrays.get(animations);
-      if (!cached || cached.properties !== object.operationalProperties || cached.customModel !== object.customModel) {
+      if (!cached || cached.type !== object.type || cached.properties !== object.operationalProperties || cached.customModel !== object.customModel) {
         const valid = validateSceneAnimations(animations) && sceneAnimationReferencesAreValid(animations, object);
-        validatedAnimationArrays.set(animations, { properties: object.operationalProperties, customModel: object.customModel, valid });
+        validatedAnimationArrays.set(animations, { type: object.type, properties: object.operationalProperties, customModel: object.customModel, valid });
         if (!valid) {errors += 1; continue;}
       } else if (!cached.valid) {errors += 1; continue;}
     }
@@ -174,8 +187,14 @@ export function stepSceneAnimations(objects: readonly SceneObjectDocument[], val
         currentValue = (animation.outputMinimum + animation.outputMaximum) / 2 + Math.sin(phase) * (animation.outputMaximum - animation.outputMinimum) / 2;
       }
       if (animation.type === 'continuous-rotation') {
-        const angleRadians = wrapAngle(old.angleRadians + currentValue * animation.direction * delta);
-        states[key] = { elapsedSeconds, angleRadians, lastValidValue: angleRadians, status: delta > 0 ? 'active' : 'paused' };
+        const targetVelocity = currentValue * animation.direction;
+        const priorVelocity = old.smoothedValue ?? 0;
+        const transitionSeconds = Math.abs(targetVelocity) > Math.abs(priorVelocity) ? animation.accelerationSeconds ?? 0 : animation.decelerationSeconds ?? 0;
+        const maxVelocity = Math.max(0.0001, Math.abs(outputValue(animation, animation.inputMinimum)), Math.abs(outputValue(animation, animation.inputMaximum)));
+        const maxVelocityStep = transitionSeconds > 0 ? maxVelocity * delta / transitionSeconds : Infinity;
+        const velocity = Math.abs(targetVelocity - priorVelocity) <= maxVelocityStep ? targetVelocity : priorVelocity + Math.sign(targetVelocity - priorVelocity) * maxVelocityStep;
+        const angleRadians = wrapAngle(old.angleRadians + velocity * delta);
+        states[key] = { elapsedSeconds, angleRadians, smoothedValue: velocity, lastValidValue: angleRadians, status: delta > 0 ? 'active' : 'paused' };
         candidates.push({ object, animation, attribute: 'rotation', value: angleRadians, state: states[key] });
         if (delta > 0) {active += 1;} else {paused += 1;}
         continue;

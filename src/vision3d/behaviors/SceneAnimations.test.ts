@@ -79,4 +79,22 @@ describe('declarative scene animations', () => {
     object.animations[0].enabled = false;
     expect(stepSceneAnimations([object], {}, 0.05, frames.states).byObject[object.id]).toBeUndefined();
   });
+
+  it('validates stable native targets and applies configured acceleration and deceleration', () => {
+    const motor = createSceneObject('motor', 2);
+    const rpm = animation({ target: 'native-part', targetId: 'shaft', axis: 'x', fixedValue: 1500, accelerationSeconds: 2, decelerationSeconds: 1 });
+    motor.animations = [rpm];
+    expect(stepSceneAnimations([motor], {}, 0.05).byTarget[motor.id]?.shaft.rotation?.x).toBeGreaterThan(0);
+    const ramp: SceneAnimationRuntimeStates = {};
+    let state = ramp;
+    for (let frame = 0; frame < 20; frame += 1) {state = stepSceneAnimations([motor], {}, 0.05, state).states;}
+    const velocityAtOneSecond = state[`${motor.id}\u0000anim-1`].smoothedValue;
+    expect(velocityAtOneSecond).toBeCloseTo(Math.PI * 50, 4);
+    motor.animations = [{ ...rpm, fixedValue: 0 }];
+    for (let frame = 0; frame < 10; frame += 1) {state = stepSceneAnimations([motor], {}, 0.05, state).states;}
+    expect(state[`${motor.id}\u0000anim-1`].smoothedValue).toBeCloseTo(0, 7);
+    motor.animations = [animation({ target: 'native-part', targetId: 'not-a-shaft' })];
+    expect(stepSceneAnimations([motor], {}, 0.05).errors).toBe(1);
+    expect(validateSceneAnimation(animation({ accelerationSeconds: 61 }))).toBe(false);
+  });
 });

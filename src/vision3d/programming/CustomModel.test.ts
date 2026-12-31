@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { getSharedResourceCounts } from '../equipment/SharedResourceCache';
 import { createCustomModelGroup, createEquipmentMesh, updateCustomModelAnimations } from '../equipment/EquipmentFactory';
 import { disposeSceneResources } from '../engine/ResourceManager';
@@ -29,6 +30,9 @@ describe('bounded declarative custom models', () => {
     expect(validateCustomModel(model)).toBe(true);
     const object = createSceneObject('motor', 1); object.customModel = model;
     expect(getSceneObjectPorts(object)[0].position).toEqual([1.5, 1, 0]);
+    model.nodes[0].pivot = { x: 0.25, y: 0.4, z: 0 };
+    expect(getSceneObjectPorts(object)[0].position).toEqual([1.5, 1, 0]);
+    expect(validateCustomModel(model)).toBe(true);
     model.ports[0].direction = { x: 0, y: 0, z: 0 };
     expect(validateCustomModel(model)).toBe(false);
     model.ports[0].direction = { x: 1, y: 0, z: 0 };
@@ -62,6 +66,26 @@ describe('bounded declarative custom models', () => {
     disposeSceneResources(group);
   });
 
+  it('preserves visible pose when a local pivot is configured and rotates children around it', () => {
+    const baseline = createCustomModelGroup(baseModel());
+    const baselineSegment = baseline.getObjectByName('Segmento')!;
+    const baselineCenter = baselineSegment.children[0].getWorldPosition(new THREE.Vector3());
+    const model = baseModel();
+    model.nodes[1].pivot = { x: 0.5, y: 0, z: 0 };
+    const group = createCustomModelGroup(model);
+    const segment = group.getObjectByName('Segmento')!;
+    const content = segment.children[0];
+    group.updateMatrixWorld(true);
+    const originalCenter = content.getWorldPosition(new THREE.Vector3());
+    expect(originalCenter.distanceTo(baselineCenter)).toBeCloseTo(0, 7);
+    segment.rotation.z = Math.PI / 2;
+    group.updateMatrixWorld(true);
+    const rotatedCenter = content.getWorldPosition(new THREE.Vector3());
+    expect(rotatedCenter.distanceTo(originalCenter)).toBeGreaterThan(0.1);
+    disposeSceneResources(group);
+    disposeSceneResources(baseline);
+  });
+
   it('integrates custom meshes into normal equipment documents and releases shared resources', () => {
     const before = getSharedResourceCounts();
     const document = createSceneObject('motor', 1);
@@ -90,6 +114,6 @@ describe('bounded declarative custom models', () => {
     expect(restored.objects[0].customModel).toEqual(baseModel());
     expect(restored.programming?.constructionMode).toBe('scene');
     expect(restored.programming?.javascript).toContain('não executar');
-    expect(restored.schemaVersion).toBe(10);
+    expect(restored.schemaVersion).toBe(11);
   });
 });

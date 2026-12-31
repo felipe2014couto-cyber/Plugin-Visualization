@@ -2,6 +2,7 @@ import type { EquipmentType, SceneBindingProperty } from '../scene/SceneDocument
 
 export type EquipmentCategory = 'mechanical' | 'hydraulic' | 'piping' | 'storage' | 'thermal' | 'transport' | 'steelmaking' | 'instrumentation' | 'infrastructure';
 export interface EquipmentPort { id: string; label: string; position: [number, number, number]; direction: [number, number, number]; kind: 'fluid' | 'shaft' | 'material' | 'load'; diameter?: number }
+export interface EquipmentAnimationSubpart { id: string; label: string; objectName: string; axis: 'x' | 'y' | 'z'; capability: 'rotation' | 'translation' | 'scale' }
 export interface EquipmentDefinition {
   type: EquipmentType; label: string; category: EquipmentCategory; description: string; color: string;
   geometry: 'motor' | 'coil' | 'roller' | 'conveyor' | 'furnace' | 'sheet' | 'pump' | 'valve' | 'pipe' | 'tank' | 'fan' | 'heat-exchanger' | 'cylinder' | 'crane' | 'signal-tower';
@@ -64,6 +65,20 @@ export const EQUIPMENT_DEFINITIONS: EquipmentDefinition[] = [
 ];
 
 export const EQUIPMENT_REGISTRY = new Map(EQUIPMENT_DEFINITIONS.map((definition) => [definition.type, definition]));
+/** Stable semantic targets exposed only where the native model already has separate geometry. */
+export const EQUIPMENT_ANIMATION_SUBPARTS: Partial<Record<EquipmentType, EquipmentAnimationSubpart[]>> = {
+  motor: [{ id: 'shaft', label: 'Eixo', objectName: 'shaft', axis: 'x', capability: 'rotation' }],
+  coil: [{ id: 'winding', label: 'Espiras', objectName: 'coil-winding', axis: 'y', capability: 'rotation' }],
+  roller: [{ id: 'drum', label: 'Rolo', objectName: 'roller-drum', axis: 'z', capability: 'rotation' }],
+  butterflyValve: [{ id: 'disc', label: 'Disco', objectName: 'valve-disc', axis: 'y', capability: 'rotation' }],
+  hydraulicCylinder: [{ id: 'rod', label: 'Haste', objectName: 'piston-rod', axis: 'x', capability: 'translation' }],
+  industrialFan: [{ id: 'blades', label: 'Hélice', objectName: 'fan-blades', axis: 'z', capability: 'rotation' }],
+  coolingTower: [{ id: 'fan', label: 'Ventilador', objectName: 'fan-blades', axis: 'y', capability: 'rotation' }],
+  centrifugalPump: [{ id: 'shaft', label: 'Eixo', objectName: 'pump-shaft', axis: 'x', capability: 'rotation' }],
+  verticalPump: [{ id: 'shaft', label: 'Eixo', objectName: 'pump-shaft', axis: 'y', capability: 'rotation' }],
+  bridgeCrane: [{ id: 'trolley', label: 'Carro', objectName: 'crane-trolley', axis: 'x', capability: 'translation' }, { id: 'cables', label: 'Cabos e gancho', objectName: 'crane-cables', axis: 'y', capability: 'translation' }],
+  hoist: [{ id: 'trolley', label: 'Carro', objectName: 'crane-trolley', axis: 'x', capability: 'translation' }, { id: 'cables', label: 'Cabos e gancho', objectName: 'crane-cables', axis: 'y', capability: 'translation' }],
+};
 export const EQUIPMENT_CATEGORIES: Array<{ id: EquipmentCategory; label: string }> = [
   {id:'mechanical',label:'Mecânica'}, {id:'hydraulic',label:'Hidráulica'}, {id:'piping',label:'Tubulações'}, {id:'storage',label:'Armazenamento'}, {id:'thermal',label:'Térmica'}, {id:'transport',label:'Transporte'}, {id:'steelmaking',label:'Siderurgia'}, {id:'instrumentation',label:'Instrumentação'}, {id:'infrastructure',label:'Infraestrutura'},
 ];
