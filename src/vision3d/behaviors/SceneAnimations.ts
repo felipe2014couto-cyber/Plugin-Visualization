@@ -3,7 +3,7 @@ import { operationalPropertyRuntimeKey, type OperationalPropertyRuntimeState, ty
 import { behaviorConditionPropertyIds, evaluateBehaviorCondition, validateBehaviorCondition, type BehaviorCondition } from './BehaviorRules';
 import { EQUIPMENT_ANIMATION_SUBPARTS } from '../equipment/EquipmentRegistry';
 
-export type SceneAnimationType = 'continuous-rotation' | 'angular' | 'translation' | 'oscillation' | 'scale';
+export type SceneAnimationType = 'continuous-rotation' | 'angular' | 'translation' | 'oscillation' | 'scale' | 'color' | 'emission' | 'opacity' | 'visibility';
 export type SceneAnimationTarget = 'equipment' | 'subpart' | 'native-part';
 export type SceneAnimationSource = 'fixed' | 'property' | 'elapsed';
 export type SceneAnimationUnit = 'rpm' | 'degrees-per-second' | 'radians-per-second' | 'degrees' | 'radians' | 'percent' | 'number';
@@ -31,6 +31,10 @@ export interface SceneAnimationDefinition {
   /** Full-scale ramp duration in seconds; zero means immediate response. */
   accelerationSeconds?: number;
   decelerationSeconds?: number;
+  /** Persisted gradient knots in source-value units; used by color animations. */
+  colorStops?: Array<{ value: number; color: string }>;
+  /** Emissive hue for intensity animations. */
+  emissiveColor?: string;
   priority: number;
   qualityPolicy: SceneAnimationQualityPolicy;
   condition?: BehaviorCondition;
@@ -46,9 +50,17 @@ export interface SceneAnimationRuntimeState {
   reason?: string;
 }
 export type SceneAnimationRuntimeStates = Record<string, SceneAnimationRuntimeState>;
+export interface SceneAnimationVisualPatch {
+  color?: string;
+  emissive?: string;
+  emissiveIntensity?: number;
+  opacity?: number;
+  visible?: boolean;
+}
+export type SceneAnimationTargetPatch = Partial<Record<'rotation' | 'position' | 'scale', Vector3Value>> & SceneAnimationVisualPatch;
 export interface SceneAnimationFrame {
-  byObject: Record<string, Partial<Record<'rotation' | 'position' | 'scale', Vector3Value>>>;
-  byTarget: Record<string, Record<string, Partial<Record<'rotation' | 'position' | 'scale', Vector3Value>>>>;
+  byObject: Record<string, SceneAnimationTargetPatch>;
+  byTarget: Record<string, Record<string, SceneAnimationTargetPatch>>;
   states: SceneAnimationRuntimeStates;
   active: number;
   paused: number;
@@ -57,12 +69,23 @@ export interface SceneAnimationFrame {
   errors: number;
 }
 
-const ANIMATION_TYPES: SceneAnimationType[] = ['continuous-rotation', 'angular', 'translation', 'oscillation', 'scale'];
+const ANIMATION_TYPES: SceneAnimationType[] = ['continuous-rotation', 'angular', 'translation', 'oscillation', 'scale', 'color', 'emission', 'opacity', 'visibility'];
 const UNITS: SceneAnimationUnit[] = ['rpm', 'degrees-per-second', 'radians-per-second', 'degrees', 'radians', 'percent', 'number'];
 const POLICIES: SceneAnimationQualityPolicy[] = ['suspend', 'hold', 'restore'];
 const validatedAnimationArrays = new WeakMap<object, { type: SceneObjectDocument['type']; properties: SceneObjectDocument['operationalProperties']; customModel: SceneObjectDocument['customModel']; valid: boolean }>();
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+function validateColorStops(value: unknown, inputMinimum: number, inputMaximum: number): boolean {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 8) {return false;}
+  let previous = -Infinity;
+  for (const stop of value) {
+    if (!record(stop) || !finite(stop.value) || stop.value < inputMinimum || stop.value > inputMaximum
+      || stop.value <= previous || typeof stop.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(stop.color)) {return false;}
+    previous = stop.value;
+  }
+  return true;
+}
 
 export function validateSceneAnimation(value: unknown): value is SceneAnimationDefinition {
   if (!record(value) || typeof value.id !== 'string' || value.id.length < 1 || value.id.length > 100
@@ -81,6 +104,10 @@ export function validateSceneAnimation(value: unknown): value is SceneAnimationD
     || (value.decelerationSeconds !== undefined && (!finite(value.decelerationSeconds) || value.decelerationSeconds < 0 || value.decelerationSeconds > 60))
     || !finite(value.priority) || Math.abs(value.priority) > 1_000_000 || !POLICIES.includes(value.qualityPolicy as SceneAnimationQualityPolicy)) {return false;}
   if (value.type === 'scale' && (value.outputMinimum <= 0 || value.outputMaximum <= 0)) {return false;}
+  if (value.type === 'opacity' && (value.outputMinimum < 0 || value.outputMaximum > 1)) {return false;}
+  if (value.type === 'emission' && (value.outputMinimum < 0 || value.outputMaximum > 10)) {return false;}
+  if (value.type === 'color' && !validateColorStops(value.colorStops, value.inputMinimum, value.inputMaximum)) {return false;}
+  if (value.type === 'emission' && (typeof value.emissiveColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.emissiveColor))) {return false;}
   if (value.condition !== undefined && !validateBehaviorCondition(value.condition)) {return false;}
   return true;
 }
@@ -97,9 +124,11 @@ export function sceneAnimationReferencesAreValid(animations: readonly SceneAnima
   return animations.every((animation) => (!animation.sourcePropertyId || propertyIds.has(animation.sourcePropertyId))
     && (!animation.condition || behaviorConditionPropertyIds(animation.condition).every((id) => propertyIds.has(id)))
     && (animation.target !== 'subpart' || nodeIds.has(animation.targetId ?? ''))
-    && (animation.target !== 'native-part' || nativeParts.some((part) => part.id === animation.targetId && part.axis === animation.axis
-      && (part.capability === 'rotation' ? ['continuous-rotation', 'angular'].includes(animation.type)
-        : part.capability === 'translation' ? ['translation', 'oscillation'].includes(animation.type) : animation.type === 'scale'))));
+    && (animation.target !== 'native-part' || nativeParts.some((part) => part.id === animation.targetId
+      && (['color', 'emission', 'opacity', 'visibility'].includes(animation.type)
+        || (part.axis === animation.axis
+          && (part.capability === 'rotation' ? ['continuous-rotation', 'angular'].includes(animation.type)
+            : part.capability === 'translation' ? ['translation', 'oscillation'].includes(animation.type) : animation.type === 'scale'))))));
 }
 
 const usableStatus = (status: OperationalPropertyRuntimeStatus, allowStale: boolean): boolean => ['fixed', 'simulated', 'initial', 'valid'].includes(status) || (allowStale && ['stale', 'fallback', 'uncertain', 'unknown-quality'].includes(status));
@@ -146,10 +175,41 @@ function outputValue(animation: SceneAnimationDefinition, input: number): number
   return mapRange(clamped, animation.inputMinimum, animation.inputMaximum, animation.outputMinimum, animation.outputMaximum);
 }
 
+function hexChannels(color: string): [number, number, number] {
+  return [1, 3, 5].map((offset) => Number.parseInt(color.slice(offset, offset + 2), 16)) as [number, number, number];
+}
+
+function colorAt(animation: SceneAnimationDefinition, input: number): string {
+  const stops = animation.colorStops ?? [];
+  const first = stops[0]; const last = stops[stops.length - 1];
+  if (!first || !last) {return '#ffffff';}
+  const value = Math.min(last.value, Math.max(first.value, input));
+  let left = first; let right = last;
+  for (let index = 1; index < stops.length; index += 1) {
+    if (value <= stops[index].value) {left = stops[index - 1]; right = stops[index]; break;}
+  }
+  const amount = right.value === left.value ? 0 : (value - left.value) / (right.value - left.value);
+  const a = hexChannels(left.color); const b = hexChannels(right.color);
+  return `#${a.map((channel, index) => Math.round(channel + (b[index] - channel) * amount).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function visualPatch(animation: SceneAnimationDefinition, value: number): SceneAnimationVisualPatch {
+  if (animation.type === 'color') {return { color: colorAt(animation, value) };}
+  if (animation.type === 'emission') {return { emissive: animation.emissiveColor ?? '#ffffff', emissiveIntensity: Math.max(0, Math.min(10, value)) };}
+  if (animation.type === 'opacity') {return { opacity: Math.max(0, Math.min(1, value)) };}
+  if (animation.type === 'visibility') {return { visible: value >= 0.5 };}
+  return {};
+}
+
+function visualAttribute(type: SceneAnimationType): 'color' | 'emission' | 'opacity' | 'visibility' | undefined {
+  return ['color', 'emission', 'opacity', 'visibility'].includes(type) ? type as 'color' | 'emission' | 'opacity' | 'visibility' : undefined;
+}
+
 export function stepSceneAnimations(objects: readonly SceneObjectDocument[], values: OperationalPropertyRuntimeState, deltaSeconds: number, previous: SceneAnimationRuntimeStates = {}): SceneAnimationFrame {
   const delta = Number.isFinite(deltaSeconds) ? Math.min(0.05, Math.max(0, deltaSeconds)) : 0;
   const states: SceneAnimationRuntimeStates = {};
   const candidates: Array<{ object: SceneObjectDocument; animation: SceneAnimationDefinition; attribute: 'rotation' | 'position' | 'scale'; value: number; state: SceneAnimationRuntimeState }> = [];
+  const visualCandidates: Array<{ object: SceneObjectDocument; animation: SceneAnimationDefinition; attribute: 'color' | 'emission' | 'opacity' | 'visibility'; value: number; state: SceneAnimationRuntimeState }> = [];
   let active = 0; let paused = 0; let disabled = 0; let indeterminate = 0; let errors = 0;
   for (const object of objects) {
     const animations = object.animations ?? [];
@@ -175,13 +235,25 @@ export function stepSceneAnimations(objects: readonly SceneObjectDocument[], val
         const status = input ? input.status : 'unknown-quality';
         if ((animation.qualityPolicy === 'hold' || animation.qualityPolicy === 'suspend') && old.lastValidValue !== undefined) {
           states[key] = { ...old, status: 'paused', reason: `Mantendo último valor (${status})` };
-          candidates.push({ object, animation, attribute: animation.type === 'continuous-rotation' || animation.type === 'angular' ? 'rotation' : animation.type === 'translation' || animation.type === 'oscillation' ? 'position' : 'scale', value: animation.type === 'continuous-rotation' ? old.angleRadians : old.lastValidValue, state: states[key] }); paused += 1;
+          const visual = visualAttribute(animation.type);
+          if (visual) {visualCandidates.push({ object, animation, attribute: visual, value: old.lastValidValue, state: states[key] });}
+          else {candidates.push({ object, animation, attribute: animation.type === 'continuous-rotation' || animation.type === 'angular' ? 'rotation' : animation.type === 'translation' || animation.type === 'oscillation' ? 'position' : 'scale', value: animation.type === 'continuous-rotation' ? old.angleRadians : old.lastValidValue, state: states[key] });}
+          paused += 1;
         } else {states[key] = { ...old, status: animation.qualityPolicy === 'restore' ? 'disabled' : 'paused', reason: `Dado indisponível (${status})` }; if (animation.qualityPolicy === 'restore') {disabled += 1;} else {paused += 1;}}
         continue;
       }
       if (animation.qualityPolicy === 'suspend' && !usableStatus(input.status, Boolean(animation.allowStaleOrFallback))) {states[key] = { ...old, status: 'paused', reason: `Dado indisponível (${input.status})` }; paused += 1; continue;}
       let currentValue = outputValue(animation, input.value);
       const elapsedSeconds = old.elapsedSeconds + delta;
+      const visual = visualAttribute(animation.type);
+      if (visual) {
+        const inputValue = animation.type === 'color' ? input.value : currentValue;
+        const smoothedValue = old.smoothedValue === undefined || animation.smoothingSeconds === 0 ? inputValue : old.smoothedValue + (inputValue - old.smoothedValue) * (1 - Math.exp(-delta / animation.smoothingSeconds));
+        states[key] = { elapsedSeconds, angleRadians: old.angleRadians, smoothedValue, lastValidValue: smoothedValue, status: delta > 0 ? 'active' : 'paused' };
+        visualCandidates.push({ object, animation, attribute: visual, value: smoothedValue, state: states[key] });
+        if (delta > 0) {active += 1;} else {paused += 1;}
+        continue;
+      }
       if (animation.type === 'oscillation') {
         const phase = elapsedSeconds * animation.frequencyHz * Math.PI * 2;
         currentValue = (animation.outputMinimum + animation.outputMaximum) / 2 + Math.sin(phase) * (animation.outputMaximum - animation.outputMinimum) / 2;
@@ -213,6 +285,19 @@ export function stepSceneAnimations(objects: readonly SceneObjectDocument[], val
   const byObject: SceneAnimationFrame['byObject'] = {};
   const byTarget: SceneAnimationFrame['byTarget'] = {};
   const claimed = new Set<string>();
+  const patchTarget = (objectId: string, animation: SceneAnimationDefinition): SceneAnimationTargetPatch => {
+    if (animation.target === 'equipment') {return byObject[objectId] ?? (byObject[objectId] = {});}
+    const targets = byTarget[objectId] ?? (byTarget[objectId] = {});
+    return targets[animation.targetId!] ?? (targets[animation.targetId!] = {});
+  };
+  visualCandidates.sort((a, b) => b.animation.priority - a.animation.priority || (a.animation.id < b.animation.id ? -1 : a.animation.id > b.animation.id ? 1 : 0));
+  for (const candidate of visualCandidates) {
+    const target = candidate.animation.target === 'equipment' ? candidate.object.id : `${candidate.object.id}\u0000${candidate.animation.targetId}`;
+    const claimKey = `${target}\u0000${candidate.attribute}`;
+    if (claimed.has(claimKey)) {continue;}
+    claimed.add(claimKey);
+    Object.assign(patchTarget(candidate.object.id, candidate.animation), visualPatch(candidate.animation, candidate.value));
+  }
   for (const candidate of candidates) {
     const { object, animation, attribute, value } = candidate;
     const target = animation.target === 'equipment' ? object.id : `${object.id}\u0000${animation.targetId}`;

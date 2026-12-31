@@ -67,4 +67,30 @@ describe('synthetic SceneEngine animation workload', () => {
     expect(result.map((item) => item.objects)).toEqual([10, 50, 100, 250]);
     expect(result.every((item) => item.subparts === item.objects * 5 && item.evaluations === item.objects * 600 && Number.isFinite(item.elapsedMs))).toBe(true);
   });
+
+  it('reports visual material effect update cost at four scene sizes', () => {
+    const result: Array<{ objects: number; effects: number; evaluations: number; elapsedMs: number }> = [];
+    for (const count of [10, 50, 100, 250]) {
+      const objects = Array.from({ length: count }, (_item, index) => {
+        const object = createSceneObject('motor', index + 1);
+        object.id = `visual-${count}-${index}`;
+        object.operationalProperties = [{ id: 'value', name: 'Valor simulado', description: '', type: 'number', initialValue: index % 101, origin: 'simulation' }];
+        object.animations = [
+          { ...benchmarkAnimation('color', 'color', index), colorStops: [{ value: 0, color: '#204dff' }, { value: 50, color: '#2bc875' }, { value: 100, color: '#ff3b30' }] },
+          { ...benchmarkAnimation('emission', 'emission', index), emissiveColor: '#ffaa00' },
+          benchmarkAnimation('opacity', 'opacity', index),
+          benchmarkAnimation('visibility', 'visibility', index),
+        ];
+        return object;
+      });
+      const values: OperationalPropertyRuntimeState = Object.fromEntries(objects.map((object, index) => [operationalPropertyRuntimeKey(object.id, 'value'), { value: index % 101, status: 'simulated', quality: 'unknown', timestamp: null, source: 'simulation' }]));
+      let states: SceneAnimationRuntimeStates = {};
+      const started = performance.now();
+      for (let frame = 0; frame < 120; frame += 1) {states = stepSceneAnimations(objects, values, 1 / 60, states).states;}
+      result.push({ objects: count, effects: count * 4, evaluations: count * 4 * 120, elapsedMs: Math.round((performance.now() - started) * 100) / 100 });
+    }
+    console.info('Visual material animation synthetic benchmark (Node harness; output evaluation only, no GPU/FPS/network PI):', result);
+    expect(result.map((item) => item.objects)).toEqual([10, 50, 100, 250]);
+    expect(result.every((item) => item.effects === item.objects * 4 && item.evaluations === item.effects * 120 && Number.isFinite(item.elapsedMs))).toBe(true);
+  });
 });

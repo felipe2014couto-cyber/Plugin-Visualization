@@ -76,9 +76,23 @@ O campo `origin` também reconhece `pi`, `expression` e `runtime` para evoluçã
 
 ### Próximas fatias
 
-**5C.4.3:** produtos visuais em esteiras, fluxo em tubulações, preenchimento de tanques, cor/emissão/transparência animadas, limites visuais por subparte e diagnóstico de movimento.
+## Entrega 5C.4.3 — incremento A: efeitos visuais declarativos
 
-**5C.4.4:** cena demonstrativa industrial importável, presets seguros, integração consolidada, otimização e homologação final autenticada. A Fase 5C.5 e a Fase 6 continuam fora de escopo.
+- Schema v12 mantém migração dos documentos v11 e anteriores. As animações existentes agora aceitam cor, emissão, opacidade e visibilidade, com origem fixa, tempo ou propriedade operacional, faixa numérica, suavização, condição, prioridade e política de qualidade.
+- Cor usa interpolação linear por canal RGB com 2 a 8 pontos persistidos em valores de origem crescentes. Emissão configura cor e intensidade limitada a 0–10; opacidade fica entre 0 e 1; visibilidade usa saída limitada e limiar de 0,5. O runtime não grava materiais ou visibilidade transitórios no documento.
+- Os alvos continuam usando o editor/runtime comum: equipamento inteiro, nó personalizado ou subparte nativa estável. O `SceneEngine` compartilha o RAF e `RuntimeMaterialScope` isola materiais compartilhados por instância. Regras estáticas continuam vencendo no mesmo atributo; atributos independentes podem coexistir.
+- Bad quality, stale, fallback e ausência seguem `qualityPolicy` e `allowStaleOrFallback`. `restore` remove a saída animada; `hold` mantém o último valor aplicável. Pausar conserva a aparência atual; parar, trocar de cena ou desmontar restaura valores e referências de material.
+- Testes de harness cobrem interpolação multi-stop, composição de cor/emissão/opacidade, conflito por prioridade, qualidade, validação, isolamento e restauração. Não há homologação visual autenticada nesta fatia.
+- Um benchmark de avaliação de saída (não aplica mutações a materiais Three.js) executou 40/200/400/1000 efeitos em 10/50/100/250 objetos, 120 passos por cena: uma execução da suíte mediu 67,89/279,44/556,24/3421,21 ms. A medição de 250 objetos variou bastante sob carga concorrente; não é FPS nem comparação equivalente ao benchmark de movimento anterior.
+
+### Pendências restantes da 5C.4.3
+
+- Produtos temporários e roletes individuais em transportadores, trajetos com sentido reversível e aceleração; marcadores de fluxo acompanhando segmentos/curvas; conteúdo ancorado e nível configurável em tanques.
+- Separação e hierarquia de articulações para robôs, pivôs nativos editáveis por instância, limites visuais por alvo e sliders simulados individuais.
+- Diagnóstico consolidado de alvos, qualidade, conflitos e limites; cenários sintéticos de esteiras/fluxo/tanques/robôs e homologação visual no Grafana.
+- O painel independente usa o mesmo runtime e schema; ainda faltam as configurações de processo acima. Sem escrita PI, controle físico, CFD ou execução automática de código.
+
+**5C.4.4 (futura):** cena demonstrativa industrial importável, consolidação dos exemplos, otimização e homologação final autenticada. Não iniciada nesta entrega. A Fase 5C.5 e a Fase 6 continuam fora de escopo.
 
 ## Segurança e API
 

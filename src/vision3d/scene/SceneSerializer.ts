@@ -359,7 +359,7 @@ export function deserializeScene(json: string): SceneDocument {
     if (!validateSceneDocument(migrated)) {throw new Error('Schema de cena inválido ou não suportado.');}
     return migrated;
   }
-  if (isRecord(parsed) && [4, 5, 6, 7, 8, 9, 10, VISION3D_SCHEMA_VERSION].includes(Number(parsed.schemaVersion))) {
+  if (isRecord(parsed) && [4, 5, 6, 7, 8, 9, 10, 11, VISION3D_SCHEMA_VERSION].includes(Number(parsed.schemaVersion))) {
     const migrated = {
       ...parsed,
       schemaVersion: VISION3D_SCHEMA_VERSION,

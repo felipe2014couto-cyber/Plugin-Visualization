@@ -100,6 +100,8 @@ export class SceneEngine {
   private operationalRuntime: OperationalPropertyRuntimeState = {};
   private animationRuntimeStates: SceneAnimationRuntimeStates = {};
   private animationTransformSnapshots = new Map<string, AnimationTransformSnapshot>();
+  private animationMaterialScopes = new Map<string, RuntimeMaterialScope>();
+  private animationVisibilitySnapshots = new Map<string, { target: THREE.Object3D; visible: boolean }>();
   private animationPreviewMode: 'running' | 'paused' | 'stopped' = 'running';
   private readonly runtimeScaleFactors = new Map<string, THREE.Vector3>();
   private readonly runtimeMaterialScopes = new Map<string, RuntimeMaterialScope>();
@@ -368,6 +370,8 @@ export class SceneEngine {
     this.setCustomModelPreview(undefined);
     this.clearRuntimeOverrides();
     this.restoreAnimationTransforms();
+    this.restoreAnimationMaterials(true);
+    this.restoreAnimationVisibility();
     this.animationRuntimeStates = {};
     this.animationPreviewMode = 'running';
     this.cancelPlacement();
@@ -684,6 +688,8 @@ export class SceneEngine {
     if (mode === this.animationPreviewMode) {return;}
     if (mode === 'stopped') {
       this.restoreAnimationTransforms();
+      this.restoreAnimationMaterials(true);
+      this.restoreAnimationVisibility();
       this.animationRuntimeStates = {};
     } else if (mode === 'running' && this.animationPreviewMode === 'stopped') {
       this.animationRuntimeStates = {};
@@ -700,6 +706,16 @@ export class SceneEngine {
     this.animationTransformSnapshots.clear();
   }
 
+  private restoreAnimationMaterials(release = false): void {
+    this.animationMaterialScopes.forEach((scope) => release ? scope.restoreReferences() : scope.restoreProperties());
+    if (release) {this.animationMaterialScopes.clear();}
+  }
+
+  private restoreAnimationVisibility(): void {
+    this.animationVisibilitySnapshots.forEach(({ target, visible }) => {target.visible = visible;});
+    this.animationVisibilitySnapshots.clear();
+  }
+
   private resetAnimationsForObject(objectId: string): void {
     const prefix = `${objectId}\u0000`;
     this.animationTransformSnapshots.forEach((snapshot, key) => {
@@ -710,11 +726,19 @@ export class SceneEngine {
       this.animationTransformSnapshots.delete(key);
     });
     this.animationRuntimeStates = Object.fromEntries(Object.entries(this.animationRuntimeStates).filter(([key]) => !key.startsWith(prefix)));
+    for (const [key, scope] of this.animationMaterialScopes) {
+      if (key.startsWith(prefix)) {scope.restoreReferences(); this.animationMaterialScopes.delete(key);}
+    }
+    for (const [key, snapshot] of this.animationVisibilitySnapshots) {
+      if (key.startsWith(prefix)) {snapshot.target.visible = snapshot.visible; this.animationVisibilitySnapshots.delete(key);}
+    }
   }
 
   private applyDeclarativeAnimations(deltaSeconds: number): void {
     if (this.animationPreviewMode !== 'running') {return;}
     this.restoreAnimationTransforms();
+    this.restoreAnimationMaterials();
+    this.restoreAnimationVisibility();
     const frame = stepSceneAnimations(Array.from(this.objects.values(), ({ document }) => document), this.operationalRuntime, this.simulationPlaying ? deltaSeconds : 0, this.animationRuntimeStates);
     this.animationRuntimeStates = frame.states;
     const apply = (objectId: string, targetId: string | undefined, attribute: 'rotation' | 'position' | 'scale', value: { x: number; y: number; z: number }, staticPatch?: RuntimePatch) => {
@@ -738,13 +762,38 @@ export class SceneEngine {
       else if (attribute === 'rotation') {snapshot.rotation.set(nativePart ? vector.x + value.x : value.x, nativePart ? vector.y + value.y : value.y, nativePart ? vector.z + value.z : value.z);}
       else {snapshot.scale.set(nativePart ? vector.x * value.x : value.x, nativePart ? vector.y * value.y : value.y, nativePart ? vector.z * value.z : value.z);}
     };
+    const applyVisual = (objectId: string, targetId: string | undefined, patch: { color?: string; emissive?: string; emissiveIntensity?: number; opacity?: number; visible?: boolean }, staticPatch?: RuntimePatch) => {
+      const entry = this.objects.get(objectId);
+      let target: THREE.Object3D | undefined = targetId ? undefined : entry?.group;
+      if (targetId) {entry?.group.traverse((item) => {if ((item.userData.customNodeId === targetId && !item.userData.customNodeContainerChild) || item.userData.nativeAnimationPartId === targetId) {target = item;}});}
+      if (!target) {return;}
+      const safePatch = {
+        ...(patch.color !== undefined && staticPatch?.color === undefined ? { color: patch.color } : {}),
+        ...(patch.emissive !== undefined && staticPatch?.emissive === undefined ? { emissive: patch.emissive } : {}),
+        ...(patch.emissiveIntensity !== undefined && staticPatch?.emissiveIntensity === undefined ? { emissiveIntensity: patch.emissiveIntensity } : {}),
+        ...(patch.opacity !== undefined && staticPatch?.opacity === undefined ? { opacity: patch.opacity } : {}),
+      };
+      if (patch.visible !== undefined && staticPatch?.visible === undefined) {
+        const key = `${objectId}\u0000${targetId ?? ''}\u0000visible`;
+        this.animationVisibilitySnapshots.set(key, { target, visible: target.visible });
+        target.visible = patch.visible && (targetId !== undefined || isObjectEffectivelyVisible({ ...this.structure, objects: [entry!.document] } as SceneDocument, entry!.document));
+      }
+      if (Object.keys(safePatch).length) {
+        const key = `${objectId}\u0000${targetId ?? ''}`;
+        let scope = this.animationMaterialScopes.get(key);
+        if (!scope) {scope = new RuntimeMaterialScope(target); this.animationMaterialScopes.set(key, scope);}
+        scope.apply(safePatch, () => collectExternalMaterials(this.scene, target!));
+      }
+    };
     Object.entries(frame.byObject).forEach(([objectId, patch]) => {
       const staticPatch = this.behaviorPatches.get(objectId) ?? this.runtimeOverrides.get(objectId);
       for (const attribute of ['position', 'rotation', 'scale'] as const) {const value = patch[attribute]; if (value) {apply(objectId, undefined, attribute, value, staticPatch);}}
+      applyVisual(objectId, undefined, patch, staticPatch);
     });
     Object.entries(frame.byTarget).forEach(([objectId, targets]) => Object.entries(targets).forEach(([targetId, patch]) => {
       const staticPatch = this.behaviorTargetPatches.get(objectId)?.[targetId];
       for (const attribute of ['position', 'rotation', 'scale'] as const) {const value = patch[attribute]; if (value) {apply(objectId, targetId, attribute, value, staticPatch);}}
+      applyVisual(objectId, targetId, patch, staticPatch);
     }));
   }
 
@@ -1460,6 +1509,8 @@ export class SceneEngine {
     if (!this.running) {return;}
     this.clearRuntimeOverrides();
     this.restoreAnimationTransforms();
+    this.restoreAnimationMaterials(true);
+    this.restoreAnimationVisibility();
     this.animationRuntimeStates = {};
     this.setCustomModelPreview(undefined);
     this.clearCustomNodeHighlight();

@@ -30,6 +30,8 @@ function createEngineHarness(groups: HarnessGroup[] = []): SceneEngine {
     behaviorTargetPatches: new Map(),
     animationRuntimeStates: {},
     animationTransformSnapshots: new Map(),
+    animationMaterialScopes: new Map(),
+    animationVisibilitySnapshots: new Map(),
     animationPreviewMode: 'running',
     operationalRuntime: {},
     simulationPlaying: true,
@@ -241,6 +243,39 @@ describe('SceneEngine runtime material restoration', () => {
     expect(joint.position.x).toBeCloseTo(2, 7);
     engine.setDeclarativeAnimationPreview('stopped');
     expect(joint.position.x).toBe(1.5);
+    disposeSceneResources(group);
+  });
+
+  it('animates an isolated material and restores its original color when preview stops', () => {
+    const original = new THREE.MeshStandardMaterial({ color: '#173b59', emissive: '#030609', emissiveIntensity: 0.1, opacity: 0.75, transparent: true, depthWrite: false });
+    const body = mesh(original); body.name = 'motor-housing';
+    const group = new THREE.Group(); group.add(body);
+    const document = createSceneObject('motor', 16); document.id = 'material-motor';
+    document.animations = [
+      { id: 'temperature-color', name: 'Temperatura', enabled: true, type: 'color', target: 'equipment', axis: 'x', source: 'fixed', fixedValue: 75, unit: 'number', inputMinimum: 0, inputMaximum: 100, outputMinimum: 0, outputMaximum: 1, colorStops: [{ value: 0, color: '#0000ff' }, { value: 100, color: '#ff0000' }], direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 1, qualityPolicy: 'restore' },
+      { id: 'glow', name: 'Emissão', enabled: true, type: 'emission', target: 'equipment', axis: 'x', source: 'fixed', fixedValue: 50, unit: 'number', inputMinimum: 0, inputMaximum: 100, outputMinimum: 0, outputMaximum: 4, emissiveColor: '#ffaa00', direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 1, qualityPolicy: 'restore' },
+      { id: 'opacity', name: 'Opacidade', enabled: true, type: 'opacity', target: 'equipment', axis: 'x', source: 'fixed', fixedValue: 25, unit: 'number', inputMinimum: 0, inputMaximum: 100, outputMinimum: 0, outputMaximum: 1, direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 1, qualityPolicy: 'restore' },
+      { id: 'visibility', name: 'Visibilidade', enabled: true, type: 'visibility', target: 'equipment', axis: 'x', source: 'fixed', fixedValue: 0, unit: 'number', inputMinimum: 0, inputMaximum: 1, outputMinimum: 0, outputMaximum: 1, direction: 1, frequencyHz: 1, smoothingSeconds: 0, priority: 1, qualityPolicy: 'restore' },
+    ];
+    const engine = createEngineHarness([{ id: document.id, group, document }]);
+    engine.setBehaviorOverrides({ [document.id]: { color: '#00ff00' } });
+    const applyFrame = (engine as unknown as { applyDeclarativeAnimations: (delta: number) => void }).applyDeclarativeAnimations;
+    applyFrame.call(engine, 0.05);
+    expect(original.color.getHexString()).toBe('00ff00');
+    expect(original.emissive.getHexString()).toBe('ffaa00');
+    expect(original.emissiveIntensity).toBe(2);
+    expect(original.opacity).toBe(0.25);
+    expect(group.visible).toBe(false);
+    engine.setDeclarativeAnimationPreview('stopped');
+    expect(original.color.getHexString()).toBe('00ff00');
+    expect(original.emissive.getHexString()).toBe('030609');
+    expect(original.emissiveIntensity).toBe(0.1);
+    expect(original.opacity).toBe(0.75);
+    expect(original.transparent).toBe(true);
+    expect(original.depthWrite).toBe(false);
+    expect(group.visible).toBe(true);
+    engine.clearRuntimeOverrides();
+    expect(original.color.getHexString()).toBe('173b59');
     disposeSceneResources(group);
   });
 

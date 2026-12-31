@@ -139,6 +139,21 @@ describe('Vision3DEditor construction interactions', () => {
     expect(mockEngine.setOperationalRuntime).toHaveBeenCalled();
   });
 
+  it('configures and persists a multi-stop color animation from the shared inspector', async () => {
+    render(<Vision3DEditor theme="dark" />);
+    await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());
+    fireEvent.click(await screen.findByTitle(/Carcaça voluta/));
+    fireEvent.click(screen.getByText(/^Animações ·/));
+    fireEvent.click(screen.getByRole('button', { name: '＋ Nova animação' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Tipo' }), { target: { value: 'color' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar ponto' }));
+    fireEvent.change(screen.getByLabelText('Cor 2 Nova animação'), { target: { value: '#22aa77' } });
+    await waitFor(() => {
+      const saved = readSavedProject().scenes[0].objects[0];
+      expect(saved.animations?.[0]).toMatchObject({ type: 'color', inputMinimum: 0, inputMaximum: 100, colorStops: [{ value: 0, color: '#204dff' }, { value: 50, color: '#22aa77' }, { value: 100, color: '#ff3b30' }] });
+    });
+  });
+
   it('uses a compact two-column library and a contextual empty-scene inspector', async () => {
     render(<Vision3DEditor theme="dark" />);
     await waitFor(() => expect(mockEngine.setSimulation).toHaveBeenCalled());

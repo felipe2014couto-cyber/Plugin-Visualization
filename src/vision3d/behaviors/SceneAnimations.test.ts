@@ -97,4 +97,42 @@ describe('declarative scene animations', () => {
     expect(stepSceneAnimations([motor], {}, 0.05).errors).toBe(1);
     expect(validateSceneAnimation(animation({ accelerationSeconds: 61 }))).toBe(false);
   });
+
+  it('interpolates bounded color stops and composes independent material effects', () => {
+    const object = createSceneObject('motor', 4);
+    object.animations = [
+      animation({ id: 'paint', type: 'color', fixedValue: 75, inputMinimum: 0, inputMaximum: 100, colorStops: [{ value: 0, color: '#000000' }, { value: 50, color: '#ff0000' }, { value: 100, color: '#ffffff' }] }),
+      animation({ id: 'glow', type: 'emission', emissiveColor: '#ffaa00', fixedValue: 50, inputMinimum: 0, inputMaximum: 100, outputMinimum: 0, outputMaximum: 4 }),
+      animation({ id: 'fade', type: 'opacity', fixedValue: 25, inputMinimum: 0, inputMaximum: 100, outputMinimum: 0, outputMaximum: 1 }),
+    ];
+    const frame = stepSceneAnimations([object], {}, 0.05);
+    expect(frame.byObject[object.id]).toMatchObject({ color: '#ff8080', emissive: '#ffaa00', emissiveIntensity: 2, opacity: 0.25 });
+  });
+
+  it('resolves visual conflicts by priority and applies visibility only with a valid source', () => {
+    const object = createSceneObject('motor', 5);
+    object.operationalProperties = [{ id: 'running', name: 'Ligado', description: '', type: 'number', initialValue: 0, origin: 'simulation' }];
+    object.animations = [
+      animation({ id: 'low', type: 'color', fixedValue: 100, inputMinimum: 0, inputMaximum: 100, colorStops: [{ value: 0, color: '#000000' }, { value: 100, color: '#00ff00' }], priority: 1 }),
+      animation({ id: 'high', type: 'color', fixedValue: 100, inputMinimum: 0, inputMaximum: 100, colorStops: [{ value: 0, color: '#000000' }, { value: 100, color: '#ff0000' }], priority: 2 }),
+      animation({ id: 'visible', type: 'visibility', source: 'property', sourcePropertyId: 'running', fixedValue: 0, inputMinimum: 0, inputMaximum: 1, outputMinimum: 0, outputMaximum: 1 }),
+    ];
+    const frame = stepSceneAnimations([object], { [operationalPropertyRuntimeKey(object.id, 'running')]: { value: 1, status: 'valid', quality: 'good', timestamp: 't1', source: 'pi' } }, 0.05);
+    expect(frame.byObject[object.id]?.color).toBe('#ff0000');
+    expect(frame.byObject[object.id]?.visible).toBe(true);
+    const invalid = { [operationalPropertyRuntimeKey(object.id, 'running')]: { value: 1, status: 'bad-quality' as const, quality: 'bad' as const, timestamp: 't1', source: 'pi' as const } };
+    const badQuality = stepSceneAnimations([object], invalid, 0.05).byObject[object.id];
+    expect(badQuality).toMatchObject({ color: '#ff0000' });
+    expect(badQuality.visible).toBeUndefined();
+  });
+
+  it('validates bounded material animation configuration', () => {
+    expect(validateSceneAnimation(animation({ type: 'color', inputMinimum: 0, inputMaximum: 100, colorStops: [{ value: 0, color: '#000000' }, { value: 100, color: '#ffffff' }] }))).toBe(true);
+    expect(validateSceneAnimation(animation({ type: 'color', colorStops: [{ value: 100, color: '#ffffff' }, { value: 0, color: '#000000' }] }))).toBe(false);
+    expect(validateSceneAnimation(animation({ type: 'emission', emissiveColor: 'red', outputMinimum: 0, outputMaximum: 2 }))).toBe(false);
+    expect(validateSceneAnimation(animation({ type: 'opacity', outputMinimum: 0, outputMaximum: 1.1 }))).toBe(false);
+    const missingTarget = createSceneObject('motor', 6);
+    missingTarget.animations = [animation({ type: 'color', target: 'native-part', targetId: 'missing', colorStops: [{ value: 0, color: '#000000' }, { value: 100, color: '#ffffff' }] })];
+    expect(stepSceneAnimations([missingTarget], {}, 0.05).errors).toBe(1);
+  });
 });

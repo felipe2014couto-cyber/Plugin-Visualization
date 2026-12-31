@@ -27,7 +27,7 @@ function materialsOf(mesh: THREE.Mesh): THREE.Material[] {
   return Array.isArray(mesh.material) ? mesh.material : [mesh.material];
 }
 
-function isWithin(object: THREE.Object3D, group: THREE.Group): boolean {
+function isWithin(object: THREE.Object3D, group: THREE.Object3D): boolean {
   let parent: THREE.Object3D | null = object;
   while (parent) {
     if (parent === group) {return true;}
@@ -37,7 +37,7 @@ function isWithin(object: THREE.Object3D, group: THREE.Group): boolean {
 }
 
 /** Returns materials used outside an equipment group without changing the shared-resource cache. */
-export function collectExternalMaterials(root: THREE.Object3D, group: THREE.Group): Set<THREE.Material> {
+export function collectExternalMaterials(root: THREE.Object3D, group: THREE.Object3D): Set<THREE.Material> {
   const result = new Set<THREE.Material>();
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
@@ -56,7 +56,7 @@ export class RuntimeMaterialScope {
   private readonly originalIsolationFlag: unknown;
   private isolationInitialized = false;
 
-  constructor(private readonly group: THREE.Group) {
+  constructor(private readonly group: THREE.Object3D) {
     this.hadIsolationFlag = Object.prototype.hasOwnProperty.call(group.userData, 'materialsIsolated');
     this.originalIsolationFlag = group.userData.materialsIsolated;
   }

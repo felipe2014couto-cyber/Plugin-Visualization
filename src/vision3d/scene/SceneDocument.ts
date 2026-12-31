@@ -1,7 +1,7 @@
 import { EQUIPMENT_REGISTRY } from '../equipment/EquipmentRegistry';
 import type { EquipmentMaterialId } from '../equipment/MaterialLibrary';
 
-export const VISION3D_SCHEMA_VERSION = 11 as const;
+export const VISION3D_SCHEMA_VERSION = 12 as const;
 
 export interface SceneProgrammingDraft {
   version: 1;
